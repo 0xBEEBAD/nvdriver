@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/Cargo.toml" <<EOF
+[package]
+name="nv-firmware-owner-test"
+version="0.1.0"
+edition="2021"
+[dependencies]
+nv-rs-core={path="$repo/src/nvidia"}
+[[test]]
+name="owner"
+path="$repo/tests/firmware-unpack/owner.rs"
+EOF
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --manifest-path "$work/Cargo.toml"
+cargo clippy --manifest-path "$work/Cargo.toml" --all-targets -- -D warnings

@@ -1,0 +1,272 @@
+//! The `/dev/nvidia-uvm` ioctl interface of nvidia-uvm 580.178.04: command numbers,
+//! parameter block sizes and field offsets.
+//!
+//! Evidence: the public source of the module (`uvm_ioctl.h`, `uvm_linux_ioctl.h`, the
+//! routing table of `uvm_ioctl` in `uvm.c`), with sizes and offsets computed by the C
+//! compiler from those headers (`tools/check_uvm_ioctl_layout.py`, record
+//! `target/uvm/ioctl-layout.txt`, compared by `va_space_tests`). The sizes of the sixteen
+//! commands libcuda issues also equal the captured request sizes of the original.
+//!
+//! The command number carries no size: the module copies `sizeof(params)` bytes in,
+//! overwrites `rmStatus`, runs the handler and copies the whole block back. The ioctl
+//! system call itself returns 0 whenever that copy succeeded.
+
+/// One entry of the routing table of `uvm_ioctl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub command: u32,
+    pub name: &'static str,
+    /// `sizeof(<NAME>_PARAMS)`.
+    pub size: usize,
+    /// Offset of the `NV_STATUS rmStatus` member.
+    pub status: usize,
+    /// The handler runs only on a file whose `UVM_INITIALIZE` succeeded; otherwise
+    /// `rmStatus` is `NV_ERR_ILLEGAL_ACTION`.
+    pub needs_va_space: bool,
+    /// The module allocates the block from the heap (`UVM_ROUTE_CMD_ALLOC_*`); a failed
+    /// allocation makes the system call return `-ENOMEM`.
+    pub heap: bool,
+}
+
+const fn route(
+    command: u32,
+    name: &'static str,
+    size: usize,
+    status: usize,
+    needs_va_space: bool,
+    heap: bool,
+) -> Route {
+    Route {
+        command,
+        name,
+        size,
+        status,
+        needs_va_space,
+        heap,
+    }
+}
+
+pub const UVM_INITIALIZE: u32 = 0x3000_0001;
+/// Accepted on any file and answered with 0 without touching user memory.
+pub const UVM_DEINITIALIZE: u32 = 0x3000_0002;
+pub const UVM_CREATE_RANGE_GROUP: u32 = 0x17;
+pub const UVM_DESTROY_RANGE_GROUP: u32 = 0x18;
+pub const UVM_REGISTER_GPU_VASPACE: u32 = 0x19;
+pub const UVM_UNREGISTER_GPU_VASPACE: u32 = 0x1a;
+pub const UVM_REGISTER_CHANNEL: u32 = 0x1b;
+pub const UVM_UNREGISTER_CHANNEL: u32 = 0x1c;
+pub const UVM_MAP_EXTERNAL_ALLOCATION: u32 = 0x21;
+pub const UVM_FREE: u32 = 0x22;
+pub const UVM_REGISTER_GPU: u32 = 0x25;
+pub const UVM_UNREGISTER_GPU: u32 = 0x26;
+pub const UVM_PAGEABLE_MEM_ACCESS: u32 = 0x27;
+pub const UVM_MAP_DYNAMIC_PARALLELISM_REGION: u32 = 0x41;
+pub const UVM_ALLOC_SEMAPHORE_POOL: u32 = 0x44;
+pub const UVM_VALIDATE_VA_RANGE: u32 = 0x48;
+pub const UVM_CREATE_EXTERNAL_RANGE: u32 = 0x49;
+pub const UVM_MM_INITIALIZE: u32 = 0x4b;
+
+/// `UVM_MAX_GPUS`: capacity of the per-GPU attribute arrays.
+pub const MAX_GPUS: usize = 0x100;
+/// `sizeof(UvmGpuMappingAttributes)`: UUID (16 bytes), mapping type, caching type, format
+/// type, element bits, compression type.
+pub const ATTRIBUTES_SIZE: usize = 0x24;
+/// `UVM_INIT_FLAGS_MASK` (DISABLE_HMM | MULTI_PROCESS_SHARING_MODE).
+pub const INIT_FLAGS_MASK: u64 = 3;
+pub const INIT_FLAGS_MULTI_PROCESS_SHARING_MODE: u64 = 2;
+
+/// The routing table of `uvm_ioctl`, in source order.
+pub const ROUTES: [Route; 45] = [
+    route(0x30000001, "UVM_INITIALIZE", 0x10, 0x8, false, false),
+    route(0x4b, "UVM_MM_INITIALIZE", 0x8, 0x4, false, false),
+    route(0x27, "UVM_PAGEABLE_MEM_ACCESS", 0x8, 0x4, true, false),
+    route(
+        0x46,
+        "UVM_PAGEABLE_MEM_ACCESS_ON_GPU",
+        0x18,
+        0x14,
+        true,
+        false,
+    ),
+    route(0x25, "UVM_REGISTER_GPU", 0x28, 0x24, true, false),
+    route(0x26, "UVM_UNREGISTER_GPU", 0x14, 0x10, true, false),
+    route(0x17, "UVM_CREATE_RANGE_GROUP", 0x10, 0x8, true, false),
+    route(0x18, "UVM_DESTROY_RANGE_GROUP", 0x10, 0x8, true, false),
+    route(0x1d, "UVM_ENABLE_PEER_ACCESS", 0x24, 0x20, true, false),
+    route(0x1e, "UVM_DISABLE_PEER_ACCESS", 0x24, 0x20, true, false),
+    route(0x1f, "UVM_SET_RANGE_GROUP", 0x20, 0x18, true, false),
+    route(0x49, "UVM_CREATE_EXTERNAL_RANGE", 0x18, 0x10, true, false),
+    route(
+        0x21,
+        "UVM_MAP_EXTERNAL_ALLOCATION",
+        0x2430,
+        0x242c,
+        true,
+        true,
+    ),
+    route(0x4a, "UVM_MAP_EXTERNAL_SPARSE", 0x28, 0x20, true, false),
+    route(0x22, "UVM_FREE", 0x18, 0x10, true, false),
+    route(0x50, "UVM_DISCARD", 0x20, 0x18, true, false),
+    route(
+        0x28,
+        "UVM_PREVENT_MIGRATION_RANGE_GROUPS",
+        0x110,
+        0x108,
+        true,
+        false,
+    ),
+    route(
+        0x29,
+        "UVM_ALLOW_MIGRATION_RANGE_GROUPS",
+        0x110,
+        0x108,
+        true,
+        false,
+    ),
+    route(0x2a, "UVM_SET_PREFERRED_LOCATION", 0x28, 0x24, true, false),
+    route(
+        0x2b,
+        "UVM_UNSET_PREFERRED_LOCATION",
+        0x18,
+        0x10,
+        true,
+        false,
+    ),
+    route(0x2e, "UVM_SET_ACCESSED_BY", 0x28, 0x20, true, false),
+    route(0x2f, "UVM_UNSET_ACCESSED_BY", 0x28, 0x20, true, false),
+    route(0x19, "UVM_REGISTER_GPU_VASPACE", 0x20, 0x1c, true, false),
+    route(0x1a, "UVM_UNREGISTER_GPU_VASPACE", 0x14, 0x10, true, false),
+    route(0x1b, "UVM_REGISTER_CHANNEL", 0x38, 0x30, true, false),
+    route(0x1c, "UVM_UNREGISTER_CHANNEL", 0x1c, 0x18, true, false),
+    route(0x2c, "UVM_ENABLE_READ_DUPLICATION", 0x18, 0x10, true, false),
+    route(
+        0x2d,
+        "UVM_DISABLE_READ_DUPLICATION",
+        0x18,
+        0x10,
+        true,
+        false,
+    ),
+    route(0x33, "UVM_MIGRATE", 0x50, 0x48, true, false),
+    route(
+        0x36,
+        "UVM_ENABLE_SYSTEM_WIDE_ATOMICS",
+        0x14,
+        0x10,
+        true,
+        false,
+    ),
+    route(
+        0x37,
+        "UVM_DISABLE_SYSTEM_WIDE_ATOMICS",
+        0x14,
+        0x10,
+        true,
+        false,
+    ),
+    route(
+        0x3e,
+        "UVM_TOOLS_READ_PROCESS_MEMORY",
+        0x28,
+        0x20,
+        true,
+        false,
+    ),
+    route(
+        0x3f,
+        "UVM_TOOLS_WRITE_PROCESS_MEMORY",
+        0x28,
+        0x20,
+        true,
+        false,
+    ),
+    route(
+        0x40,
+        "UVM_TOOLS_GET_PROCESSOR_UUID_TABLE",
+        0x10,
+        0x8,
+        true,
+        false,
+    ),
+    route(
+        0x41,
+        "UVM_MAP_DYNAMIC_PARALLELISM_REGION",
+        0x28,
+        0x20,
+        true,
+        false,
+    ),
+    route(0x42, "UVM_UNMAP_EXTERNAL", 0x28, 0x20, true, false),
+    route(0x35, "UVM_MIGRATE_RANGE_GROUP", 0x20, 0x18, true, false),
+    route(0x43, "UVM_TOOLS_FLUSH_EVENTS", 0x4, 0x0, true, false),
+    route(0x44, "UVM_ALLOC_SEMAPHORE_POOL", 0x2420, 0x2418, true, true),
+    route(0x45, "UVM_CLEAN_UP_ZOMBIE_RESOURCES", 0x4, 0x0, true, false),
+    route(0x47, "UVM_POPULATE_PAGEABLE", 0x18, 0x14, true, false),
+    route(0x48, "UVM_VALIDATE_VA_RANGE", 0x18, 0x10, true, false),
+    route(
+        0x4d,
+        "UVM_TOOLS_GET_PROCESSOR_UUID_TABLE_V2",
+        0x10,
+        0x8,
+        true,
+        false,
+    ),
+    route(0x4e, "UVM_ALLOC_DEVICE_P2P", 0x38, 0x34, true, false),
+    route(0x4f, "UVM_CLEAR_ALL_ACCESS_COUNTERS", 0x4, 0x0, true, false),
+];
+
+pub fn route_of(command: u32) -> Option<&'static Route> {
+    ROUTES.iter().find(|route| route.command == command)
+}
+
+/// Linux error numbers the module returns from the system call itself.
+pub mod errno {
+    pub const ENOSYS: i32 = 38;
+    pub const EBADFD: i32 = 77;
+    pub const EINVAL: i32 = 22;
+    pub const EOPNOTSUPP: i32 = 95;
+}
+
+pub fn get32(block: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap())
+}
+
+pub fn get64(block: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes(block[offset..offset + 8].try_into().unwrap())
+}
+
+pub fn put32(block: &mut [u8], offset: usize, value: u32) {
+    block[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+pub fn put64(block: &mut [u8], offset: usize, value: u64) {
+    block[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+pub fn uuid(block: &[u8], offset: usize) -> [u8; 16] {
+    block[offset..offset + 16].try_into().unwrap()
+}
+
+/// `UvmGpuMappingAttributes` as the handlers read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MappingAttributes {
+    pub gpu_uuid: [u8; 16],
+    pub mapping_type: u32,
+    pub caching_type: u32,
+    pub format_type: u32,
+    pub element_bits: u32,
+    pub compression_type: u32,
+}
+
+impl MappingAttributes {
+    pub fn read(block: &[u8], offset: usize) -> Self {
+        Self {
+            gpu_uuid: uuid(block, offset),
+            mapping_type: get32(block, offset + 0x10),
+            caching_type: get32(block, offset + 0x14),
+            format_type: get32(block, offset + 0x18),
+            element_bits: get32(block, offset + 0x1c),
+            compression_type: get32(block, offset + 0x20),
+        }
+    }
+}

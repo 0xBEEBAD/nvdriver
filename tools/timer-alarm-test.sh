@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/Cargo.toml" <<MANIFEST
+[package]
+name="nv-timer-alarm-test"
+version="0.1.0"
+edition="2021"
+[dependencies]
+nv-rs-core={path="$repo/src/nvidia"}
+nv-rs-abi={path="$repo/src/common/abi"}
+[[test]]
+name="alarm"
+path="$repo/tests/timer-alarm/owned.rs"
+MANIFEST
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo test --manifest-path "$work/Cargo.toml"
+cargo clippy --manifest-path "$work/Cargo.toml" --all-targets -- -D warnings

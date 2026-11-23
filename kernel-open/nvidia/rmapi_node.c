@@ -1,0 +1,825 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Character-device adapter of the Rust RM API nodes: one control node and one device node
+ * per GPU. User memory is copied here; every rule of the protocol lives in Rust
+ * (src/nvidia/src/rmapi). */
+#include <linux/capability.h>
+#include <linux/fdtable.h>
+#include <linux/file.h>
+#include <linux/fs.h>
+#include <linux/io.h>
+#include <linux/list.h>
+#include <linux/miscdevice.h>
+#include <linux/mm.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/pci.h>
+#include <linux/poll.h>
+#include <linux/slab.h>
+#include <linux/uaccess.h>
+#include <linux/vmalloc.h>
+#ifdef CONFIG_COMPAT
+#include <linux/compat.h>
+#endif
+#include "ioctl_policy.h"
+#include "rmapi_node.h"
+
+struct nv_rs_rmapi_gpu {
+    u32 domain;
+    u8 bus, slot, function, reserved;
+    u16 vendor, device;
+    u32 irq;
+    u64 bar0, bar0_size, bar1, bar1_size;
+    u16 subsystem_vendor, subsystem;
+    u8 revision;
+    u32 boot0;
+};
+struct nv_rs_rmapi_write { u64 address; const u8 *data; size_t length; };
+extern size_t nv_rs_rmapi_state_size(void);
+extern size_t nv_rs_rmapi_state_align(void);
+extern int nv_rs_rmapi_init(void *node);
+extern int nv_rs_rmapi_gpu_add(void *node, const struct nv_rs_rmapi_gpu *gpu);
+extern int nv_rs_rmapi_gpu_remove(void *node, u32 domain, u8 bus, u8 slot);
+extern int nv_rs_rmapi_gpu_minor(void *node, u32 domain, u8 bus, u8 slot);
+extern int nv_rs_rmapi_prepare(void *node, u64 owner, bool admin, bool control_node,
+                               u32 gpu_access, u32 escape, u8 *top, size_t top_length,
+                               u64 *address, size_t *length, int *result);
+extern int nv_rs_rmapi_execute(void *node, u64 owner, bool admin, bool control_node,
+                               u32 gpu_access, u32 escape, u8 *top, size_t top_length,
+                               u8 *params, size_t params_length,
+                               struct nv_rs_rmapi_write *writes, u32 *write_count);
+extern int nv_rs_rmapi_gpu_open(void *node, u32 minor);
+extern u32 nv_rs_rmapi_attach_register_count(void);
+extern u32 nv_rs_rmapi_attach_register(u32 index);
+extern bool nv_rs_rmapi_gpu_needs_registers(void *node, u32 minor);
+extern int nv_rs_rmapi_gpu_attach_registers(void *node, u32 minor, const u32 *values, u32 count);
+extern int nv_rs_rmapi_set_host_bridge(void *node, u16 vendor, u16 device);
+extern int nv_rs_rmapi_gpu_release(void *node, u32 minor);
+extern u32 nv_rs_rmapi_register_fd(bool caller_registered, bool target_control,
+                                   bool target_registered, bool same_file);
+extern int nv_rs_rmapi_copy_fault(u32 escape, u8 *top, size_t top_length, bool output);
+extern int nv_rs_rmapi_close(void *node, u64 owner);
+
+/* One lock for the whole node: it stands in for the original's RM API lock. User copies
+ * are made outside it. */
+static DEFINE_MUTEX(nv_rs_rmapi_lock);
+static void *nv_rs_rmapi_state;
+#define NV_RS_RMAPI_MAX_GPUS 32
+#define NV_RS_ESC_REGISTER_FD 0xc9
+#define NV_RS_ESC_ALLOC_OS_EVENT 0xce
+#define NV_RS_ESC_FREE_OS_EVENT 0xcf
+/* The opened file is the owner of the clients allocated through it. `gpu` is the device
+ * node's minor number in the Rust GPU table, or -1 for the control node. `control` is the
+ * control file NV_ESC_REGISTER_FD associated with this file; the reference is held until
+ * release, as the original holds the control file's reference. */
+struct nv_rs_rmapi_file {
+    u64 owner;
+    int gpu;
+    /* Generation of the device node the file was opened on: a file that outlives its GPU
+     * must not count for a later GPU that reuses the minor number. */
+    unsigned int generation;
+    struct file *control;
+    wait_queue_head_t wait;
+    /* The mapping context NV_ESC_RM_MAP_MEMORY attached to this (control) file. Written
+     * once under nv_rs_rmapi_lock and published through `valid`; it then stays for the
+     * life of the file, as the original's nv_alloc_mapping_context_t does, and holds one
+     * use of `alloc`. */
+    struct nv_rs_rmapi_mapping {
+        struct nv_rs_rmapi_alloc *alloc;
+        u64 page_index;
+        u32 protection, caching;
+        int valid;
+    } mapping;
+};
+struct nv_rs_rmapi_gpu_node {
+    struct miscdevice misc;
+    char name[32];
+    bool live;
+    unsigned int generation;
+    /* Register access of the GPU (nv_rs_rmapi_node_gpu_reader); NULL without one. */
+    int (*read32)(void *cookie, u64 offset, u32 *value);
+    void (*release)(void *cookie);
+    void *cookie;
+};
+#define NV_RS_RMAPI_ATTACH_REGISTERS 16
+/* Indexed by the minor number the Rust table gave the GPU; guarded by nv_rs_rmapi_lock. */
+static struct nv_rs_rmapi_gpu_node nv_rs_rmapi_gpu_nodes[NV_RS_RMAPI_MAX_GPUS];
+static const struct file_operations nv_rs_rmapi_operations;
+static const struct file_operations nv_rs_rmapi_gpu_operations;
+
+static struct nv_rs_rmapi_file *nv_rs_rmapi_context(int gpu)
+{
+    struct nv_rs_rmapi_file *context = kzalloc(sizeof(*context), GFP_KERNEL);
+    if (!context)
+        return NULL;
+    context->owner = (u64)(unsigned long)context;
+    context->gpu = gpu;
+    init_waitqueue_head(&context->wait);
+    return context;
+}
+
+/* System memory of the RM API (class 0x3e): the operating-system side the Rust provider
+ * src/nvidia/kernel/rmapi_memory.rs calls. Every function below runs under
+ * nv_rs_rmapi_lock, from an ioctl or a release of one of this driver's RM API nodes; none
+ * touches a device. The pages are ordinary kernel pages with the kernel's cached
+ * attribute: the original also changes the page attributes for the uncached and
+ * write-combined cache types and maps the pages for the GPU's DMA, neither is done here.
+ *
+ * An allocation lives while it has users: the RM object (until nv_rs_rmapi_os_free_pages)
+ * and every file that carries a mapping context of it (until the file is released; the
+ * original defers its nv_free_pages the same way). User mappings do not count: the page
+ * references vm_insert_page took keep their pages after the record is gone. */
+#define NV_RS_RMAPI_MEMORY_MAX_PAGES ((64ull << 20) >> PAGE_SHIFT)
+#define NV_RS_STATUS_INVALID_ARGUMENT 0x1f
+#define NV_RS_STATUS_NO_MEMORY 0x51
+#define NV_RS_STATUS_NOT_SUPPORTED 0x56
+#define NV_RS_STATUS_OBJECT_NOT_FOUND 0x57
+#define NV_RS_STATUS_STATE_IN_USE 0x63
+struct nv_rs_rmapi_alloc {
+    struct list_head link; /* on nv_rs_rmapi_allocs while the RM object holds it */
+    u64 token, count;
+    u32 cache;
+    unsigned int users;
+    void *kernel;
+    struct page *pages[];
+};
+static LIST_HEAD(nv_rs_rmapi_allocs);
+static u64 nv_rs_rmapi_alloc_token;
+/* Pages of all records that still exist, including those only a file context holds. */
+static u64 nv_rs_rmapi_alloc_total;
+static unsigned long nv_rs_rmapi_gpu_cache_flushes;
+
+u32 nv_rs_rmapi_os_alloc_pages(u64 count, u64 page, bool contiguous, u32 cache, u64 *token);
+void nv_rs_rmapi_os_free_pages(u64 token);
+u32 nv_rs_rmapi_os_kernel_map(u64 token, u64 size);
+void nv_rs_rmapi_os_kernel_unmap(u64 token);
+u32 nv_rs_rmapi_os_user_map(u64 token, u64 page_index, u32 page_offset, u64 *address);
+u32 nv_rs_rmapi_os_match_offset(u64 token, u64 address, u64 *page_index);
+u32 nv_rs_rmapi_os_add_context(s32 descriptor, u32 protection, u64 token, u64 page_index,
+                               u32 caching);
+void nv_rs_rmapi_os_flush_gpu_cache(void);
+
+static struct nv_rs_rmapi_alloc *nv_rs_rmapi_alloc_find(u64 token)
+{
+    struct nv_rs_rmapi_alloc *alloc;
+    list_for_each_entry(alloc, &nv_rs_rmapi_allocs, link)
+        if (alloc->token == token)
+            return alloc;
+    return NULL;
+}
+
+static void nv_rs_rmapi_alloc_unmap(struct nv_rs_rmapi_alloc *alloc)
+{
+    if (alloc->kernel && alloc->count > 1)
+        vunmap(alloc->kernel);
+    alloc->kernel = NULL;
+}
+
+/* Drops one use; the last one frees the record and the allocator's page references. */
+static void nv_rs_rmapi_alloc_put(struct nv_rs_rmapi_alloc *alloc)
+{
+    u64 index;
+    if (--alloc->users)
+        return;
+    nv_rs_rmapi_alloc_unmap(alloc);
+    for (index = 0; index < alloc->count; index++)
+        __free_page(alloc->pages[index]);
+    nv_rs_rmapi_alloc_total -= alloc->count;
+    kvfree(alloc);
+}
+
+/* nv_alloc_pages: `count` zeroed 4 KiB pages. Granules other than 4 KiB and contiguous
+ * runs of more than one page are not provided. */
+u32 nv_rs_rmapi_os_alloc_pages(u64 count, u64 page, bool contiguous, u32 cache, u64 *token)
+{
+    struct nv_rs_rmapi_alloc *alloc;
+    u64 index;
+    if (!count || cache > 2)
+        return NV_RS_STATUS_INVALID_ARGUMENT;
+    if (page != PAGE_SIZE || (contiguous && count != 1))
+        return NV_RS_STATUS_NOT_SUPPORTED;
+    if (count > NV_RS_RMAPI_MEMORY_MAX_PAGES - nv_rs_rmapi_alloc_total)
+        return NV_RS_STATUS_NO_MEMORY;
+    alloc = kvzalloc(struct_size(alloc, pages, count), GFP_KERNEL);
+    if (!alloc)
+        return NV_RS_STATUS_NO_MEMORY;
+    for (index = 0; index < count; index++) {
+        alloc->pages[index] = alloc_page(GFP_KERNEL | __GFP_ZERO);
+        if (!alloc->pages[index]) {
+            while (index--)
+                __free_page(alloc->pages[index]);
+            kvfree(alloc);
+            return NV_RS_STATUS_NO_MEMORY;
+        }
+    }
+    alloc->token = ++nv_rs_rmapi_alloc_token;
+    alloc->count = count;
+    alloc->cache = cache;
+    alloc->users = 1;
+    nv_rs_rmapi_alloc_total += count;
+    list_add_tail(&alloc->link, &nv_rs_rmapi_allocs);
+    *token = alloc->token;
+    return 0;
+}
+
+/* nv_free_pages: the RM object is gone; the token names nothing from here on. */
+void nv_rs_rmapi_os_free_pages(u64 token)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    if (!alloc)
+        return;
+    list_del(&alloc->link);
+    nv_rs_rmapi_alloc_unmap(alloc);
+    nv_rs_rmapi_alloc_put(alloc);
+}
+
+/* nv_alloc_kernel_mapping of the whole allocation: the page's own address for one page,
+ * vmap for more. */
+u32 nv_rs_rmapi_os_kernel_map(u64 token, u64 size)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    if (!alloc || size > alloc->count << PAGE_SHIFT)
+        return NV_RS_STATUS_INVALID_ARGUMENT;
+    if (alloc->kernel)
+        return 0;
+    alloc->kernel = alloc->count == 1 ? page_address(alloc->pages[0])
+                                      : vmap(alloc->pages, alloc->count, VM_MAP, PAGE_KERNEL);
+    return alloc->kernel ? 0 : NV_RS_STATUS_NO_MEMORY;
+}
+
+void nv_rs_rmapi_os_kernel_unmap(u64 token)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    if (alloc)
+        nv_rs_rmapi_alloc_unmap(alloc);
+}
+
+/* nv_alloc_user_mapping: the physical address of the page plus the offset in it. */
+u32 nv_rs_rmapi_os_user_map(u64 token, u64 page_index, u32 page_offset, u64 *address)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    if (!alloc || page_index >= alloc->count || page_offset >= PAGE_SIZE)
+        return NV_RS_STATUS_INVALID_ARGUMENT;
+    *address = (u64)page_to_phys(alloc->pages[page_index]) + page_offset;
+    return 0;
+}
+
+/* os_match_mmap_offset: the page of the allocation at this physical address. */
+u32 nv_rs_rmapi_os_match_offset(u64 token, u64 address, u64 *page_index)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    u64 index;
+    for (index = 0; alloc && index < alloc->count; index++) {
+        if ((u64)page_to_phys(alloc->pages[index]) == address) {
+            *page_index = index;
+            return 0;
+        }
+    }
+    return NV_RS_STATUS_OBJECT_NOT_FOUND;
+}
+
+/* nv_add_mapping_context_to_file for system memory: the descriptor must name a file of
+ * this driver's control node (INVALID_ARGUMENT otherwise, as for a closed descriptor), and
+ * a file takes one context for its lifetime (STATE_IN_USE). The file is only looked at
+ * here; fput of a user task defers the final release, which takes nv_rs_rmapi_lock. */
+u32 nv_rs_rmapi_os_add_context(s32 descriptor, u32 protection, u64 token, u64 page_index,
+                               u32 caching)
+{
+    struct nv_rs_rmapi_alloc *alloc = nv_rs_rmapi_alloc_find(token);
+    struct nv_rs_rmapi_file *context;
+    struct file *target = fget(descriptor);
+    u32 status = 0;
+    if (!target)
+        return NV_RS_STATUS_INVALID_ARGUMENT;
+    context = target->private_data;
+    if (target->f_op != &nv_rs_rmapi_operations || !alloc || page_index >= alloc->count) {
+        status = NV_RS_STATUS_INVALID_ARGUMENT;
+    } else if (context->mapping.valid) {
+        status = NV_RS_STATUS_STATE_IN_USE;
+    } else {
+        alloc->users++;
+        context->mapping.alloc = alloc;
+        context->mapping.page_index = page_index;
+        context->mapping.protection = protection;
+        context->mapping.caching = caching;
+        smp_store_release(&context->mapping.valid, 1);
+    }
+    fput(target);
+    return status;
+}
+
+/* The release of GPU-cacheable system memory. The original writes 1 to the BAR0
+ * registers 0x70000, 0x70010 and 0x70004 and polls each; that needs the GPU's register
+ * mapping, which these nodes do not have. Counted, nothing else. */
+void nv_rs_rmapi_os_flush_gpu_cache(void)
+{
+    nv_rs_rmapi_gpu_cache_flushes++;
+}
+
+static int nv_rs_rmapi_open(struct inode *inode, struct file *file)
+{
+    struct nv_rs_rmapi_file *context = nv_rs_rmapi_context(-1);
+    if (!context)
+        return -ENOMEM;
+    file->private_data = context;
+    return nonseekable_open(inode, file);
+}
+
+/* The registers the original's attach and copy-engine load read for the controls this node
+ * answers (the Rust side lists them: the fuse and Jtag status words and the eleven PCE-LCE
+ * mapping words of the copy engines). Read once per GPU, at the first
+ * open of its device node, through the reader the PCI driver registered. Nothing is
+ * written. A failed or missing read leaves the dependent control unavailable. Caller
+ * holds nv_rs_rmapi_lock, which also keeps the GPU from being removed meanwhile. */
+static void nv_rs_rmapi_read_attach_registers(struct nv_rs_rmapi_gpu_node *node, int gpu)
+{
+    u32 values[NV_RS_RMAPI_ATTACH_REGISTERS];
+    u32 count = nv_rs_rmapi_attach_register_count(), index;
+    if (!node->read32 || count > NV_RS_RMAPI_ATTACH_REGISTERS ||
+        !nv_rs_rmapi_gpu_needs_registers(nv_rs_rmapi_state, gpu))
+        return;
+    for (index = 0; index < count; index++) {
+        if (node->read32(node->cookie, nv_rs_rmapi_attach_register(index), &values[index]))
+            return;
+    }
+    nv_rs_rmapi_gpu_attach_registers(nv_rs_rmapi_state, gpu, values, count);
+}
+
+/* Device node. The open succeeds without engine initialization and attaches the GPU: it is
+ * then listed as attached and device objects can be made on it, but only the controls that
+ * need no engine state answer (see the implementation notes). The original runs the whole
+ * adapter initialization here and fails the open without it. */
+static int nv_rs_rmapi_gpu_open_file(struct inode *inode, struct file *file)
+{
+    /* misc_open left the miscdevice in private_data. */
+    struct nv_rs_rmapi_gpu_node *node =
+        container_of(file->private_data, struct nv_rs_rmapi_gpu_node, misc);
+    int gpu = (int)(node - nv_rs_rmapi_gpu_nodes);
+    struct nv_rs_rmapi_file *context = nv_rs_rmapi_context(gpu);
+    int result;
+    if (!context)
+        return -ENOMEM;
+    mutex_lock(&nv_rs_rmapi_lock);
+    result = node->live ? nv_rs_rmapi_gpu_open(nv_rs_rmapi_state, gpu) : -ENODEV;
+    context->generation = node->generation;
+    if (!result)
+        nv_rs_rmapi_read_attach_registers(node, gpu);
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (result) {
+        kfree(context);
+        return result;
+    }
+    file->private_data = context;
+    return nonseekable_open(inode, file);
+}
+
+static int nv_rs_rmapi_release(struct inode *inode, struct file *file)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    (void)inode;
+    mutex_lock(&nv_rs_rmapi_lock);
+    nv_rs_rmapi_close(nv_rs_rmapi_state, context->owner);
+    if (context->gpu >= 0 && nv_rs_rmapi_gpu_nodes[context->gpu].live &&
+        nv_rs_rmapi_gpu_nodes[context->gpu].generation == context->generation)
+        nv_rs_rmapi_gpu_release(nv_rs_rmapi_state, context->gpu);
+    /* No mapping of this file is left (a mapping holds the file): its context goes. */
+    if (context->mapping.valid)
+        nv_rs_rmapi_alloc_put(context->mapping.alloc);
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (context->control)
+        fput(context->control);
+    kfree(context);
+    return 0;
+}
+
+/* nv_is_gpu_accessible of the original's open layer: the device nodes the calling process
+ * holds open. Runs under the files lock (no sleeping), so it only collects the files'
+ * (minor, generation) pairs; nv_rs_rmapi_gpu_access checks them under the node lock. */
+struct nv_rs_rmapi_access { u32 seen; unsigned int generation[NV_RS_RMAPI_MAX_GPUS]; };
+static int nv_rs_rmapi_match_gpu(const void *cookie, struct file *file, unsigned int fd)
+{
+    struct nv_rs_rmapi_access *access = (struct nv_rs_rmapi_access *)cookie;
+    (void)fd;
+    if (file->f_op == &nv_rs_rmapi_gpu_operations) {
+        struct nv_rs_rmapi_file *context = file->private_data;
+        /* private_data still holds the miscdevice while the open is in progress. */
+        if (context && context->owner == (u64)(unsigned long)context &&
+            !(access->seen & (1u << context->gpu))) {
+            access->seen |= 1u << context->gpu;
+            access->generation[context->gpu] = context->generation;
+        }
+    }
+    return 0;
+}
+
+/* Mask of the minor numbers of live device nodes the calling process holds open. Call with
+ * nv_rs_rmapi_lock held. */
+static u32 nv_rs_rmapi_gpu_access(const struct nv_rs_rmapi_access *access)
+{
+    u32 mask = 0;
+    int gpu;
+    for (gpu = 0; gpu < NV_RS_RMAPI_MAX_GPUS; gpu++)
+        if ((access->seen & (1u << gpu)) && nv_rs_rmapi_gpu_nodes[gpu].live &&
+            nv_rs_rmapi_gpu_nodes[gpu].generation == access->generation[gpu])
+            mask |= 1u << gpu;
+    return mask;
+}
+
+/* NV_ESC_REGISTER_FD: associates a control file with the calling file. */
+static int nv_rs_rmapi_register(struct file *file, const u8 *top, size_t size)
+{
+    struct nv_rs_rmapi_file *context = file->private_data, *target_context = NULL;
+    struct file *target;
+    s32 fd;
+    u32 status;
+    if (size != sizeof(fd))
+        return -EINVAL;
+    memcpy(&fd, top, sizeof(fd));
+    target = fget(fd);
+    if (target && target->f_op == &nv_rs_rmapi_operations)
+        target_context = target->private_data;
+    mutex_lock(&nv_rs_rmapi_lock);
+    status = nv_rs_rmapi_register_fd(context->control != NULL, target_context != NULL,
+                                     target_context && target_context->control != NULL,
+                                     target == file);
+    if (!status) {
+        context->control = target;
+        target = NULL;
+    }
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (target)
+        fput(target);
+    /* rm_ioctl's non-zero result becomes -EINVAL; the block goes back unchanged. */
+    return status ? -EINVAL : 0;
+}
+
+static long nv_rs_rmapi_ioctl(struct file *file, unsigned int command, unsigned long argument)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    struct nv_rs_request request;
+    struct nv_rs_xfer xfer;
+    struct nv_rs_rmapi_write writes[3];
+    void __user *user;
+    u8 *top, *params = NULL;
+    u64 address = 0, owner = context->owner;
+    size_t length = 0;
+    u32 write_count = 0, index;
+    bool admin = capable(CAP_SYS_ADMIN), control_node = context->gpu < 0;
+    struct nv_rs_rmapi_access access = { 0 };
+    u32 gpu_access;
+    int result, step;
+
+    result = nv_rs_plan(command, argument, NULL, &request);
+    if (result == 1) {
+        if (copy_from_user(&xfer, (void __user *)argument, sizeof(xfer)))
+            return -EFAULT;
+        result = nv_rs_plan(command, argument, &xfer, &request);
+    }
+    if (result)
+        return result;
+    user = u64_to_user_ptr(request.pointer);
+    top = kmalloc(request.size ? request.size : 1, GFP_KERNEL);
+    if (!top)
+        return -ENOMEM;
+    if (copy_from_user(top, user, request.size)) {
+        kfree(top);
+        return -EFAULT;
+    }
+    if (request.command == NV_RS_ESC_REGISTER_FD) {
+        result = nv_rs_rmapi_register(file, top, request.size);
+        goto copy_top;
+    }
+    iterate_fd(current->files, 0, nv_rs_rmapi_match_gpu, &access);
+    if (mutex_lock_interruptible(&nv_rs_rmapi_lock)) {
+        kfree(top);
+        return -ERESTARTSYS;
+    }
+    /* A file that registered a control file acts for it (RmIoctl: clientOSInfo is
+     * nvfp->ctl_nvfp when set), so that an event object can be made through a device file
+     * under a client of the control file. The association is written once under this lock
+     * and the control file is held until release. The OS event escapes are handled in
+     * front of that (rm_ioctl) and record the calling file itself. */
+    if (context->control && request.command != NV_RS_ESC_ALLOC_OS_EVENT &&
+        request.command != NV_RS_ESC_FREE_OS_EVENT)
+        owner = ((struct nv_rs_rmapi_file *)context->control->private_data)->owner;
+    gpu_access = nv_rs_rmapi_gpu_access(&access);
+    step = nv_rs_rmapi_prepare(nv_rs_rmapi_state, owner, admin, control_node,
+                               gpu_access, request.command, top, request.size, &address,
+                               &length, &result);
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (step < 0) {
+        result = step;
+        goto out;
+    }
+    if (step == 1)
+        goto copy_top;
+    if (length) {
+        params = kvmalloc(length, GFP_KERNEL);
+        if (!params) {
+            result = -ENOMEM;
+            goto out;
+        }
+        if (copy_from_user(params, u64_to_user_ptr(address), length)) {
+            result = nv_rs_rmapi_copy_fault(request.command, top, request.size, false);
+            length = 0;
+            goto copy_top;
+        }
+    }
+    if (mutex_lock_interruptible(&nv_rs_rmapi_lock)) {
+        result = -ERESTARTSYS;
+        goto out;
+    }
+    /* The lock was dropped for the user copy: a GPU may have left meanwhile. */
+    gpu_access = nv_rs_rmapi_gpu_access(&access);
+    result = nv_rs_rmapi_execute(nv_rs_rmapi_state, owner, admin, control_node,
+                                 gpu_access, request.command, top, request.size, params, length,
+                                 writes, &write_count);
+    mutex_unlock(&nv_rs_rmapi_lock);
+    for (index = 0; index < write_count; index++) {
+        if (copy_to_user(u64_to_user_ptr(writes[index].address), writes[index].data,
+                         writes[index].length)) {
+            nv_rs_rmapi_copy_fault(request.command, top, request.size, true);
+            break;
+        }
+    }
+    if (length && copy_to_user(u64_to_user_ptr(address), params, length))
+        nv_rs_rmapi_copy_fault(request.command, top, request.size, true);
+copy_top:
+    /* As nvidia_ioctl: the block goes back whatever the result is. */
+    if (copy_to_user(user, top, request.size))
+        result = -EFAULT;
+out:
+    kvfree(params);
+    kfree(top);
+    return result;
+}
+
+#ifdef CONFIG_COMPAT
+static long nv_rs_rmapi_compat_ioctl(struct file *file, unsigned int command, unsigned long arg)
+{
+    return nv_rs_rmapi_ioctl(file, command, (unsigned long)compat_ptr(arg));
+}
+#endif
+
+/* All pages are inserted by mmap; nothing is ever faulted in (nvidia_fault on the
+ * control node). */
+static vm_fault_t nv_rs_rmapi_fault(struct vm_fault *fault)
+{
+    (void)fault;
+    return VM_FAULT_SIGBUS;
+}
+static const struct vm_operations_struct nv_rs_rmapi_vm_operations = {
+    .fault = nv_rs_rmapi_fault,
+};
+
+/* nvidia_mmap_helper for the control node (nv-mmap.c): a file without a mapping context
+ * is refused with EINVAL (always the case for a device-node file here: BAR mappings do
+ * not exist), the offset must be 0, the mapping starts at the context's page and must end
+ * inside the allocation (ERANGE). The pages are inserted at once with vm_insert_page,
+ * whose page references keep them alive while mapped.
+ *
+ * Differences from the original: a private mapping is refused with EINVAL (the original
+ * turns it into a shared one by setting VM_SHARED afterwards); the pages are always mapped
+ * cached (the original applies the allocation's cache type to the protection, after
+ * changing the pages' kernel attributes at allocation); a read-only context is applied
+ * before the pages are inserted, not after.
+ *
+ * The context is immutable once valid and holds a use of the allocation until the file is
+ * released, so nothing is locked here. */
+static int nv_rs_rmapi_mmap(struct file *file, struct vm_area_struct *vma)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    const struct nv_rs_rmapi_mapping *mapping = &context->mapping;
+    unsigned long address = vma->vm_start;
+    u64 pages = (vma->vm_end - vma->vm_start) >> PAGE_SHIFT, index;
+    if (!smp_load_acquire(&mapping->valid))
+        return -EINVAL;
+    if (vma->vm_pgoff != 0 || !(vma->vm_flags & VM_SHARED))
+        return -EINVAL;
+    if (mapping->page_index + pages > mapping->alloc->count)
+        return -ERANGE;
+    if (!(mapping->protection & 2)) {
+        vma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE);
+        vma->vm_page_prot = vm_get_page_prot(vma->vm_flags);
+    }
+    vma->vm_flags |= VM_DONTEXPAND | VM_DONTDUMP;
+    vma->vm_ops = &nv_rs_rmapi_vm_operations;
+    for (index = mapping->page_index; index < mapping->page_index + pages; index++) {
+        /* On failure the caller removes the area and with it the pages inserted so far. */
+        if (vm_insert_page(vma, address, mapping->alloc->pages[index]))
+            return -EAGAIN;
+        address += PAGE_SIZE;
+    }
+    return 0;
+}
+
+/* OS events can be allocated and event objects registered on them (rmapi::event), but
+ * nothing posts an event yet, so nothing is ever pending: like the original's nvidia_poll
+ * with an empty queue, the caller is queued and no bit is reported. */
+static __poll_t nv_rs_rmapi_poll(struct file *file, poll_table *wait)
+{
+    struct nv_rs_rmapi_file *context = file->private_data;
+    if (!(file->f_flags & O_NONBLOCK))
+        poll_wait(file, &context->wait, wait);
+    return 0;
+}
+
+static const struct file_operations nv_rs_rmapi_operations = {
+    .owner = THIS_MODULE, .open = nv_rs_rmapi_open, .release = nv_rs_rmapi_release,
+    .unlocked_ioctl = nv_rs_rmapi_ioctl,
+#ifdef CONFIG_COMPAT
+    .compat_ioctl = nv_rs_rmapi_compat_ioctl,
+#endif
+    .mmap = nv_rs_rmapi_mmap, .poll = nv_rs_rmapi_poll,
+    .llseek = no_llseek,
+};
+static const struct file_operations nv_rs_rmapi_gpu_operations = {
+    .owner = THIS_MODULE, .open = nv_rs_rmapi_gpu_open_file, .release = nv_rs_rmapi_release,
+    .unlocked_ioctl = nv_rs_rmapi_ioctl,
+#ifdef CONFIG_COMPAT
+    .compat_ioctl = nv_rs_rmapi_compat_ioctl,
+#endif
+    .mmap = nv_rs_rmapi_mmap, .poll = nv_rs_rmapi_poll,
+    .llseek = no_llseek,
+};
+static struct miscdevice nv_rs_rmapi_device = {
+    .minor = MISC_DYNAMIC_MINOR, .name = "nvidia-rs-rmapi-ctl",
+    .fops = &nv_rs_rmapi_operations, .mode = 0600,
+};
+
+/* Lists the GPU on the control node and creates its device node
+ * /dev/nvidia-rs-rmapi-gpu<minor>. Returns the minor number or a negative errno. */
+int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
+{
+    struct nv_rs_rmapi_gpu gpu = {
+        .domain = pci_domain_nr(pdev->bus), .bus = pdev->bus->number,
+        .slot = PCI_SLOT(pdev->devfn), .function = PCI_FUNC(pdev->devfn),
+        .vendor = pdev->vendor, .device = pdev->device, .irq = pdev->irq,
+        .bar0 = pci_resource_start(pdev, 0), .bar0_size = pci_resource_len(pdev, 0),
+        .bar1 = pci_resource_start(pdev, 1), .bar1_size = pci_resource_len(pdev, 1),
+        .subsystem_vendor = pdev->subsystem_vendor, .subsystem = pdev->subsystem_device,
+        .revision = pdev->revision, .boot0 = boot0,
+    };
+    struct nv_rs_rmapi_gpu_node *node;
+    int minor, result;
+    if (!nv_rs_rmapi_state)
+        return -ENODEV;
+    mutex_lock(&nv_rs_rmapi_lock);
+    minor = nv_rs_rmapi_gpu_add(nv_rs_rmapi_state, &gpu);
+    if (minor >= NV_RS_RMAPI_MAX_GPUS || (minor >= 0 && nv_rs_rmapi_gpu_nodes[minor].live)) {
+        nv_rs_rmapi_gpu_remove(nv_rs_rmapi_state, gpu.domain, gpu.bus, gpu.slot);
+        minor = -ENOSPC;
+    }
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (minor < 0)
+        return minor;
+    /* Registered outside the lock: an open may arrive at once and takes the lock. */
+    node = &nv_rs_rmapi_gpu_nodes[minor];
+    memset(&node->misc, 0, sizeof(node->misc));
+    snprintf(node->name, sizeof(node->name), "nvidia-rs-rmapi-gpu%d", minor);
+    node->misc.minor = MISC_DYNAMIC_MINOR;
+    node->misc.name = node->name;
+    node->misc.fops = &nv_rs_rmapi_gpu_operations;
+    node->misc.mode = 0600;
+    mutex_lock(&nv_rs_rmapi_lock);
+    node->read32 = NULL;
+    node->release = NULL;
+    node->cookie = NULL;
+    node->live = true;
+    mutex_unlock(&nv_rs_rmapi_lock);
+    result = misc_register(&node->misc);
+    if (result) {
+        mutex_lock(&nv_rs_rmapi_lock);
+        node->live = false;
+        nv_rs_rmapi_gpu_remove(nv_rs_rmapi_state, gpu.domain, gpu.bus, gpu.slot);
+        mutex_unlock(&nv_rs_rmapi_lock);
+        return result;
+    }
+    return minor;
+}
+
+int nv_rs_rmapi_node_gpu_reader(struct pci_dev *pdev,
+                                int (*read32)(void *cookie, u64 offset, u32 *value),
+                                void (*release)(void *cookie), void *cookie)
+{
+    int minor;
+    if (!nv_rs_rmapi_state)
+        return -ENODEV;
+    mutex_lock(&nv_rs_rmapi_lock);
+    minor = nv_rs_rmapi_gpu_minor(nv_rs_rmapi_state, pci_domain_nr(pdev->bus),
+                                  pdev->bus->number, PCI_SLOT(pdev->devfn));
+    if (minor >= 0 && minor < NV_RS_RMAPI_MAX_GPUS && nv_rs_rmapi_gpu_nodes[minor].live) {
+        nv_rs_rmapi_gpu_nodes[minor].read32 = read32;
+        nv_rs_rmapi_gpu_nodes[minor].release = release;
+        nv_rs_rmapi_gpu_nodes[minor].cookie = cookie;
+        minor = 0;
+    } else {
+        minor = -ENOENT;
+    }
+    mutex_unlock(&nv_rs_rmapi_lock);
+    return minor;
+}
+
+/* The PCI function is leaving. Files of its device node may still be open: they keep
+ * working as files (their clients are freed at release), but the GPU is gone from the
+ * table, its devices are freed here and new opens fail. */
+void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
+{
+    void (*release)(void *cookie) = NULL;
+    void *cookie = NULL;
+    int minor;
+    if (!nv_rs_rmapi_state)
+        return;
+    mutex_lock(&nv_rs_rmapi_lock);
+    minor = nv_rs_rmapi_gpu_minor(nv_rs_rmapi_state, pci_domain_nr(pdev->bus),
+                                  pdev->bus->number, PCI_SLOT(pdev->devfn));
+    nv_rs_rmapi_gpu_remove(nv_rs_rmapi_state, pci_domain_nr(pdev->bus), pdev->bus->number,
+                           PCI_SLOT(pdev->devfn));
+    if (minor >= 0 && minor < NV_RS_RMAPI_MAX_GPUS && nv_rs_rmapi_gpu_nodes[minor].live) {
+        nv_rs_rmapi_gpu_nodes[minor].live = false;
+        nv_rs_rmapi_gpu_nodes[minor].generation++;
+        release = nv_rs_rmapi_gpu_nodes[minor].release;
+        cookie = nv_rs_rmapi_gpu_nodes[minor].cookie;
+        nv_rs_rmapi_gpu_nodes[minor].read32 = NULL;
+        nv_rs_rmapi_gpu_nodes[minor].release = NULL;
+        nv_rs_rmapi_gpu_nodes[minor].cookie = NULL;
+    } else {
+        minor = -1;
+    }
+    mutex_unlock(&nv_rs_rmapi_lock);
+    if (minor >= 0)
+        misc_deregister(&nv_rs_rmapi_gpu_nodes[minor].misc);
+    if (release)
+        release(cookie);
+}
+
+int nv_rs_rmapi_node_init(void)
+{
+    void *state;
+    int result;
+    if (nv_rs_rmapi_state_align() > ARCH_KMALLOC_MINALIGN ||
+        nv_rs_rmapi_state_size() > 4 * 1024 * 1024)
+        return -EINVAL;
+    state = kvzalloc(nv_rs_rmapi_state_size(), GFP_KERNEL);
+    if (!state)
+        return -ENOMEM;
+    result = nv_rs_rmapi_init(state);
+    if (result) {
+        kvfree(state);
+        return result;
+    }
+    {
+        /* The chipset input of the host capabilities: the first host bridge the PCI core
+         * lists (configuration ids only; nothing of a GPU is touched). */
+        struct pci_dev *bridge = pci_get_class(PCI_CLASS_BRIDGE_HOST << 8, NULL);
+        if (bridge) {
+            nv_rs_rmapi_set_host_bridge(state, bridge->vendor, bridge->device);
+            pci_dev_put(bridge);
+        }
+    }
+    nv_rs_rmapi_state = state;
+    result = misc_register(&nv_rs_rmapi_device);
+    if (result) {
+        nv_rs_rmapi_state = NULL;
+        kvfree(state);
+    }
+    return result;
+}
+
+void nv_rs_rmapi_node_exit(void)
+{
+    if (!nv_rs_rmapi_state)
+        return;
+    /* Deregistration waits for no one: open files pin the module, so none exist here. The
+     * PCI driver removes its GPUs' device nodes before this runs; a node that is still
+     * live is removed here. */
+    {
+        int gpu;
+        for (gpu = 0; gpu < NV_RS_RMAPI_MAX_GPUS; gpu++) {
+            if (nv_rs_rmapi_gpu_nodes[gpu].live) {
+                nv_rs_rmapi_gpu_nodes[gpu].live = false;
+                nv_rs_rmapi_gpu_nodes[gpu].generation++;
+                misc_deregister(&nv_rs_rmapi_gpu_nodes[gpu].misc);
+                if (nv_rs_rmapi_gpu_nodes[gpu].release)
+                    nv_rs_rmapi_gpu_nodes[gpu].release(nv_rs_rmapi_gpu_nodes[gpu].cookie);
+                nv_rs_rmapi_gpu_nodes[gpu].read32 = NULL;
+                nv_rs_rmapi_gpu_nodes[gpu].release = NULL;
+            }
+        }
+    }
+    misc_deregister(&nv_rs_rmapi_device);
+    /* Every file is released by now, and with it every client and its memory objects: the
+     * list is empty and no record exists. Anything else is a leak: it is reported, and
+     * what is still on the list is freed. */
+    if (nv_rs_rmapi_alloc_total)
+        pr_err("nvidia_rs: rmapi memory: %llu pages still allocated at node exit\n",
+               nv_rs_rmapi_alloc_total);
+    while (!list_empty(&nv_rs_rmapi_allocs)) {
+        struct nv_rs_rmapi_alloc *alloc =
+            list_first_entry(&nv_rs_rmapi_allocs, struct nv_rs_rmapi_alloc, link);
+        list_del(&alloc->link);
+        alloc->users = 1;
+        nv_rs_rmapi_alloc_put(alloc);
+    }
+    kvfree(nv_rs_rmapi_state);
+    nv_rs_rmapi_state = NULL;
+}

@@ -1,0 +1,5 @@
+[package]
+name = "nv-rs-abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true

@@ -1,0 +1,1456 @@
+//! CPU timeout configuration at the adapter factory boundary.
+use crate::{
+    acr_bringup, bar1_bringup, device_software, fifo_bringup,
+    firmware_pack::{self, LoadedPack},
+    gpu::{GpuLease, LockedGpuRegisters},
+    gpu_registry, gr_bringup,
+    hypervisor::BuildProduct,
+    irq::ColdRegistration,
+    nvdec_bringup,
+    pci::{PmuStartup, PmuStartupOwner},
+    pmu_bringup, runtime_threads,
+    scheduling::{Diagnostics, ThreadServices},
+    thread_state, timeout_runtime,
+};
+use nv_rs_abi::NvStatus;
+use nv_rs_core::gpu::{
+    bringup::ExecutedStatus,
+    bus_stage, mc_load, mc_reset, pmu_sequence, pmu_wait,
+    stage::{self, Nv033863Record, Sanity},
+    thread_timeout::Node,
+    timeout,
+    timer::init as timer_init,
+};
+use nv_rs_core::mmu::{bar2_setup, placement, pramin};
+
+extern "C" {
+    fn nv_rs_rm_api_lock();
+    fn nv_rs_rm_api_unlock();
+    fn nv_rs_hardware_inventory() -> bool;
+    fn nv_rs_bringup_level() -> u32;
+    fn nv_rs_bringup_bar1() -> bool;
+    fn nv_rs_bringup_note(pci: *mut core::ffi::c_void, code: u32, value: u32);
+    fn nv_rs_os_busy_us(microseconds: u32);
+    fn nv_rs_pci_bar2_map(pci: *mut core::ffi::c_void, bytes: u64) -> i32;
+    fn nv_rs_pci_bar2_unmap(pci: *mut core::ffi::c_void);
+    fn nv_rs_pci_bar2_read32(pci: *mut core::ffi::c_void, offset: u64, value: *mut u32) -> i32;
+    fn nv_rs_pci_bar2_write32(pci: *mut core::ffi::c_void, offset: u64, value: u32) -> i32;
+    fn nv_rs_hardware_inventory_log(pci: *mut core::ffi::c_void, offset: u32, value: u32);
+    fn nv_rs_hardware_inventory_firmware(
+        pci: *mut core::ffi::c_void,
+        error: i32,
+        records: u32,
+        bytes: u32,
+    );
+    #[cfg(nv_rs_edu_guest)]
+    fn vm_verify_open_irq(pci: *mut core::ffi::c_void, mode: u32) -> i32;
+}
+
+struct ApiGuard;
+
+impl ApiGuard {
+    unsafe fn acquire() -> Self {
+        nv_rs_rm_api_lock();
+        Self
+    }
+}
+
+impl Drop for ApiGuard {
+    fn drop(&mut self) {
+        unsafe { nv_rs_rm_api_unlock() };
+    }
+}
+
+// The ordinary startup path has no diagnostic callbacks. If configuration
+// requests one, return the service error rather than claiming it executed.
+struct UnavailableDiagnostics;
+impl Diagnostics for UnavailableDiagnostics {
+    fn print_node(&mut self, _: &Node) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn configured_timeout(&mut self, _: u64) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn assert_timeout(&mut self) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn log_yield(&mut self) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+}
+
+fn status_errno(status: NvStatus) -> i32 {
+    match status {
+        NvStatus(0x51) => -12,
+        NvStatus::NOT_SUPPORTED => -95,
+        _ => -5,
+    }
+}
+
+/// Configure the first software graph under its operation lock. The caller
+/// supplies the real entry point address for the registry trace.
+/// # Safety
+/// The caller holds the selected adapter's access policy in process context.
+/// Lock order is GPU operation, then software manager. Registration, clock
+/// reads, current-entry reset, and release do not reenter the manager.
+pub unsafe fn configure_timeout(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    caller: u64,
+) -> Result<(), i32> {
+    configure_timeout_with(lease, guard, |registry, view| {
+        let mut services = ThreadServices::new(UnavailableDiagnostics);
+        let mut current = registry
+            .enter(0, caller, &mut services)
+            .map_err(status_errno)?
+            .ok_or(-95)?;
+        initialize_timeout(view, &mut current, &mut services)
+    })
+}
+
+unsafe fn configure_timeout_with(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    configure: impl FnOnce(&thread_state::Registry, device_software::View<'_>) -> Result<(), i32>,
+) -> Result<(), i32> {
+    runtime_threads::with_configuration(|registry| {
+        device_software::with(lease, guard, |view| {
+            match view.record.phase() {
+                timeout_runtime::Phase::Configured => return Ok(()),
+                timeout_runtime::Phase::Fresh => {}
+                _ => return Err(-5),
+            }
+            configure(registry, view)
+        })
+        .map_err(|error| error.kernel)?
+    })?
+}
+
+fn initialize_timeout(
+    mut view: device_software::View<'_>,
+    current: &mut thread_state::Entry<'_>,
+    services: &mut ThreadServices<UnavailableDiagnostics>,
+) -> Result<(), i32> {
+    let mut product = BuildProduct::current().map_err(|_| -95)?;
+    view.initialize_timeout(current, &mut product, services)
+        .map_err(|error| match error {
+            timeout_runtime::Error::Parent(errno) => errno,
+            timeout_runtime::Error::Service(status) => status_errno(status),
+            _ => -5,
+        })
+}
+
+/// Read-only GV100 registers logged for bring-up when the module parameter
+/// asks for it: identity, interrupt and engine enables, PTIMER, the FIFO
+/// configuration with its PBDMA runlist masks, the 64 device-info words, the
+/// local memory range and the control and security words of the PMU, SEC2,
+/// FECS and GPCCS Falcons. Each entry is a first offset and a word count.
+static INVENTORY: [(u32, u32); 23] = [
+    (0x0000_0000, 2),
+    (0x0000_0a00, 1),
+    (0x0000_0100, 2),
+    (0x0000_0140, 2),
+    (0x0000_0200, 1),
+    (0x0000_1100, 1),
+    (0x0000_1140, 1),
+    (0x0000_9080, 1),
+    (0x0000_9400, 1),
+    (0x0000_9410, 1),
+    (0x0008_8000, 4),
+    (0x0000_2004, 1),
+    (0x0000_2390, 16),
+    (0x0002_2700, 64),
+    (0x0010_0ce0, 1),
+    (0x0010_a100, 1),
+    (0x0010_a240, 1),
+    (0x0008_7100, 1),
+    (0x0008_7240, 1),
+    (0x0040_9100, 1),
+    (0x0040_9240, 1),
+    (0x0041_a100, 1),
+    (0x0041_a240, 1),
+];
+
+/// Diagnostic only. It performs no writes and is not part of initialization.
+fn log_inventory(lease: &GpuLease) -> Result<(), i32> {
+    let mut guard = unsafe { lease.lock_register_io() }?;
+    for &(first, count) in INVENTORY.iter() {
+        for index in 0..count {
+            let offset = first + index * 4;
+            let value = guard.read(offset)?;
+            unsafe { nv_rs_hardware_inventory_log(guard.pci_token(), offset, value) };
+        }
+    }
+    // Report whether the packed firmware container is installed and well
+    // formed. Nothing is decoded or sent to the GPU here.
+    let pci = guard.pci_token();
+    drop(guard);
+    let (error, records, bytes) = match unsafe { LoadedPack::request_gv100(pci) } {
+        Ok(loaded) => match loaded.pack() {
+            Ok(pack) => (0, pack.len(), loaded.size() as u32),
+            Err(_) => (-22, 0, 0),
+        },
+        Err(firmware_pack::Error::Request(error)) => (error, 0, 0),
+        Err(firmware_pack::Error::Format(_)) => (-22, 0, 0),
+    };
+    unsafe { nv_rs_hardware_inventory_firmware(pci, error, records, bytes) };
+    Ok(())
+}
+
+struct McRegisters<'a>(&'a mut LockedGpuRegisters);
+impl nv_rs_core::gpu::registers::RegisterIo for McRegisters<'_> {
+    fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        self.0.read32(offset)
+    }
+    fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        self.0.write32(offset, value)
+    }
+}
+impl mc_load::Io for McRegisters<'_> {
+    fn delay_us(&mut self, microseconds: u32) -> Result<(), NvStatus> {
+        unsafe { nv_rs_os_busy_us(microseconds) };
+        Ok(())
+    }
+}
+
+/// Note codes logged by the direct bring-up path.
+const NOTE_MC_RESET: u32 = 0x4d43_0003;
+const NOTE_MC_RESET_ENABLE: u32 = 0x4d43_0004;
+const NOTE_RESET_DIAGNOSTIC: u32 = 0x4d43_00d0;
+const NOTE_MC_LOAD: u32 = 0x4d43_0001;
+/// The PMC enable word or the bus interrupt mask could not be written back
+/// at the end of the direct bring-up (or the registers could not be locked
+/// for it): the value that PMC enable should have.
+const NOTE_RESTORE_FAILED: u32 = 0x4d43_00fe;
+
+/// Services of the first-open engine reset _nv043609rm for the direct
+/// bring-up path. The full reset reaches only the register, delay and bus
+/// methods; the partial-reset callees have no provider here.
+pub(crate) struct McReset<'a>(pub(crate) &'a mut LockedGpuRegisters);
+impl McReset<'_> {
+    fn note(&mut self, value: u32) {
+        unsafe { nv_rs_bringup_note(self.0.pci_token(), NOTE_RESET_DIAGNOSTIC, value) };
+    }
+}
+impl nv_rs_core::gpu::registers::RegisterIo for McReset<'_> {
+    fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        self.0.read32(offset)
+    }
+    fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        self.0.write32(offset, value)
+    }
+}
+impl bus_stage::Diagnostics for McReset<'_> {
+    fn log(&mut self, _module: u32, location: u32) -> Result<(), NvStatus> {
+        self.note(location);
+        Ok(())
+    }
+    fn log_status(
+        &mut self,
+        _module: u32,
+        location: u32,
+        _status: NvStatus,
+    ) -> Result<(), NvStatus> {
+        self.note(location);
+        Ok(())
+    }
+    fn log_bus_timeout(
+        &mut self,
+        _module: u32,
+        location: u32,
+        address: u32,
+        detail: u32,
+        _bit0: u32,
+    ) -> Result<(), NvStatus> {
+        self.note(location);
+        self.note(address);
+        self.note(detail);
+        Ok(())
+    }
+    fn assert_failed(&mut self, line: u32) -> Result<(), NvStatus> {
+        self.note(line);
+        Ok(())
+    }
+    fn nv046747(&mut self, _status: NvStatus, line: u32) -> Result<(), NvStatus> {
+        self.note(line);
+        Ok(())
+    }
+    fn nv046752(&mut self, _level: u32, _status: NvStatus, line: u32) -> Result<(), NvStatus> {
+        self.note(line);
+        Ok(())
+    }
+}
+/// The function at OBJBUS+220 uses none of these; StateLoad proper does, and
+/// its providers (BAR2 instance block, system-memory flush, GPU+22c8 object)
+/// do not exist yet.
+impl bus_stage::LoadServices for McReset<'_> {
+    fn nv030976(&mut self, _region: u32) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn gpu_slot_5c8(&mut self, _region: u32) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn gpu_1f80_slot_4e8(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn bar2_instance_address(&mut self) -> Result<u64, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn bar2_instance_aperture(&mut self) -> Result<u8, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv039553(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv036619(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn gpu_22c8_11d8_present(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv019282(&mut self, _id: u32, _byte: u8) -> Result<u8, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv019141(&mut self, _id: u32, _byte: u8) -> Result<u8, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+}
+impl mc_reset::Services for McReset<'_> {
+    fn delay_us(&mut self, microseconds: u32) -> Result<(), NvStatus> {
+        unsafe { nv_rs_os_busy_us(microseconds) };
+        Ok(())
+    }
+    /// Needs the FIFO engine table; only the partial reset asks for it.
+    fn fifo_engine_reset_bit(
+        &mut self,
+        _descriptor: u32,
+    ) -> Result<Result<u32, NvStatus>, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    /// Needs the constructed timer object; only the partial reset calls it.
+    fn timer_slot_180(&mut self, _argument: u32) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    /// _nv018640rm on a bus object as its GV100 constructor leaves it: the
+    /// function reads only the interrupt mask word at OBJBUS+668.
+    fn bus_slot_220(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        let state = bus_stage::State {
+            bus_460: 0,
+            bus_461: 0,
+            bus_467: 0,
+            bus_469: 0,
+            bus_5e4: 0,
+            bus_5e8: 0,
+            bus_5f0: 0,
+            bus_664: 0,
+            bus_668: bus_stage::INTERRUPT_MASK_AT_CONSTRUCT,
+            gpu_4dd8: 0,
+            gpu_1ec0_4384: 0,
+        };
+        let (_, status) = bus_stage::load_slot_220(self, state)?;
+        Ok(ExecutedStatus::completed(status))
+    }
+    fn log_status(
+        &mut self,
+        _module: u32,
+        location: u32,
+        _status: NvStatus,
+    ) -> Result<(), NvStatus> {
+        self.note(location);
+        Ok(())
+    }
+    fn nv046747(&mut self, _status: NvStatus, line: u32) -> Result<(), NvStatus> {
+        self.note(line);
+        Ok(())
+    }
+}
+const NOTE_TIMER_INIT: u32 = 0x544d_0001;
+const NOTE_TIMER_DIAGNOSTIC: u32 = 0x544d_00d0;
+
+struct TimerInit<'a> {
+    registers: &'a mut LockedGpuRegisters,
+    clock: crate::clock::LinuxClock,
+}
+impl nv_rs_core::gpu::registers::RegisterIo for TimerInit<'_> {
+    fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        self.registers.read32(offset)
+    }
+    fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        self.registers.write32(offset, value)
+    }
+}
+impl timer_init::Io for TimerInit<'_> {
+    fn system_time(&mut self) -> Result<timer_init::SystemTime, NvStatus> {
+        Ok(self.clock.system_time())
+    }
+    fn diagnostic(&mut self, event: timer_init::Diagnostic) -> Result<(), NvStatus> {
+        let value = match event {
+            timer_init::Diagnostic::ControlMessage4e => 0x4e,
+            timer_init::Diagnostic::ControlMessage50 => 0x50,
+            timer_init::Diagnostic::Assertion50 => 0x1050,
+        };
+        unsafe { nv_rs_bringup_note(self.registers.pci_token(), NOTE_TIMER_DIAGNOSTIC, value) };
+        Ok(())
+    }
+}
+
+/// GV100 timer StateInitLocked _nv059663rm. The timer object is not
+/// constructed here: its byte 24e is the value the GV100 property initializer
+/// _nv005844rm selects (clear) and its busy word starts at zero as the
+/// original constructor leaves it.
+fn timer_init_locked(lease: &GpuLease, guard: &mut LockedGpuRegisters) -> Result<NvStatus, i32> {
+    let selection = unsafe {
+        device_software::with(lease, guard, |view| {
+            view.parent.with_image(|image| timer_init::Selection {
+                gpu_90b: image[0x90b] != 0,
+                timer_24e: false,
+                gpu_998: image[0x998] != 0,
+                gpu_69e4: u32::from_le_bytes([
+                    image[0x69e4],
+                    image[0x69e5],
+                    image[0x69e6],
+                    image[0x69e7],
+                ]),
+                gpu_e01: image[0xe01] != 0,
+            })
+        })
+    }
+    .map_err(|error| error.kernel)??;
+    let mut state = timer_init::InitState::from_owner(0);
+    let mut io = TimerInit {
+        registers: guard,
+        clock: crate::clock::LinuxClock,
+    };
+    timer_init::initialize_locked(&mut io, &mut state, &selection)
+        .map(|executed| executed.status())
+        .map_err(status_errno)
+}
+
+/// Note codes of the BAR2 bring-up level.
+const NOTE_BAR2_STAGE: u32 = 0x4232_0001;
+const NOTE_BAR2_BLOCK: u32 = 0x4232_0002;
+const NOTE_BAR2_SELF_MAP: u32 = 0x4232_0003;
+const NOTE_BAR2_PRAMIN: u32 = 0x4232_0004;
+const NOTE_BAR2_VERIFY: u32 = 0x4232_0005;
+const NOTE_BAR2_TEARDOWN: u32 = 0x4232_0006;
+
+/// Placement notes. 0x10 to 0x17 carry the register words the placement is
+/// computed from, in the order of `placement_register`; the fault-buffer
+/// words are the value of the last read.
+const NOTE_PLACEMENT_INPUT: u32 = 0x4232_0010;
+const NOTE_PLACEMENT_CLASS: u32 = 0x4232_0018;
+const NOTE_PLACEMENT_HIDDEN_LIMIT: u32 = 0x4232_0020;
+/// Addresses are noted in 4 KiB pages.
+const NOTE_PLACEMENT_RESERVED_BASE: u32 = 0x4232_0021;
+const NOTE_PLACEMENT_RESERVED_SIZE: u32 = 0x4232_0022;
+const NOTE_PLACEMENT_COMPTAG_STORE: u32 = 0x4232_0023;
+const NOTE_PLACEMENT_MMU_READ_PAGE: u32 = 0x4232_0024;
+const NOTE_PLACEMENT_MMU_WRITE_PAGE: u32 = 0x4232_0025;
+const NOTE_PLACEMENT_FLUSH_PAGE: u32 = 0x4232_0026;
+const NOTE_PLACEMENT_TEST_PAGE: u32 = 0x4232_0027;
+const NOTE_PLACEMENT_WPR_SIZED: u32 = 0x4232_0028;
+/// Base of the internal heap region with the cross-object sizes taken as
+/// zero, which is the highest base the original can have.
+const NOTE_PLACEMENT_INTERNAL_BASE: u32 = 0x4232_0029;
+const NOTE_PLACEMENT_REFUSAL: u32 = 0x4232_002f;
+/// Refusal reasons of the placement (value of `NOTE_PLACEMENT_REFUSAL`).
+const REFUSAL_NOT_3D_CONTROLLER: u32 = 1;
+const REFUSAL_REGISTER_WORD: u32 = 2;
+/// Detail: `placement_error_code`.
+const REFUSAL_PLACEMENT: u32 = 3;
+/// The placement registers in note order. A match and not a table: the
+/// module must not reference statics through the GOT.
+const fn placement_register(index: usize) -> u32 {
+    match index {
+        0 => placement::FRAMEBUFFER_RANGE,
+        1 => placement::ACCESS_COUNTER_ENTRIES,
+        2 => FAULT_BUFFER_0_SIZE,
+        3 => FAULT_BUFFER_1_SIZE,
+        4 => placement::FIFO_CHANNELS,
+        5 => placement::COPY_ENGINE_0_CAPABILITIES,
+        6 => placement::LTC_GEOMETRY,
+        _ => placement::LTC_COUNT,
+    }
+}
+const FAULT_BUFFER_0_SIZE: u32 = 0x10_0e34;
+const FAULT_BUFFER_1_SIZE: u32 = 0x10_0e48;
+/// PCI configuration word 8 (revision and class code) in the BAR0 mirror.
+const PCI_CLASS_REGISTER: u32 = 0x8_8008;
+const PRAMIN_WINDOW_REGISTER: u32 = 0x1700;
+
+struct Bar2Io<'a> {
+    registers: &'a mut LockedGpuRegisters,
+    default_us: u32,
+    deadline_ns: u64,
+}
+impl bar2_setup::Io for Bar2Io<'_> {
+    fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        nv_rs_core::gpu::registers::RegisterIo::read32(self.registers, offset)
+    }
+    fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        nv_rs_core::gpu::registers::RegisterIo::write32(self.registers, offset, value)
+    }
+    fn bar2_read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        let mut value = 0;
+        match unsafe {
+            nv_rs_pci_bar2_read32(self.registers.pci_token(), u64::from(offset), &mut value)
+        } {
+            0 => Ok(value),
+            _ => Err(NvStatus(0xffff)),
+        }
+    }
+    fn bar2_write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        match unsafe {
+            nv_rs_pci_bar2_write32(self.registers.pci_token(), u64::from(offset), value)
+        } {
+            0 => Ok(()),
+            _ => Err(NvStatus(0xffff)),
+        }
+    }
+    /// The mapping is uncached, so stores are not buffered.
+    fn write_combine_flush(&mut self) {}
+    fn timeout_start(&mut self, _wait: bar2_setup::Wait) {
+        self.deadline_ns = crate::clock::LinuxClock
+            .monotonic_ns()
+            .saturating_add(u64::from(self.default_us) * 1000);
+    }
+    fn timeout_check(&mut self, _wait: bar2_setup::Wait) -> NvStatus {
+        if crate::clock::LinuxClock.monotonic_ns() < self.deadline_ns {
+            NvStatus::OK
+        } else {
+            bar2_setup::TIMEOUT
+        }
+    }
+    /// The memory system's level-2 cache service (_nv041683rm) is not
+    /// implemented, so the pattern test stops at its first use.
+    fn l2_invalidate_evict(&mut self, _flags: u32) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+}
+
+/// Register access of the placement chain. It remembers the first and the
+/// last value read from each placement register.
+struct PlacementIo<'a> {
+    registers: &'a mut LockedGpuRegisters,
+    first: [Option<u32>; 8],
+    last: [u32; 8],
+}
+impl nv_rs_core::gpu::registers::RegisterIo for PlacementIo<'_> {
+    fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+        let value = nv_rs_core::gpu::registers::RegisterIo::read32(self.registers, offset)?;
+        let mut index = 0;
+        while index < 8 {
+            if placement_register(index) == offset {
+                self.first[index].get_or_insert(value);
+                self.last[index] = value;
+            }
+            index += 1;
+        }
+        Ok(value)
+    }
+    fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+        nv_rs_core::gpu::registers::RegisterIo::write32(self.registers, offset, value)
+    }
+}
+impl nv_rs_core::gpu::gmmu_fault_buffer_size::Services for PlacementIo<'_> {
+    /// Only the rewrite form of _nv040937rm logs; its predicates are clear here.
+    fn log(&mut self, _module: u32, _location: u32) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv046745(&mut self, _line: u32) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+}
+
+fn placement_error_code(error: placement::Error) -> u32 {
+    match error {
+        placement::Error::Asserted(line) => 0x1000_0000 | line,
+        placement::Error::Status(status) => 0x2000_0000 | status,
+        placement::Error::Levels(error) => 0x3000_0000 | (bar2_error_code(error) & 0xff),
+        placement::Error::Regions => 0x4000_0000,
+        placement::Error::NoSpace => 0x5000_0000,
+        placement::Error::Capacity => 0x6000_0000,
+        placement::Error::Foreign => 0x7000_0000,
+        placement::Error::Register(status) => 0x8000_0000 | status.0,
+    }
+}
+
+/// The first-open placement from the registers of this board, read in the
+/// original order: LTC count and framebuffer range (region table,
+/// _nv043988rm), LTC geometry (_nv045238rm), then the hidden-range chain of
+/// _nv039316rm, which also rewrites the two fault-buffer size registers with
+/// bit 30 set as _nv040937rm does. Those two registers are written back
+/// afterwards if that changed them.
+///
+/// Refused, with the reason noted: a board that is not a PCI 3D controller
+/// (a display engine or a console framebuffer adds reserved memory and
+/// regions this path does not compute), a register word with the PRI error
+/// signature, and every input for which the original asserts or fails.
+/// Assumed and not checked here: no registry override of the original
+/// (RMBug1848110War, RMBar2ApertureSizeMB, RMSetMmuDummyPageSize,
+/// OverrideFbSize, instance-location overrides), the GV100 defaults of the
+/// objects this path does not construct (`HiddenConfig::GV100_FIRST_OPEN`),
+/// and no retired page inside the top of the internal heap region.
+#[inline(never)]
+fn compute_placement(guard: &mut LockedGpuRegisters) -> Result<placement::Placement, i32> {
+    let pci = guard.pci_token();
+    let note = |code, value| unsafe { nv_rs_bringup_note(pci, code, value) };
+    let refuse = |reason, detail| {
+        note(NOTE_PLACEMENT_REFUSAL, reason);
+        note(NOTE_PLACEMENT_REFUSAL, detail);
+        note(NOTE_BAR2_STAGE, 0xffff_0001);
+        Err(-95)
+    };
+    let class = guard.read(PCI_CLASS_REGISTER)?;
+    note(NOTE_PLACEMENT_CLASS, class);
+    if class >> 8 != 0x03_0200 {
+        return refuse(REFUSAL_NOT_3D_CONTROLLER, class);
+    }
+    let mut io = PlacementIo {
+        registers: guard,
+        first: [None; 8],
+        last: [0; 8],
+    };
+    let read = |io: &mut PlacementIo, offset| {
+        nv_rs_core::gpu::registers::RegisterIo::read32(io, offset).map_err(|_| -5)
+    };
+    let ltc_count = read(&mut io, placement::LTC_COUNT)?;
+    let framebuffer_range = read(&mut io, placement::FRAMEBUFFER_RANGE)?;
+    let ltc_geometry = read(&mut io, placement::LTC_GEOMETRY)?;
+    let hidden =
+        placement::hidden_aperture_bytes(&mut io, placement::HiddenConfig::GV100_FIRST_OPEN);
+    let (first, last) = (io.first, io.last);
+    // _nv040937rm leaves bit 30 set; this path leaves the registers as found.
+    let mut index = 2;
+    while index < 4 {
+        if let Some(found) = first[index] {
+            if found != last[index] {
+                guard.write(placement_register(index), found)?;
+            }
+        }
+        index += 1;
+    }
+    // A read the PRI hub rejected returns 0xbadXXXXX.
+    let mut rejected = None;
+    let mut index = 0;
+    while index < 8 {
+        note(NOTE_PLACEMENT_INPUT + index as u32, last[index]);
+        if first[index].is_some() && last[index] >> 20 == 0xbad && rejected.is_none() {
+            rejected = Some(placement_register(index));
+        }
+        index += 1;
+    }
+    if let Some(register) = rejected {
+        return refuse(REFUSAL_REGISTER_WORD, register);
+    }
+    let computed = hidden.and_then(|hidden_bytes| {
+        placement::first_open(placement::Inputs {
+            framebuffer_range,
+            hidden_bytes,
+            ltc_geometry,
+            ltc_count,
+            workaround: false,
+            attribute_bytes: 0,
+            other_heap_bytes: 0,
+        })
+    });
+    let computed = match computed {
+        Ok(computed) => computed,
+        Err(error) => return refuse(REFUSAL_PLACEMENT, placement_error_code(error)),
+    };
+    let pages = |address: u64| (address >> 12) as u32;
+    note(
+        NOTE_PLACEMENT_HIDDEN_LIMIT,
+        computed.ranges.hidden_limit as u32,
+    );
+    note(NOTE_PLACEMENT_RESERVED_BASE, pages(computed.reserved_base));
+    note(NOTE_PLACEMENT_RESERVED_SIZE, computed.reserved_size as u32);
+    note(
+        NOTE_PLACEMENT_COMPTAG_STORE,
+        computed.comptag_store.map_or(0, pages),
+    );
+    note(NOTE_PLACEMENT_MMU_READ_PAGE, pages(computed.mmu_read_page));
+    note(
+        NOTE_PLACEMENT_MMU_WRITE_PAGE,
+        pages(computed.mmu_write_page),
+    );
+    note(NOTE_PLACEMENT_FLUSH_PAGE, pages(computed.flush_page));
+    note(NOTE_PLACEMENT_TEST_PAGE, pages(computed.test_page));
+    note(
+        NOTE_PLACEMENT_WPR_SIZED,
+        computed.later_wpr_sized_request.map_or(0xffff_ffff, pages),
+    );
+    note(NOTE_PLACEMENT_INTERNAL_BASE, pages(computed.internal_base));
+    Ok(computed)
+}
+
+fn bar2_error_code(error: bar2_setup::Error) -> u32 {
+    match error {
+        bar2_setup::Error::Unsupported => 1,
+        bar2_setup::Error::Layout => 2,
+        bar2_setup::Error::Address => 3,
+        bar2_setup::Error::Window(_) => 4,
+        bar2_setup::Error::Verify(_) => 5,
+        bar2_setup::Error::Register(status) => 0x1000_0000 | status.0,
+        bar2_setup::Error::Timeout(wait) => 0x2000_0000 | wait.line(),
+        bar2_setup::Error::Wait(wait, _) => 0x3000_0000 | wait.line(),
+        bar2_setup::Error::Cache(status) => 0x5000_0000 | status.0,
+    }
+}
+
+/// Levels 5 to 9 when they run with BAR2 bound, and their results.
+struct Upper<'a> {
+    firmware: Option<&'a Result<LoadedPack, crate::firmware_pack::Error>>,
+    /// The level asked for: 7, 8 or 9.
+    level: u32,
+    /// Whether `upper_levels` was reached.
+    ran: bool,
+    nvdec: Option<Result<(), i32>>,
+    fifo: Option<Result<(), i32>>,
+    graphics: Option<Result<(), i32>>,
+    acr: Option<Result<(), i32>>,
+    pmu: Option<Result<(), i32>>,
+}
+
+/// Levels 5 and 6 inside the BAR2 step, with level 7, level 8 or level 9.
+///
+/// Level 7 runs Graphics InitLocked, StateLoad and StateUnload
+/// (`gr_bringup`) between the host load and the host unload of level 6, on
+/// the heap as level 6 has it alone. No ACR routine is called at level 7.
+///
+/// Level 8 is the ACR level and does not run the Graphics level: the
+/// requests the original makes before the runlist buffers come first on the
+/// heap model (`acr_bringup::place_first`); when they cannot be made, level 6
+/// runs on the heap as it does alone and level 8 refuses.
+///
+/// Level 9 places the same requests and then runs the ACR level between the
+/// host load and the host unload of level 6, with `pmu_bringup` inside it
+/// between the ACR load and the ACR unload: the host stays loaded and the
+/// regions stay set while Graphics is loaded and the firmware processors are
+/// started, as in the original.
+#[inline(never)]
+fn upper_levels(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    plan: &bar2_setup::Plan,
+    computed: &placement::Placement,
+    upper: &mut Upper<'_>,
+) {
+    let pci = guard.pci_token();
+    upper.ran = true;
+    let acr = upper.level >= 8;
+    let top_not_run = |pci| {
+        if acr {
+            acr_bringup::not_run(pci);
+            if upper.level >= 9 {
+                pmu_bringup::not_run(pci);
+            }
+        } else {
+            gr_bringup::not_run(pci);
+        }
+    };
+    let Some(firmware) = upper.firmware else {
+        top_not_run(pci);
+        return;
+    };
+    let nvdec = nvdec_bringup::run(lease, guard, firmware);
+    upper.nvdec = Some(nvdec);
+    if nvdec != Ok(()) {
+        unsafe { nv_rs_bringup_note(pci, fifo_bringup::NOTE_STAGE, fifo_bringup::STAGE_NOT_RUN) };
+        top_not_run(pci);
+        return;
+    }
+    let mut heap = computed.heap_after_test().ok();
+    if !acr {
+        let mut graphics = gr_bringup::Level::new(lease, firmware, computed);
+        let fifo = fifo_bringup::run(lease, guard, heap, Some(&mut graphics));
+        upper.fifo = Some(fifo.map(|_| ()));
+        // The host load did not complete, so the level was not called.
+        upper.graphics = Some(graphics.result.unwrap_or_else(|| {
+            gr_bringup::not_run(pci);
+            Err(-95)
+        }));
+        return;
+    }
+    let mut placed = None;
+    if let Some((after, first)) = heap
+        .as_ref()
+        .and_then(|model| acr_bringup::place_first(pci, model))
+    {
+        heap = Some(after);
+        placed = Some(first);
+    }
+    if upper.level >= 9 {
+        let mut level = pmu_bringup::Level {
+            lease,
+            firmware,
+            plan,
+            computed,
+            placed,
+            acr: None,
+            result: None,
+            skip_reset: None,
+            falcons_started: false,
+        };
+        let fifo = fifo_bringup::run(lease, guard, heap, Some(&mut level));
+        upper.fifo = Some(fifo.map(|_| ()));
+        level.post_unload(guard);
+        // Without a completed host load neither level was called.
+        upper.acr = Some(level.acr.unwrap_or_else(|| {
+            acr_bringup::not_run(pci);
+            Err(-95)
+        }));
+        upper.pmu = Some(level.result.unwrap_or_else(|| {
+            pmu_bringup::not_run(pci);
+            Err(-95)
+        }));
+        return;
+    }
+    let fifo = fifo_bringup::run(lease, guard, heap, None);
+    upper.fifo = Some(fifo.map(|_| ()));
+    match fifo {
+        Ok(after) => {
+            upper.acr = Some(acr_bringup::run(
+                lease,
+                guard,
+                firmware,
+                plan,
+                computed.comptag_store,
+                after,
+                placed,
+                None,
+            ));
+        }
+        Err(_) => acr_bringup::not_run(pci),
+    }
+}
+
+/// Bring-up level 4: the BAR2 part of the GV100 KernelBus InitLocked body
+/// (_nv039592rm) on the placement computed from this board's registers
+/// (`compute_placement`), a read of the first page-directory words through
+/// the new BAR2 mapping and through PRAMIN, then the unbind tail and the
+/// saved window. Framebuffer words it wrote stay written. On success it
+/// returns the heap model after the test page was released, from which a
+/// later level places its own requests.
+///
+/// With `upper`, levels 5 to 8 run while the space is bound, between the
+/// read-back diagnostics and the unbind tail, as the original has BAR2 bound
+/// from KernelBus InitLocked on. The register accesses of each level are the
+/// same either way.
+///
+/// With `bar1` (module parameter `bringup_bar1`), the BAR1 option
+/// (`bar1_bringup::run`) follows while the space is still bound, and its
+/// result is stored there. Without it no BAR1 access is made and the
+/// function is as it was for levels 4 to 9.
+fn bar2_bringup(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    upper: Option<&mut Upper<'_>>,
+    bar1: Option<&mut Option<Result<(), i32>>>,
+) -> Result<Option<placement::InternalHeap<4>>, i32> {
+    let pci = guard.pci_token();
+    let note = |code, value| unsafe { nv_rs_bringup_note(pci, code, value) };
+    let default_us = unsafe {
+        device_software::with(lease, guard, |mut view| {
+            view.with_timeout_data(|data| data.default_us)
+        })
+    }
+    .map_err(|error| error.kernel)?
+    .map_err(|_| -95)?;
+    let computed = compute_placement(guard)?;
+    let saved_window = guard.read(PRAMIN_WINDOW_REGISTER)?;
+    let inputs = bar2_setup::Inputs {
+        visible_limit: computed.ranges.visible_limit,
+        hidden_base: computed.ranges.hidden_base,
+        hidden_limit: computed.ranges.hidden_limit,
+        rm_aperture_limit: placement::DEFAULT_RM_APERTURE_LIMIT,
+        reserved_base: computed.reserved_base,
+        // _nv039600rm: MemoryManager+830 megabytes less 1 MiB.
+        default_window: (computed.megabytes << 20) - 0x10_0000,
+        flush_page: computed.flush_page,
+        verify_page: computed.test_page,
+    };
+    let plan = match bar2_setup::Plan::new(inputs) {
+        Ok(plan) => plan,
+        Err(error) => {
+            note(NOTE_BAR2_STAGE, 0xffff_0002);
+            note(NOTE_BAR2_STAGE, bar2_error_code(error));
+            return Err(-95);
+        }
+    };
+    let mapped = unsafe { nv_rs_pci_bar2_map(pci, plan.bar2_mapping_bytes()) };
+    if mapped != 0 {
+        note(NOTE_BAR2_STAGE, 0xffff_0003);
+        return Err(mapped);
+    }
+    let mut window = pramin::Window::new();
+    let mut io = Bar2Io {
+        registers: guard,
+        default_us,
+        deadline_ns: 0,
+    };
+    let mut outcome = bar2_setup::set_default_window(&mut io, &mut window, &plan);
+    note(NOTE_BAR2_STAGE, 0x0001_0000 | u32::from(outcome.is_err()));
+    if outcome.is_ok() {
+        outcome = bar2_setup::setup_gpu_va_space(&mut io, &mut window, &plan);
+        note(NOTE_BAR2_STAGE, 0x0002_0000 | u32::from(outcome.is_err()));
+    }
+    if outcome.is_ok() {
+        outcome = bar2_setup::commit(&mut io, &mut window, &plan);
+        note(NOTE_BAR2_STAGE, 0x0003_0000 | u32::from(outcome.is_err()));
+    }
+    if let Err(error) = outcome {
+        note(NOTE_BAR2_STAGE, bar2_error_code(error));
+    }
+    if let Ok(block) = bar2_setup::Io::read32(&mut io, 0x1714) {
+        note(NOTE_BAR2_BLOCK, block);
+    }
+    if outcome.is_ok() {
+        // Diagnostic: entry 0 of the root directory page, which the self-map
+        // places first in the page-level range, read through BAR2 and PRAMIN.
+        let offset = plan.page_levels_va() as u32;
+        for word in [offset, offset + 4] {
+            match bar2_setup::Io::bar2_read32(&mut io, word) {
+                Ok(value) => note(NOTE_BAR2_SELF_MAP, value),
+                Err(status) => note(NOTE_BAR2_SELF_MAP, 0x8000_0000 | status.0),
+            }
+        }
+        let directory = plan.page_directory();
+        let through_pramin =
+            bar2_setup::Io::write32(&mut io, PRAMIN_WINDOW_REGISTER, (directory >> 16) as u32)
+                .and_then(|()| {
+                    let low =
+                        bar2_setup::Io::read32(&mut io, 0x70_0000 + (directory & 0xffff) as u32)?;
+                    let high =
+                        bar2_setup::Io::read32(&mut io, 0x70_0004 + (directory & 0xffff) as u32)?;
+                    Ok((low, high))
+                });
+        match through_pramin {
+            Ok((low, high)) => {
+                note(NOTE_BAR2_PRAMIN, low);
+                note(NOTE_BAR2_PRAMIN, high);
+            }
+            Err(status) => note(NOTE_BAR2_PRAMIN, 0x8000_0000 | status.0),
+        }
+        // The direct window write above bypassed the cache.
+        window = pramin::Window::new();
+        let verified = bar2_setup::set_default_window(&mut io, &mut window, &plan)
+            .and_then(|()| bar2_setup::verify(&mut io, &mut window, &plan));
+        note(
+            NOTE_BAR2_VERIFY,
+            match verified {
+                Ok(()) => 0,
+                Err(error) => bar2_error_code(error),
+            },
+        );
+    }
+    if let (Some(upper), Ok(())) = (upper, &outcome) {
+        upper_levels(lease, guard, &plan, &computed, upper);
+    }
+    if let Some(bar1) = bar1 {
+        *bar1 = Some(match outcome {
+            Ok(()) => bar1_bringup::run(guard, &plan, &computed, default_us),
+            Err(_) => {
+                bar1_bringup::not_run(pci);
+                Err(-95)
+            }
+        });
+    }
+    let mut io = Bar2Io {
+        registers: guard,
+        default_us,
+        deadline_ns: 0,
+    };
+    let torn_down = bar2_setup::teardown(&mut io, &mut window, &plan);
+    note(
+        NOTE_BAR2_TEARDOWN,
+        match torn_down {
+            Ok(()) => 0,
+            Err(error) => bar2_error_code(error),
+        },
+    );
+    unsafe { nv_rs_pci_bar2_unmap(pci) };
+    guard.write(PRAMIN_WINDOW_REGISTER, saved_window)?;
+    match (outcome, torn_down) {
+        (Ok(()), Ok(())) => Ok(computed.heap_after_test().ok()),
+        _ => Err(-5),
+    }
+}
+
+/// Opt-in direct bring-up, selected by the `bringup` module parameter. It runs
+/// verified engine bodies in the original Load order without the software
+/// object graph around them, so its result is hardware execution of those
+/// bodies and not the original initialization path. Level 1 runs the GV100
+/// MC StateLoad and then writes the saved PMC enable word back, because no
+/// later stage or unload path exists yet to own the enabled engines. Level 2
+/// also runs the timer StateInitLocked while the engines are enabled. Level 3
+/// first runs the engine reset the original first-open routine makes before
+/// any stage (_nv043609rm with every engine listed), which also runs the bus
+/// function at OBJBUS+220; the bus interrupt mask it writes is restored too.
+/// Level 4 adds the BAR2 setup of KernelBus InitLocked (`bar2_bringup`).
+/// Level 5 then runs the HS Falcon image MemorySystem Load runs on NVDEC
+/// (`nvdec_bringup::run`) and resets that engine again. Level 6 then runs the
+/// host load, OBJFIFO StateLoad, and its unload (`fifo_bringup::run`); it
+/// needs no BAR2 mapping, because the runlist buffers are submitted empty and
+/// never written. Level 7 runs Graphics InitLocked, StateLoad and
+/// StateUnload (`gr_bringup`) between that host load and its unload, with
+/// BAR2 kept bound from level 4 to the end; it starts no Falcon and calls no
+/// ACR routine. Level 8 runs levels 1 to 6 and then OBJACR Load and OBJACR
+/// Unload (`acr_bringup::run`), without the Graphics level, with BAR2 kept
+/// bound and the internal requests made in the original's order; it refuses
+/// before its first register write while an input has no provider. Level 9
+/// keeps the host loaded and the regions set while it runs the Graphics load
+/// and starts the PMU, SEC2, FECS and GPCCS from their authenticated images
+/// (`pmu_bringup`), then unloads in the original's order: Graphics, PMU,
+/// ACR, host.
+fn direct_bringup(lease: &GpuLease, inventory: bool, level: u32) -> Result<(), i32> {
+    // Level 5 needs the firmware container. As for the inventory, the loader
+    // is asked while the register lock is not held.
+    let firmware = if level >= 5 {
+        let pci = unsafe { lease.lock_register_io() }?.pci_token();
+        Some(unsafe { LoadedPack::request_gv100(pci) })
+    } else {
+        None
+    };
+    let mut guard = unsafe { lease.lock_register_io() }?;
+    // The engine objects at GPU+1f70 are not constructed in this graph.
+    let (gpu_52fc, gpu_6d29) = unsafe {
+        device_software::with(lease, &mut guard, |view| {
+            view.parent
+                .with_image(|image| (image[0x52fc] != 0, image[0x6d29] != 0))
+        })
+    }
+    .map_err(|error| error.kernel)??;
+    let saved = guard.read(mc_load::PMC_ENABLE)?;
+    let saved_bus_mask = guard.read(bus_stage::BUS_INTR_EN_0)?;
+    let pci = guard.pci_token();
+    let report = |code, status: Result<NvStatus, NvStatus>| {
+        let value = match status {
+            Ok(status) => status.0,
+            Err(status) => 0x8000_0000 | status.0,
+        };
+        unsafe { nv_rs_bringup_note(pci, code, value) };
+    };
+    let reset = if level >= 3 {
+        // The objects at GPU+1f70 and GPU+2328 are not constructed here.
+        let (gpu_69e4, gpu_dec) = unsafe {
+            device_software::with(lease, &mut guard, |view| {
+                view.parent.with_image(|image| {
+                    let word = |at: usize| {
+                        u32::from_le_bytes([image[at], image[at + 1], image[at + 2], image[at + 3]])
+                    };
+                    (word(0x69e4), word(0xdec))
+                })
+            })
+        }
+        .map_err(|error| error.kernel)??;
+        let mut state = mc_reset::State {
+            gpu_96c: 0,
+            gpu_de8: 0,
+            mc_1c0: 0,
+            kernel_bif_2358: 0,
+            intr_16d0: 0,
+        };
+        let reset = mc_reset::reset_engines(
+            &mut McReset(&mut guard),
+            mc_reset::Inputs {
+                gpu_1f70_190a: None,
+                gpu_52fc,
+                gpu_6d29,
+                gpu_2328_7f9: None,
+                gpu_69e4,
+                gpu_dec,
+            },
+            &mut state,
+            mc_reset::EngineList::all(),
+            0,
+        );
+        report(NOTE_MC_RESET, reset);
+        unsafe { nv_rs_bringup_note(pci, NOTE_MC_RESET_ENABLE, state.gpu_de8) };
+        Some(reset)
+    } else {
+        None
+    };
+    let outcome = match reset {
+        None | Some(Ok(NvStatus::OK)) => mc_load::load(
+            &mut McRegisters(&mut guard),
+            mc_load::Inputs {
+                gpu_1f70_190a: None,
+                gpu_52fc,
+                gpu_6d29,
+            },
+        ),
+        Some(Ok(status)) | Some(Err(status)) => Err(status),
+    };
+    report(NOTE_MC_LOAD, outcome);
+    let timer = if level >= 2 && outcome == Ok(NvStatus::OK) {
+        let timer = timer_init_locked(lease, &mut guard);
+        report(NOTE_TIMER_INIT, timer.map_err(|_| NvStatus::NOT_SUPPORTED));
+        Some(timer)
+    } else {
+        None
+    };
+    // Levels 7 and 8 keep BAR2 bound until their own end, so levels 5 and
+    // up run inside the BAR2 step (`upper_levels`); otherwise they follow it.
+    let mut upper = Upper {
+        firmware: firmware.as_ref(),
+        level,
+        ran: false,
+        nvdec: None,
+        fifo: None,
+        graphics: None,
+        acr: None,
+        pmu: None,
+    };
+    // The BAR1 option (module parameter `bringup_bar1`); off by default.
+    let bar1_option = unsafe { nv_rs_bringup_bar1() };
+    let mut bar1: Option<Result<(), i32>> = None;
+    let bar2 = if level >= 4 && outcome == Ok(NvStatus::OK) {
+        Some(bar2_bringup(
+            lease,
+            &mut guard,
+            if level >= 7 { Some(&mut upper) } else { None },
+            if bar1_option { Some(&mut bar1) } else { None },
+        ))
+    } else {
+        if bar1_option {
+            // The option needs the bound BAR2 space of level 4.
+            bar1_bringup::not_run(pci);
+            bar1 = Some(Err(-95));
+        }
+        None
+    };
+    let ran = upper.ran;
+    let (upper_nvdec, upper_fifo, graphics, acr, pmu) = (
+        upper.nvdec,
+        upper.fifo,
+        upper.graphics,
+        upper.acr,
+        upper.pmu,
+    );
+    let nvdec = match &firmware {
+        _ if ran => upper_nvdec,
+        Some(firmware) if outcome == Ok(NvStatus::OK) => {
+            Some(nvdec_bringup::run(lease, &mut guard, firmware))
+        }
+        _ => None,
+    };
+    // After level 5 completed, on the heap model level 4 computed.
+    let fifo = match (&bar2, &nvdec) {
+        _ if ran => upper_fifo,
+        (Some(Ok(heap)), Some(Ok(()))) if level >= 6 => {
+            Some(fifo_bringup::run(lease, &mut guard, *heap, None).map(|_| ()))
+        }
+        _ => {
+            if level >= 6 {
+                unsafe {
+                    nv_rs_bringup_note(pci, fifo_bringup::NOTE_STAGE, fifo_bringup::STAGE_NOT_RUN)
+                };
+            }
+            None
+        }
+    };
+    if level >= 8 && !ran {
+        acr_bringup::not_run(pci);
+        if level >= 9 {
+            pmu_bringup::not_run(pci);
+        }
+    } else if level == 7 && !ran {
+        gr_bringup::not_run(pci);
+    }
+    drop(guard);
+    // (Review finding F6.) The inventory is logged with the level's state,
+    // as before, but its failure no longer skips the restores: both writes
+    // are attempted whatever the inventory, the lock or the other write
+    // returned, and the first error is reported afterwards.
+    let inventory_result = if inventory {
+        log_inventory(lease)
+    } else {
+        Ok(())
+    };
+    let mut regions_clear = true;
+    let restored = match unsafe { lease.lock_register_io() }
+        .or_else(|_| unsafe { lease.lock_register_io() })
+    {
+        Ok(mut guard) => {
+            let pmc = guard.write(mc_load::PMC_ENABLE, saved);
+            unsafe { nv_rs_os_busy_us(2) };
+            let bus = if reset.is_some() {
+                guard.write(bus_stage::BUS_INTR_EN_0, saved_bus_mask)
+            } else {
+                Ok(())
+            };
+            let restored = nv_rs_core::gpu::level_guard::first_error([pmc, bus]);
+            // Levels 8 and 9: the protected regions once more, as the last
+            // register access of the run.
+            if level >= 8 && ran {
+                regions_clear = acr_bringup::regions_clear_at_end(&mut guard);
+            }
+            restored
+        }
+        Err(error) => Err(error),
+    };
+    if restored.is_err() {
+        unsafe { nv_rs_bringup_note(pci, NOTE_RESTORE_FAILED, saved) };
+    }
+    inventory_result?;
+    restored?;
+    if !regions_clear {
+        return Err(-5);
+    }
+    match outcome {
+        Ok(NvStatus::OK) => {}
+        Ok(status) | Err(status) => return Err(status_errno(status)),
+    }
+    match timer {
+        None | Some(Ok(NvStatus::OK)) => {}
+        Some(Ok(status)) => return Err(status_errno(status)),
+        Some(Err(error)) => return Err(error),
+    }
+    bar2.map_or(Ok(()), |result| result.map(|_| ()))?;
+    nvdec.unwrap_or(Ok(()))?;
+    fifo.unwrap_or(Ok(()))?;
+    graphics.unwrap_or(Ok(()))?;
+    acr.unwrap_or(Ok(()))?;
+    pmu.unwrap_or(Ok(()))?;
+    bar1.unwrap_or(Ok(()))
+}
+
+/// Owner of the GPU lock interval for the unicast stage wrappers. The original
+/// takes every GPU lock for the INIT module. This owner takes the same GPU's
+/// operation mutex while the caller holds the RM API lock, so the interval
+/// does not yet exclude work on other GPUs.
+struct StageOwner<'a> {
+    lease: &'a GpuLease,
+    guard: Option<LockedGpuRegisters>,
+}
+
+impl stage::Services for StageOwner<'_> {
+    fn acquire_gpu_locks(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        if self.guard.is_some() {
+            return Err(NvStatus::INVALID_LOCK_STATE);
+        }
+        // First open runs on one sleepable task, which also drops the guard.
+        let guard = unsafe { self.lease.lock_register_io() };
+        self.guard = Some(guard.map_err(|_| NvStatus(0x40))?);
+        Ok(ExecutedStatus::completed(NvStatus::OK))
+    }
+    fn release_gpu_locks(&mut self) {
+        self.guard = None;
+    }
+    fn sanity(&mut self) -> Result<Sanity, NvStatus> {
+        let guard = self.guard.as_mut().ok_or(NvStatus::INVALID_LOCK_STATE)?;
+        unsafe {
+            device_software::with(self.lease, guard, |view| {
+                view.parent.with_image(|image| Sanity {
+                    gpu_908: u32::from_le_bytes([
+                        image[0x908],
+                        image[0x909],
+                        image[0x90a],
+                        image[0x90b],
+                    ]),
+                    connected_915: image[0x915] != 0,
+                    gpu_917: image[0x917] != 0,
+                    gpu_918: u16::from_le_bytes([image[0x918], image[0x919]]),
+                    gpu_91d: image[0x91d] != 0,
+                })
+            })
+        }
+        .map_err(|_| NvStatus(0x40))?
+        .map_err(|_| NvStatus(0x40))
+    }
+    // The selected PF bodies _nv031221rm, _nv031215rm and _nv031218rm, the
+    // manager's probed-GPU table and the Load tail owners are not connected.
+    fn state_pre_init(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn state_init(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn state_load(&mut self, _: u32) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn record_init_status(&mut self, _: NvStatus) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn gpu_e01(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv038618(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv033863(&mut self) -> Result<Option<Nv033863Record>, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv026825(&mut self, _: Nv033863Record) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn gpu_4de7_and_52f9(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn instance_3b124(&mut self) -> Result<Option<bool>, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn nv060518(&mut self) -> Result<ExecutedStatus, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn link_encryption(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn attach_mask(&mut self) -> Result<u32, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn system_encryption(&mut self) -> Result<bool, NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn set_system_encryption(&mut self, _: bool) -> Result<(), NvStatus> {
+        Err(NvStatus::NOT_SUPPORTED)
+    }
+    fn diagnostic(&mut self, _: stage::Diagnostic) {}
+}
+
+/// # Safety
+/// A published owner serializes device-node access against destruction of
+/// the key storage. This entry runs in sleepable VFS context.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> i32 {
+    if key.is_null() || !(key as usize).is_multiple_of(core::mem::align_of::<gpu_registry::Key>()) {
+        return -22;
+    }
+    let result: Result<(), i32> = (|| {
+        let lease = gpu_registry::acquire(key.read())?;
+        lease.with_open_power(|| {
+            let _irq = {
+                let mut guard = lease.lock_register_io()?;
+                device_software::admit_cold_irq(&lease, &mut guard)?;
+                let irq = ColdRegistration::register(&mut guard)?;
+                #[cfg(nv_rs_edu_guest)]
+                if vm_verify_open_irq(guard.pci_token(), irq.mode()) != 0 {
+                    return Err(-5);
+                }
+                irq
+            };
+            runtime_threads::with(|registry| {
+                let mut services = ThreadServices::new(UnavailableDiagnostics);
+                let mut current = registry
+                    .enter(
+                        nv_rs_core::gpu::thread_timeout::NODE_DEVICE_INIT,
+                        nv_rs_gpu_first_open as *const () as u64,
+                        &mut services,
+                    )
+                    .map_err(status_errno)?
+                    .ok_or(-95)?;
+                let _api = ApiGuard::acquire();
+                let mut guard = lease.lock_register_io()?;
+                #[cfg(nv_rs_edu_guest)]
+                let prepared = device_software::prepare_edu(&lease, &mut guard);
+                #[cfg(not(nv_rs_edu_guest))]
+                let prepared = device_software::prepare(&lease, &mut guard);
+                prepared.map_err(|error| error.kernel)?;
+                configure_timeout_with(&lease, &mut guard, |owner, view| {
+                    if !core::ptr::eq(owner, current.registry()) {
+                        return Err(-19);
+                    }
+                    initialize_timeout(view, &mut current, &mut services)
+                })?;
+                drop(guard);
+                // _nv031503rm: the lock interval and gate run on the retained
+                // CPU graph. The steps of _nv000790rm between the factory and
+                // this wrapper, and everything after PreInit, are not connected.
+                let mut stages = StageOwner {
+                    lease: &lease,
+                    guard: None,
+                };
+                let outcome = stage::pre_init(&mut stages);
+                let inventory = unsafe { nv_rs_hardware_inventory() };
+                if inventory {
+                    log_inventory(&lease)?;
+                }
+                let level = unsafe { nv_rs_bringup_level() };
+                if level >= 1 {
+                    direct_bringup(&lease, inventory, level)?;
+                }
+                let status = outcome.map_err(status_errno)?;
+                if status != NvStatus::OK {
+                    return Err(status_errno(status));
+                }
+                Err(-95)
+            })?
+        })?
+    })();
+    result.map_or_else(|error| error, |()| 0)
+}
+
+#[derive(Debug)]
+pub(crate) enum PmuWaitError {
+    Device(device_software::Error),
+    TimeoutAssociation(timeout_runtime::Error),
+    Service(NvStatus),
+}
+
+/// Drive PMU readiness with the actual timeout record for this locked GPU.
+/// # Safety
+/// The caller owns the startup phase, same-GPU PMU lifecycle, IRQ dispatcher
+/// and any firmware storage. Providers must not reacquire the operation lock.
+pub(crate) unsafe fn wait_pmu_ready(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    services: &mut dyn pmu_wait::Services,
+    io: &mut dyn timeout::Io,
+    mode: pmu_wait::Mode,
+) -> Result<ExecutedStatus, PmuWaitError> {
+    let data = pmu_timeout_data(lease, guard)?;
+    pmu_wait::wait(services, io, &data, mode).map_err(PmuWaitError::Service)
+}
+
+unsafe fn pmu_timeout_data(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+) -> Result<timeout::Data, PmuWaitError> {
+    device_software::with(lease, guard, |mut view| {
+        view.with_timeout_data(|data| timeout::Data {
+            default_us: data.default_us,
+            default_flags: data.default_flags,
+            gpu: data.gpu,
+        })
+    })
+    .map_err(PmuWaitError::Device)?
+    .map_err(PmuWaitError::TimeoutAssociation)
+}
+
+/// # Safety
+/// The supplied startup owns the serialized services for this GPU for the
+/// duration of the wait. Its callbacks must not reacquire the GPU operation lock.
+pub(crate) unsafe fn wait_pmu_startup<O: PmuStartupOwner + ?Sized>(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    startup: &mut PmuStartup<'_, '_, '_, O>,
+    io: &mut dyn timeout::Io,
+    mode: pmu_wait::Mode,
+) -> Result<ExecutedStatus, PmuWaitError> {
+    if !lease.matches_pci(startup.pci_token()) {
+        return Err(PmuWaitError::Service(NvStatus(0x40)));
+    }
+    wait_pmu_ready(lease, guard, startup, io, mode)
+}
+
+/// # Safety
+/// Same GPU and serialization contract as the startup wait. The completion
+/// receiver must remain valid if the command remains in flight after an error.
+pub(crate) unsafe fn submit_pmu_sync<O: PmuStartupOwner + ?Sized>(
+    lease: &GpuLease,
+    guard: &mut LockedGpuRegisters,
+    startup: &mut PmuStartup<'_, '_, '_, O>,
+    io: &mut dyn timeout::Io,
+    request: pmu_sequence::Request<'_>,
+    timeout_us: u32,
+    flags: u32,
+) -> Result<Result<pmu_sequence::Submitted, pmu_sequence::Error>, PmuWaitError> {
+    if !lease.matches_pci(startup.pci_token()) {
+        return Err(PmuWaitError::Service(NvStatus(0x40)));
+    }
+    let data = pmu_timeout_data(lease, guard)?;
+    let mut deadline =
+        timeout::Token::start(io, &data, timeout_us, flags).map_err(PmuWaitError::Service)?;
+    Ok(startup.submit_sync(io, &data, &mut deadline, request))
+}

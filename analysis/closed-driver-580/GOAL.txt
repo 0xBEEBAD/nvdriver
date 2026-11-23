@@ -1,0 +1,63 @@
+Continue the standalone Rust replacement for the NVIDIA 580.178.04 Linux kernel
+driver in /home/geodd/nvidia-driver-rs until a native CUDA kernel runs on a
+local V100 through the Rust driver, then keep going toward full parity.
+
+Start by reading HANDOFF.md, /home/geodd/AGENTS.md, reports/parity-ledger.json
+and the dossiers under analysis/closed-driver-580/. Check running processes,
+loaded modules and GPU bindings before changing anything. The full objective
+and evidence rules are in
+/home/geodd/.codex/attachments/7c09fdfa-ab93-4463-882d-9115ac7726d1/pasted-text-1.txt
+and still apply in full; V100 execution is a milestone, not the scope.
+
+Priority order
+1. Extend the direct bring-up path level by level in the original's order,
+   following reports/original-trace-b3-segment-map.json: NVDEC HS run, WPR
+   blob write and shadow copy, SEC2 HS ACR, LS PMU and its framebuffer queues,
+   FIFO, graphics load, FECS/GPCCS start, golden context. Implement each
+   level, test it against the original instructions, validate, then run it on
+   hardware.
+2. Replace observed or copied inputs with computed ones as the producing
+   original code is understood, and connect the verified stage bodies to the
+   real first-open path so the direct path can be retired.
+3. Then the CUDA-facing device/control/mmap interfaces with the original
+   userspace, far enough to run target/hardware-hello/native-hello on a V100.
+4. Then the remaining matrix: other architectures, GSP, UVM, multi-GPU,
+   display, power, reset and recovery.
+
+Closed-driver inspection with REA
+- Use the REA tools on nv-kernel.o_binary (provider ghidra, cached project)
+  routinely, not only when stuck: before implementing a body, when an input
+  has no verified source, when a claim rests on exported pseudocode or
+  inference, and when hardware differs from the prediction.
+- Treat the session as shared and read-only. Treat decompiler output as
+  inferred; confirm ordering-sensitive or surprising claims at assembly level
+  and label each claim by its evidence.
+- Record what REA settles, and open questions with the reading or experiment
+  that would answer them, in the matching dossier under
+  analysis/closed-driver-580/. Brief every subagent to do the same.
+
+Rules
+- Every production path that is not implemented returns a precise unavailable
+  result naming what must implement it. No success stubs, invented defaults or
+  prerecorded responses. Never use the proprietary kernel RM blob as the
+  implementation.
+- Prefer wiring code into the real first-open path over disconnected helpers.
+- After each increment run the handoff's validation list, the QEMU guest runs
+  and the live smoke on a quiet tree, then update HANDOFF.md, the parity
+  ledger and a validation report with module hashes.
+- Keep original-driver observation, instruction emulation, guest tests and
+  replacement hardware execution as separate evidence categories.
+
+Hardware safety
+- Bring-up levels may run on 0000:b3:00.0 without asking if the level passed
+  the full validation list and the original-driver CUDA baseline passes
+  before and after (BRINGUP=<level> sh tools/post_reboot.sh --first-open).
+  If a baseline fails, stop and report.
+- Any other GPU, and any mmiotrace of the original driver, needs my
+  confirmation first.
+
+Done when a native cubin executes on a V100 through the Rust driver with
+verified output, clean teardown, and results attributed to the exact module
+build, userspace libraries, firmware and device. Do not stop at a build, a
+test suite or a report. If something blocks progress, say exactly what and
+what experiment or REA reading would resolve it, and continue independent work.
