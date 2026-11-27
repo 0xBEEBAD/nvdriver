@@ -7,6 +7,9 @@
 //! per-architecture `NV*70` display class and channel classes below.
 use crate::gpu::chip_arch::ArchFamily;
 
+#[path = "display_channels.rs"]
+pub mod display_channels;
+
 /// BAR0 register offsets used by attach-time display fuse probing (`class_db::DisplayFuse`).
 pub const REG_PDISP_FUSE_1373A0: u32 = 0x0013_73a0;
 pub const REG_FUSE_STATUS_OPT_DISPLAY: u32 = 0x0002_1c04;
@@ -17,12 +20,20 @@ pub struct DisplayProfile {
     pub family: ArchFamily,
     /// Primary `OBJDISP` RM class (e.g. `0xc370` = `NVC370_DISPLAY` on Volta).
     pub disp_class: u32,
+    /// `DispSfUser` RM class (`0x9471`/`0x9571` EVO, `0xc371`..`0xcb71` NvDisplay).
+    pub sf_user_class: u32,
+    /// `DispCapabilities` RM class (`0xc373`..`0xcb73` on NvDisplay, `0` on EVO).
+    pub capabilities_class: u32,
     /// Core display channel class (`0xc37d` = `NVC37D_CORE_CHANNEL_DMA` on Volta).
     pub core_channel_class: u32,
-    /// Window / base channel class (`0xc37e` on Volta+).
+    /// Window / base channel class (`0x927c` EVO Base, `0xc37e`..`0xcb7e` NvDisplay Window).
     pub window_channel_class: u32,
-    /// Cursor immediate channel class (`0xc37a` on Volta+).
+    /// WindowImm / OverlayImm channel class (`0x917b` EVO, `0xc37b`..`0xcb7b` NvDisplay).
+    pub window_imm_channel_class: u32,
+    /// Cursor immediate channel class (`0x917a` EVO, `0xc37a`..`0xcb7a` NvDisplay).
     pub cursor_channel_class: u32,
+    /// EVO Overlay channel class (`0x917e` on Maxwell/Pascal, `0` on NvDisplay).
+    pub overlay_channel_class: u32,
     /// Maximum hardware heads supported by this display architecture.
     pub max_heads: u8,
     /// Maximum Serial Output Resources (SORs).
@@ -41,9 +52,13 @@ impl DisplayProfile {
             ArchFamily::Maxwell1 => Self {
                 family,
                 disp_class: 0x9470,
+                sf_user_class: 0x9471,
+                capabilities_class: 0,
                 core_channel_class: 0x947d,
                 window_channel_class: 0x927c,
+                window_imm_channel_class: 0x917b,
                 cursor_channel_class: 0x917a,
+                overlay_channel_class: 0x917e,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 0,
@@ -52,9 +67,13 @@ impl DisplayProfile {
             ArchFamily::Maxwell2 => Self {
                 family,
                 disp_class: 0x9570,
+                sf_user_class: 0x9571,
+                capabilities_class: 0,
                 core_channel_class: 0x957d,
                 window_channel_class: 0x927c,
+                window_imm_channel_class: 0x917b,
                 cursor_channel_class: 0x917a,
+                overlay_channel_class: 0x917e,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 0,
@@ -63,9 +82,13 @@ impl DisplayProfile {
             ArchFamily::Pascal => Self {
                 family,
                 disp_class: 0x9870,
+                sf_user_class: 0x9571,
+                capabilities_class: 0,
                 core_channel_class: 0x987d,
                 window_channel_class: 0x927c,
+                window_imm_channel_class: 0x917b,
                 cursor_channel_class: 0x917a,
+                overlay_channel_class: 0x917e,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 0,
@@ -74,9 +97,13 @@ impl DisplayProfile {
             ArchFamily::Volta => Self {
                 family,
                 disp_class: 0xc370,
+                sf_user_class: 0xc371,
+                capabilities_class: 0xc373,
                 core_channel_class: 0xc37d,
                 window_channel_class: 0xc37e,
+                window_imm_channel_class: 0xc37b,
                 cursor_channel_class: 0xc37a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
@@ -85,9 +112,13 @@ impl DisplayProfile {
             ArchFamily::Turing => Self {
                 family,
                 disp_class: 0xc570,
+                sf_user_class: 0xc371,
+                capabilities_class: 0xc573,
                 core_channel_class: 0xc57d,
                 window_channel_class: 0xc57e,
+                window_imm_channel_class: 0xc57b,
                 cursor_channel_class: 0xc57a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
@@ -96,22 +127,30 @@ impl DisplayProfile {
             ArchFamily::Ampere => Self {
                 family,
                 disp_class: 0xc670,
+                sf_user_class: 0xc671,
+                capabilities_class: 0xc673,
                 core_channel_class: 0xc67d,
                 window_channel_class: 0xc67e,
+                window_imm_channel_class: 0xc67b,
                 cursor_channel_class: 0xc67a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
                 is_nvdisplay: true,
             },
-            // Verified against `.rodata` (`0x1fbe0`, `0x1f3a0`): Ada (`0xc9c0`) and Hopper (`0xcbc0`)
-            // use `0xc770`/`0xc77d` with Ampere window/cursor classes `0xc67e`/`0xc67a` (no `0xc870` exists).
+            // Verified against `.rodata` (`0x1fb40`, `0x1fd78`): Ada and Hopper
+            // use `0xc770`/`0xc771`/`0xc773`/`0xc77d` with Ampere `0xc67e`/`0xc67b`/`0xc67a` (no `0xc870`).
             ArchFamily::Ada | ArchFamily::Hopper => Self {
                 family,
                 disp_class: 0xc770,
+                sf_user_class: 0xc771,
+                capabilities_class: 0xc773,
                 core_channel_class: 0xc77d,
                 window_channel_class: 0xc67e,
+                window_imm_channel_class: 0xc67b,
                 cursor_channel_class: 0xc67a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
@@ -120,9 +159,13 @@ impl DisplayProfile {
             ArchFamily::Blackwell1 => Self {
                 family,
                 disp_class: 0xc970,
+                sf_user_class: 0xc971,
+                capabilities_class: 0xc973,
                 core_channel_class: 0xc97d,
                 window_channel_class: 0xc97e,
+                window_imm_channel_class: 0xc97b,
                 cursor_channel_class: 0xc97a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
@@ -131,9 +174,13 @@ impl DisplayProfile {
             ArchFamily::Blackwell2 => Self {
                 family,
                 disp_class: 0xca70,
+                sf_user_class: 0xca71,
+                capabilities_class: 0xca73,
                 core_channel_class: 0xca7d,
                 window_channel_class: 0xca7e,
+                window_imm_channel_class: 0xca7b,
                 cursor_channel_class: 0xca7a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,
@@ -143,15 +190,19 @@ impl DisplayProfile {
     }
 
     /// Returns the exact 580.178.04 display profile for `(family, boot42_impl)`, handling
-    /// GP100 (`0x9770`/`0x977d`) and GB20B (`0xcb70`/`0xcb7d`/`0xcb7e`/`0xcb7a`).
+    /// GP100 (`0x9770`/`0x977d`) and GB20B (`0xcb70`/`0xcb71`/`0xcb73`/`0xcb7d`/`0xcb7e`/`0xcb7b`/`0xcb7a`).
     pub const fn for_chip(family: ArchFamily, boot42_impl: u32) -> Self {
         match (family, boot42_impl) {
             (ArchFamily::Pascal, 0) => Self {
                 family,
                 disp_class: 0x9770,
+                sf_user_class: 0x9571,
+                capabilities_class: 0,
                 core_channel_class: 0x977d,
                 window_channel_class: 0x927c,
+                window_imm_channel_class: 0x917b,
                 cursor_channel_class: 0x917a,
+                overlay_channel_class: 0x917e,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 0,
@@ -160,9 +211,13 @@ impl DisplayProfile {
             (ArchFamily::Blackwell2, 0xb) => Self {
                 family,
                 disp_class: 0xcb70,
+                sf_user_class: 0xcb71,
+                capabilities_class: 0xcb73,
                 core_channel_class: 0xcb7d,
                 window_channel_class: 0xcb7e,
+                window_imm_channel_class: 0xcb7b,
                 cursor_channel_class: 0xcb7a,
+                overlay_channel_class: 0,
                 max_heads: 4,
                 max_sors: 4,
                 max_windows: 8,

@@ -5,7 +5,7 @@
     "0000:b3:00.0"
   ],
   "driver": "rust",
-  "elapsed_ms": 19406.7,
+  "elapsed_ms": 22732.1,
   "timed_out": false,
   "qemu_rc": 0,
   "guest_run_rc": 0,

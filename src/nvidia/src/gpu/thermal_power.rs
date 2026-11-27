@@ -88,6 +88,464 @@ pub const fn clamp_utilization_pct(raw_pct: u32) -> u32 {
     }
 }
 
+/// RM status codes used by PMGR/Thermal/Perf/Fan control handlers in 580.178.04.
+pub mod pmgr_status {
+    pub const NV_OK: u32 = 0x00;
+    pub const NV_ERR_INVALID_ARGUMENT: u32 = 0x1f;
+    pub const NV_ERR_INVALID_STATE: u32 = 0x40;
+    pub const NV_ERR_NOT_SUPPORTED: u32 = 0x56;
+}
+
+/// Public clock domains (`NV2080_CTRL_CLK_DOMAIN_*`) across Maxwell–Blackwell.
+pub mod clk_domain {
+    pub const GPC2CLK: u32 = 0x0000_0001;
+    pub const XBAR2CLK: u32 = 0x0000_0002;
+    pub const LTC2CLK: u32 = 0x0000_0004;
+    pub const MCLK: u32 = 0x0000_0010;
+    pub const HOSTCLK: u32 = 0x0000_0020;
+    pub const SYS2CLK: u32 = 0x0000_0080;
+    pub const HUB2CLK: u32 = 0x0000_0100;
+    pub const PWRCLK: u32 = 0x0000_0200;
+    pub const UTILSCLK: u32 = 0x0000_0400;
+    pub const PCIEGENCLK: u32 = 0x0000_0800;
+    pub const GPCCLK: u32 = 0x0010_0000;
+}
+
+/// Perf P-state entry describing target clock frequencies (kHz) and voltage (uV).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PStateEntry {
+    /// P-state number (`0` = P0 max perf, `8` = P8 idle, `12` = P12).
+    pub pstate_id: u8,
+    pub gpc_khz: u32,
+    pub mclk_khz: u32,
+    pub sys_khz: u32,
+    pub xbar_khz: u32,
+    pub voltage_uv: u32,
+    pub pcie_gen: u8,
+}
+
+/// Clock & P-state domain table for a GPU (no-std fixed capacity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockPerfTable {
+    pub supported_domains: u32,
+    pub current_pstate: u8,
+    pub perf_counters: [u32; 5],
+    pub pstates: [PStateEntry; 4],
+    pub pstate_count: u8,
+}
+
+impl ClockPerfTable {
+    /// Hardware-faithful Tesla V100 (GV100) SXM2-32GB P-state & clock domain defaults.
+    pub const fn gv100_default() -> Self {
+        Self {
+            supported_domains: clk_domain::GPC2CLK
+                | clk_domain::XBAR2CLK
+                | clk_domain::MCLK
+                | clk_domain::SYS2CLK
+                | clk_domain::HUB2CLK
+                | clk_domain::PWRCLK
+                | clk_domain::UTILSCLK
+                | clk_domain::PCIEGENCLK
+                | clk_domain::GPCCLK,
+            current_pstate: 0,
+            perf_counters: [0; 5],
+            pstates: [
+                PStateEntry {
+                    pstate_id: 0,
+                    gpc_khz: 1_530_000,
+                    mclk_khz: 877_000,
+                    sys_khz: 1_380_000,
+                    xbar_khz: 1_380_000,
+                    voltage_uv: 850_000,
+                    pcie_gen: 3,
+                },
+                PStateEntry {
+                    pstate_id: 2,
+                    gpc_khz: 1_200_000,
+                    mclk_khz: 877_000,
+                    sys_khz: 1_100_000,
+                    xbar_khz: 1_100_000,
+                    voltage_uv: 780_000,
+                    pcie_gen: 3,
+                },
+                PStateEntry {
+                    pstate_id: 8,
+                    gpc_khz: 135_000,
+                    mclk_khz: 405_000,
+                    sys_khz: 135_000,
+                    xbar_khz: 135_000,
+                    voltage_uv: 650_000,
+                    pcie_gen: 1,
+                },
+                PStateEntry {
+                    pstate_id: 0,
+                    gpc_khz: 0,
+                    mclk_khz: 0,
+                    sys_khz: 0,
+                    xbar_khz: 0,
+                    voltage_uv: 0,
+                    pcie_gen: 0,
+                },
+            ],
+            pstate_count: 3,
+        }
+    }
+
+    /// Validates a single requested domain bit matching `_nv058684rm` (`0x20802607`):
+    /// must be non-zero, a single power-of-two bit (`(dom & (dom - 1)) == 0`), and
+    /// present in `supported_domains`. Returns `Ok(())` or `Err(NV_ERR_INVALID_ARGUMENT)`.
+    pub const fn validate_single_domain(&self, domain_bit: u32) -> Result<(), u32> {
+        if domain_bit == 0 {
+            return Ok(());
+        }
+        if (domain_bit & domain_bit.wrapping_sub(1)) != 0
+            || (domain_bit & self.supported_domains) == 0
+        {
+            return Err(pmgr_status::NV_ERR_INVALID_ARGUMENT);
+        }
+        Ok(())
+    }
+
+    /// Exact `_nv058506rm` (`0x20802069` perf counter lookup):
+    /// `index < 5` returns `Ok(perf_counters[index])`, otherwise `Err(0x1f)`.
+    pub const fn get_perf_counter(&self, index: u32) -> Result<u32, u32> {
+        if index < 5 {
+            Ok(self.perf_counters[index as usize])
+        } else {
+            Err(pmgr_status::NV_ERR_INVALID_ARGUMENT)
+        }
+    }
+
+    /// Looks up a P-state entry by `pstate_id` (`0`, `2`, `8`, ...).
+    pub const fn pstate(&self, pstate_id: u8) -> Option<PStateEntry> {
+        let mut i = 0usize;
+        let count = self.pstate_count as usize;
+        while i < count && i < self.pstates.len() {
+            if self.pstates[i].pstate_id == pstate_id {
+                return Some(self.pstates[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Transitions to a supported P-state, returning the active entry.
+    pub fn set_pstate(&mut self, pstate_id: u8) -> Result<PStateEntry, u32> {
+        if let Some(entry) = self.pstate(pstate_id) {
+            self.current_pstate = pstate_id;
+            Ok(entry)
+        } else {
+            Err(pmgr_status::NV_ERR_INVALID_ARGUMENT)
+        }
+    }
+}
+
+/// PMU RPC message header/payload matching `_nv058606rm` (`0x20802620` -> `_nv060790rm`).
+///
+/// In 580.178.04 `_nv058606rm`, the 16-byte PMU RPC packet is laid out as:
+/// - `bytes[0..2]` (`u16` LE): `0x0009` for policy type `0`, `0x0109` for policy types `1` / `2`.
+/// - `bytes[8]`: policy type (`0`, `1`, or `2`).
+/// - `bytes[9]`: target flag (for policy type `2`).
+/// - `bytes[12..16]` (`u32` LE): limit value in mW (for policy type `1`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PmuRpcPacket {
+    pub unit_id: u8,
+    pub flags: u8,
+    pub policy_type: u8,
+    pub target_flag: u8,
+    pub limit_value: u32,
+}
+
+impl PmuRpcPacket {
+    /// Encodes a 16-byte PMU RPC buffer matching `_nv058606rm` bit-for-bit.
+    pub const fn encode_pwr_policy(
+        policy_type: u8,
+        target_flag: u8,
+        limit_mw: u32,
+    ) -> Result<[u8; 16], u32> {
+        let mut buf = [0u8; 16];
+        match policy_type {
+            0 => {
+                buf[0] = 0x09;
+            }
+            1 => {
+                buf[0] = 0x09;
+                buf[1] = 0x01;
+                buf[8] = 1;
+                let le = limit_mw.to_le_bytes();
+                buf[12] = le[0];
+                buf[13] = le[1];
+                buf[14] = le[2];
+                buf[15] = le[3];
+            }
+            2 => {
+                buf[0] = 0x09;
+                buf[1] = 0x01;
+                buf[8] = 2;
+                buf[9] = target_flag;
+            }
+            _ => return Err(pmgr_status::NV_ERR_NOT_SUPPORTED),
+        }
+        Ok(buf)
+    }
+
+    /// Decodes a 16-byte PMU RPC buffer back into structured fields.
+    pub const fn decode_pwr_policy(buf: &[u8; 16]) -> Result<Self, u32> {
+        if buf[0] != 0x09 {
+            return Err(pmgr_status::NV_ERR_INVALID_ARGUMENT);
+        }
+        let policy_type = buf[8];
+        if policy_type > 2 {
+            return Err(pmgr_status::NV_ERR_NOT_SUPPORTED);
+        }
+        let limit_value = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        Ok(Self {
+            unit_id: buf[0],
+            flags: buf[1],
+            policy_type,
+            target_flag: buf[9],
+            limit_value,
+        })
+    }
+}
+
+/// Power policy state matching `_nv058605rm` (`0x20802609`) and `_nv058606rm` (`0x20802620`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PowerPolicyState {
+    /// Disabled flag (`pmgr + 0x152`): when `true`, handlers return `NV_ERR_NOT_SUPPORTED`.
+    pub disabled: bool,
+    /// `pmgr + 0xaec`: policy mask / header word.
+    pub policy_mask: u32,
+    /// `pmgr + 0xaf0..0xb18`: 10 policy limit/status words (mW).
+    pub limit_words: [u32; 10],
+    /// `pmgr + 0xbb0`: active policy type (`0` = default, `1` = mW cap, `2` = target flag).
+    pub policy_type: u8,
+    /// `pmgr + 0xbb1`: target flag for type 2.
+    pub target_flag: u8,
+    /// `pmgr + 0xbb4`: active power cap in milliwatts.
+    pub limit_mw: u32,
+    /// Hardware minimum/default/maximum power limits in milliwatts.
+    pub min_limit_mw: u32,
+    pub default_limit_mw: u32,
+    pub max_limit_mw: u32,
+}
+
+impl PowerPolicyState {
+    /// Tesla V100 SXM2-32GB (300W TDP, 100W..300W cap range).
+    pub const fn gv100_default() -> Self {
+        Self {
+            disabled: false,
+            policy_mask: 0x0000_0001,
+            limit_words: [300_000, 300_000, 100_000, 300_000, 0, 0, 0, 0, 0, 0],
+            policy_type: 1,
+            target_flag: 0,
+            limit_mw: 300_000,
+            min_limit_mw: 100_000,
+            default_limit_mw: 300_000,
+            max_limit_mw: 300_000,
+        }
+    }
+
+    /// Serializes the exact 0x38-byte `NV2080_CTRL_PMGR_PWR_POLICY_STATUS` payload
+    /// matching `_nv058605rm` (`0x20802609`).
+    pub fn serialize_status_0x38(&self, out: &mut [u8; 0x38]) -> Result<(), u32> {
+        if self.disabled {
+            return Err(pmgr_status::NV_ERR_NOT_SUPPORTED);
+        }
+        *out = [0u8; 0x38];
+        out[0..4].copy_from_slice(&self.policy_mask.to_le_bytes());
+        let mut i = 0usize;
+        while i < 10 {
+            let off = 4 + i * 4;
+            out[off..off + 4].copy_from_slice(&self.limit_words[i].to_le_bytes());
+            i += 1;
+        }
+        out[0x2c] = self.policy_type;
+        out[0x31] = self.target_flag;
+        out[0x34..0x38].copy_from_slice(&self.limit_mw.to_le_bytes());
+        Ok(())
+    }
+
+    /// Applies a `0x20802620` (`_nv058606rm`) update and returns the exact 16-byte PMU RPC payload.
+    pub fn apply_control_0x38(&mut self, inp: &[u8; 0x38]) -> Result<[u8; 16], u32> {
+        if self.disabled {
+            return Err(pmgr_status::NV_ERR_NOT_SUPPORTED);
+        }
+        let policy_type = inp[0x2c];
+        let target_flag = inp[0x31];
+        let limit_mw = u32::from_le_bytes([inp[0x34], inp[0x35], inp[0x36], inp[0x37]]);
+        let rpc = PmuRpcPacket::encode_pwr_policy(policy_type, target_flag, limit_mw)?;
+
+        self.policy_mask = u32::from_le_bytes([inp[0], inp[1], inp[2], inp[3]]);
+        let mut i = 0usize;
+        while i < 10 {
+            let off = 4 + i * 4;
+            self.limit_words[i] =
+                u32::from_le_bytes([inp[off], inp[off + 1], inp[off + 2], inp[off + 3]]);
+            i += 1;
+        }
+        self.policy_type = policy_type;
+        self.target_flag = target_flag;
+        if policy_type == 1 {
+            self.limit_mw = limit_mw.clamp(self.min_limit_mw, self.max_limit_mw);
+        }
+        Ok(rpc)
+    }
+
+    /// Sets the enforced power cap in milliwatts, clamping/validating against `[min, max]`.
+    pub fn set_power_limit_mw(&mut self, limit_mw: u32) -> Result<[u8; 16], u32> {
+        if self.disabled {
+            return Err(pmgr_status::NV_ERR_NOT_SUPPORTED);
+        }
+        if limit_mw < self.min_limit_mw || limit_mw > self.max_limit_mw {
+            return Err(pmgr_status::NV_ERR_INVALID_ARGUMENT);
+        }
+        self.policy_type = 1;
+        self.limit_mw = limit_mw;
+        self.limit_words[0] = limit_mw;
+        PmuRpcPacket::encode_pwr_policy(1, self.target_flag, limit_mw)
+    }
+}
+
+/// Thermal policy thresholds (`SFXP24_8` `NvTemp`) and throttle evaluation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThermalPolicyState {
+    pub target_temp: NvTemp,
+    pub slowdown_temp: NvTemp,
+    pub shutdown_temp: NvTemp,
+    pub acoustic_limit_temp: NvTemp,
+}
+
+/// Thermal throttle level derived from current sensor temperature vs policy thresholds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThermalThrottleLevel {
+    Nominal,
+    AcousticCap,
+    HardwareSlowdown,
+    EmergencyShutdown,
+}
+
+impl ThermalPolicyState {
+    /// Standard Tesla V100 thermal policy (83°C target, 87°C slowdown, 90°C shutdown).
+    pub const fn gv100_default() -> Self {
+        Self {
+            target_temp: NvTemp::from_celsius(83),
+            slowdown_temp: NvTemp::from_celsius(87),
+            shutdown_temp: NvTemp::from_celsius(90),
+            acoustic_limit_temp: NvTemp::from_celsius(80),
+        }
+    }
+
+    pub const fn evaluate(&self, current: NvTemp) -> ThermalThrottleLevel {
+        if current.0 >= self.shutdown_temp.0 {
+            ThermalThrottleLevel::EmergencyShutdown
+        } else if current.0 >= self.slowdown_temp.0 {
+            ThermalThrottleLevel::HardwareSlowdown
+        } else if current.0 >= self.acoustic_limit_temp.0 {
+            ThermalThrottleLevel::AcousticCap
+        } else {
+            ThermalThrottleLevel::Nominal
+        }
+    }
+}
+
+/// Fan control mode matching `_nv058570rm` (`0x20802608` mode byte at `+0x2a08`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FanControlMode {
+    /// Automatic PMU thermal curve (`0`).
+    Auto = 0,
+    /// Forced/manual PWM override (`1`).
+    Manual = 1,
+    /// Passive / unsupported (`2`, e.g. SXM2 datacenter board without local fan).
+    Unsupported = 2,
+}
+
+/// Fan cooler & PWM duty-cycle controller state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FanPolicyState {
+    pub mode: FanControlMode,
+    pub min_pct: u8,
+    pub max_pct: u8,
+    pub current_pct: u8,
+    /// PWM period in raw ticks (`NV_THERM_PWM0_PERIOD`).
+    pub pwm_period: u32,
+    pub tach_rpm: u32,
+}
+
+impl FanPolicyState {
+    /// Passive datacenter card (Tesla V100 SXM2: no local fan).
+    pub const fn passive_board() -> Self {
+        Self {
+            mode: FanControlMode::Unsupported,
+            min_pct: 0,
+            max_pct: 100,
+            current_pct: 0,
+            pwm_period: 0,
+            tach_rpm: 0,
+        }
+    }
+
+    /// Active air-cooled board with standard 25 kHz PWM (`pwm_period = 1080` at 27 MHz XTAL).
+    pub const fn active_default() -> Self {
+        Self {
+            mode: FanControlMode::Auto,
+            min_pct: 30,
+            max_pct: 100,
+            current_pct: 35,
+            pwm_period: 1080,
+            tach_rpm: 1500,
+        }
+    }
+
+    /// Decodes `_nv058570rm` (`0x20802608`) override flag byte (`+0x2a08`) and HAL probe result.
+    pub const fn decode_mode_0x20802608(
+        override_byte: u8,
+        hal_status: u32,
+        hal_enabled: u8,
+    ) -> Result<u8, u32> {
+        match override_byte {
+            1 => Ok(1),
+            2 => Ok(0),
+            _ => {
+                if hal_status == 0 {
+                    Ok(if hal_enabled != 0 { 1 } else { 0 })
+                } else if hal_status == pmgr_status::NV_ERR_NOT_SUPPORTED {
+                    Ok(2)
+                } else {
+                    Err(hal_status)
+                }
+            }
+        }
+    }
+
+    /// Computes raw PWM high-time ticks (`NV_THERM_PWM1_HI`) from percentage `pct`,
+    /// clamped to `[min_pct, max_pct]` and rounded to nearest tick.
+    pub const fn compute_pwm_hi(&self, pct: u8) -> u32 {
+        let clamped = if pct < self.min_pct {
+            self.min_pct
+        } else if pct > self.max_pct {
+            self.max_pct
+        } else {
+            pct
+        };
+        ((self.pwm_period as u64 * clamped as u64 + 50) / 100) as u32
+    }
+
+    /// Computes linear fan curve percentage from `temp` between `temp_min` and `temp_max`.
+    pub const fn curve_pct(&self, temp: NvTemp, temp_min: NvTemp, temp_max: NvTemp) -> u8 {
+        if temp.0 <= temp_min.0 || temp_max.0 <= temp_min.0 {
+            return self.min_pct;
+        }
+        if temp.0 >= temp_max.0 {
+            return self.max_pct;
+        }
+        let span_t = (temp_max.0 - temp_min.0) as u64;
+        let cur_t = (temp.0 - temp_min.0) as u64;
+        let span_p = (self.max_pct - self.min_pct) as u64;
+        self.min_pct + ((cur_t * span_p) / span_t) as u8
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,5 +580,79 @@ mod tests {
         assert_eq!(clamp_utilization_pct(0), 0);
         assert_eq!(clamp_utilization_pct(100), 100);
         assert_eq!(clamp_utilization_pct(101), 100);
+    }
+
+    #[test]
+    fn pmu_clocks_power_thermal_fan_roundtrip() {
+        let mut clk = ClockPerfTable::gv100_default();
+        assert_eq!(clk.validate_single_domain(clk_domain::GPC2CLK), Ok(()));
+        assert_eq!(clk.validate_single_domain(0x3), Err(0x1f)); // non-power-of-2
+        assert_eq!(clk.validate_single_domain(0x0000_0008), Err(0x1f)); // unsupported
+        clk.perf_counters[3] = 0x1234_5678;
+        assert_eq!(clk.get_perf_counter(3), Ok(0x1234_5678));
+        assert_eq!(clk.get_perf_counter(5), Err(0x1f));
+        assert_eq!(clk.set_pstate(8).unwrap().gpc_khz, 135_000);
+        assert_eq!(clk.set_pstate(15), Err(0x1f));
+
+        let mut pwr = PowerPolicyState::gv100_default();
+        let rpc = pwr.set_power_limit_mw(250_000).unwrap();
+        assert_eq!(&rpc[0..2], &[0x09, 0x01]);
+        assert_eq!(rpc[8], 1);
+        assert_eq!(
+            u32::from_le_bytes([rpc[12], rpc[13], rpc[14], rpc[15]]),
+            250_000
+        );
+        let dec = PmuRpcPacket::decode_pwr_policy(&rpc).unwrap();
+        assert_eq!(dec.policy_type, 1);
+        assert_eq!(dec.limit_value, 250_000);
+        assert_eq!(pwr.set_power_limit_mw(50_000), Err(0x1f));
+        assert_eq!(PmuRpcPacket::encode_pwr_policy(3, 0, 0), Err(0x56));
+
+        let mut status_buf = [0u8; 0x38];
+        pwr.serialize_status_0x38(&mut status_buf).unwrap();
+        assert_eq!(status_buf[0x2c], 1);
+        assert_eq!(
+            u32::from_le_bytes([
+                status_buf[0x34],
+                status_buf[0x35],
+                status_buf[0x36],
+                status_buf[0x37]
+            ]),
+            250_000
+        );
+
+        let therm = ThermalPolicyState::gv100_default();
+        assert_eq!(
+            therm.evaluate(NvTemp::from_celsius(70)),
+            ThermalThrottleLevel::Nominal
+        );
+        assert_eq!(
+            therm.evaluate(NvTemp::from_celsius(82)),
+            ThermalThrottleLevel::AcousticCap
+        );
+        assert_eq!(
+            therm.evaluate(NvTemp::from_celsius(87)),
+            ThermalThrottleLevel::HardwareSlowdown
+        );
+        assert_eq!(
+            therm.evaluate(NvTemp::from_celsius(91)),
+            ThermalThrottleLevel::EmergencyShutdown
+        );
+
+        let fan = FanPolicyState::active_default();
+        assert_eq!(fan.compute_pwm_hi(0), 324); // clamped to 30% of 1080
+        assert_eq!(fan.compute_pwm_hi(50), 540);
+        assert_eq!(fan.compute_pwm_hi(100), 1080);
+        assert_eq!(
+            fan.curve_pct(
+                NvTemp::from_celsius(60),
+                NvTemp::from_celsius(40),
+                NvTemp::from_celsius(80)
+            ),
+            65
+        );
+        assert_eq!(FanPolicyState::decode_mode_0x20802608(1, 0, 0), Ok(1));
+        assert_eq!(FanPolicyState::decode_mode_0x20802608(2, 0, 1), Ok(0));
+        assert_eq!(FanPolicyState::decode_mode_0x20802608(0, 0x56, 0), Ok(2));
     }
 }

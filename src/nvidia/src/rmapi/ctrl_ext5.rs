@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Additional REA-derived RM control handlers (Batch 5: Device `0x0080xxxx` and
 //! Subdevice `0x2080xxxx`) matching NVIDIA 580.178.04 (`nv-kernel.o_binary`) on GV100.
 //!
@@ -682,36 +683,133 @@ fn gpu_016c(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
+/// `0x00801707` (`_nv022185rm`): `u32@0 == 0` -> `INVALID_ADDRESS`, `0xffffffff` -> `INVALID_ARGUMENT`,
+/// else `NOT_SUPPORTED`.
+#[inline(never)]
+fn dev_fifo_1707(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::INVALID_ADDRESS,
+        0xffff_ffff => status::INVALID_ARGUMENT,
+        _ => status::NOT_SUPPORTED,
+    }
+}
+
+/// `0x00801714` (`_nv022193rm`): `count = u32@0 <= 512` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn dev_fifo_1714(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 512 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20800134` (`_nv057899rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn gpu_0134(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x20800601`..`0x20800604` (`_nv057967rm`..`_nv057970rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`,
+/// else `STATE_IN_USE (0x63)`.
+#[inline(never)]
+fn i2c_0601_0604(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::STATE_IN_USE
+    }
+}
+
+/// `0x20800810` (`_nv057394rm`): `count = u32@0`: `1..=14` -> zeroes `u32@(8 + i*8)`, `OK`;
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn mc_0810(params: &mut [u8]) -> NvStatus {
+    if params.len() < 124 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0) as usize;
+    if count == 0 || count > 14 {
+        return status::INVALID_ARGUMENT;
+    }
+    let mut i = 0;
+    while i < count {
+        put_u32(params, 8 + i * 8, 0);
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x20800a04` (`_nv057917rm`): `u32@0 == 0` -> `NOT_SUPPORTED`, else `INVALID_OBJECT_HANDLE`.
+#[inline(never)]
+fn internal_0a04(params: &mut [u8]) -> NvStatus {
+    if params.len() < 24 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_OBJECT_HANDLE
+    }
+}
+
 /// Dispatch a Batch-5 REA-verified RM control.
 #[inline(never)]
 pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
     let st = match cmd {
         CMD_DEV_GPU_0294 | CMD_GPU_0140 => zero_and_return(params, 4, status::OK),
+        CMD_DEV_FIFO17_1707 => dev_fifo_1707(params),
         CMD_DEV_FIFO17_1713 => dev_fifo_1713(params),
-        CMD_DEV_FIFO17_1714 => check_u32_0_ok_inv(params),
-        CMD_DEV_INTERNAL_2007 => dev_2007(params),
+        CMD_DEV_FIFO17_1714 => dev_fifo_1714(params),
+        CMD_DEV_INTERNAL_2007 => {
+            if params.is_empty() {
+                status::INVALID_PARAM_STRUCT
+            } else {
+                match params[0] {
+                    0 => status::INVALID_REQUEST,
+                    1 => status::INVALID_STATE,
+                    _ => status::OK,
+                }
+            }
+        }
         CMD_DEV_INTERNAL_2009 => dev_2009(params),
         CMD_DEV_PERF99_9905 => zero_and_return(params, 1, status::OK),
         CMD_DEV_PERF99_9906 => zero_and_return(params, 1, status::OK),
         CMD_DEV_PERF99_9908 => dev_9908(params),
         CMD_DEV_PERF99_9910 => dev_9910(params),
+        CMD_GPU_0134 => gpu_0134(params),
         CMD_GPU_0153 => gpu_0153(params),
         CMD_GPU_015F => gpu_015f(params),
         CMD_GPU_016B => gpu_016b(params),
         CMD_GPU_016C => gpu_016c(params),
         CMD_GPU_0188 | CMD_MC_0809 => zero_and_return(params, 8, status::OK),
         CMD_GPU_018B => gpu_018b(params),
+        CMD_I2C_0601 | CMD_I2C_0602 | CMD_I2C_0603 | CMD_I2C_0604 => i2c_0601_0604(params),
         CMD_MC_0808 => zero_and_return(params, 44, status::OK),
+        CMD_MC_0810 => mc_0810(params),
+        CMD_INTERNAL_0A04 => internal_0a04(params),
         CMD_INTERNAL_0A14 => zero_and_return(params, 4, status::OK),
         CMD_INTERNAL_0A81 => internal_0a81(params),
         CMD_INTERNAL_0A98 => internal_0a98(params),
         CMD_INTERNAL_0ABF => internal_0abf(params),
         CMD_INTERNAL_0AD1 => NvStatus(0x2c),
         CMD_DEV_INTERNAL_2008
-        | CMD_I2C_0601
-        | CMD_I2C_0602
-        | CMD_I2C_0603
-        | CMD_I2C_0604
         | CMD_INTERNAL_0A43
         | CMD_INTERNAL_0A4D
         | CMD_INTERNAL_0A58
@@ -725,7 +823,6 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         | CMD_DEV_FIFO_1107
         | CMD_DEV_FIFO_1108
         | CMD_DEV_FB_1303
-        | CMD_DEV_FIFO17_1707
         | CMD_DEV_FIFO17_170E
         | CMD_DEV_DMA_1813
         | CMD_DEV_DMA_1814
@@ -738,7 +835,6 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         | CMD_DEV_INTERNAL_2045
         | CMD_DEV_INTERNAL_2046
         | CMD_GPU_012D
-        | CMD_GPU_0134
         | CMD_GPU_0136
         | CMD_GPU_0154
         | CMD_GPU_0168
@@ -749,10 +845,8 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         | CMD_GPU_019F
         | CMD_GPU_01A0
         | CMD_GPU_01F5
-        | CMD_MC_0810
         | CMD_INTERNAL_0A02
         | CMD_INTERNAL_0A03
-        | CMD_INTERNAL_0A04
         | CMD_INTERNAL_0A05
         | CMD_INTERNAL_0A07
         | CMD_INTERNAL_0A08

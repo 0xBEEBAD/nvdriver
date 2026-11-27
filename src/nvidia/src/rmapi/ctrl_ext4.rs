@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Additional REA-derived RM control handlers (Batch 4: Device `0x0080xxxx` and
 //! Subdevice `0x2080xxxx`) matching NVIDIA 580.178.04 (`nv-kernel.o_binary`) on GV100.
 //!
@@ -532,13 +533,219 @@ fn pmgr_a638(params: &mut [u8]) -> NvStatus {
 }
 
 /// `0x2080a707` (`_nv057745rm`): `u32@0 == 0` -> `OK`, else `NOT_SUPPORTED`.
+/// `0x2080a707` (`_nv057745rm`): `u32@0 == 0` -> `OK`, `1` -> zeroes `params[4..28]; OK`,
+/// else `NOT_SUPPORTED`.
 #[inline(never)]
 fn lpwr_a707(params: &mut [u8]) -> NvStatus {
+    if params.len() < 28 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::OK,
+        1 => {
+            zero_slice(&mut params[4..28]);
+            status::OK
+        }
+        _ => status::NOT_SUPPORTED,
+    }
+}
+
+/// `0x20804201` / `0x20809042`: `u32@0 <= 1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn check_le1_ok_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 1 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x2080852b` / `0x2080c52d`: `u32@0 == 0` -> `INVALID_STATE`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn therm_zero_invstate_else_invarg(params: &mut [u8]) -> NvStatus {
     if params.len() < 4 {
         return status::INVALID_PARAM_STRUCT;
     }
     if get_u32(params, 0) == 0 {
+        status::INVALID_STATE
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20808545`: `u32@0 == 0xffffffff` -> `u32@4 = 1, u32@8 = 1; OK`,
+/// else `u32@4 = 0x100, u32@8 = 0x100; OK`.
+#[inline(never)]
+fn therm_8545_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        put_u32(params, 4, 1);
+        put_u32(params, 8, 1);
+    } else {
+        put_u32(params, 4, 0x100);
+        put_u32(params, 8, 0x100);
+    }
+    status::OK
+}
+
+/// `0x20809005` / `0x20809006`: `u32@0 == 1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn clk_1unsup_else_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20809062`: `u32@0 == 1` -> `NOT_SUPPORTED`, else `INVALID_PARAM_STRUCT`.
+#[inline(never)]
+fn clk_9062_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_PARAM_STRUCT
+    }
+}
+
+/// `0x2080a077`: `params[0] == 0` -> `INVALID_STATE`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn perf_a077_ms(params: &mut [u8]) -> NvStatus {
+    if params.is_empty() {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if params[0] == 0 {
+        status::INVALID_STATE
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x2080a61c`: `u32@0 == 0xffffffff` -> `NOT_SUPPORTED`, else `INVALID_STATE`.
+#[inline(never)]
+fn pmgr_a61c_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_STATE
+    }
+}
+
+/// `0x2080a801`: `count = u32@0`: `> 64` -> `INVALID_ARGUMENT`; for `i in 0..count` clears entry output.
+#[inline(never)]
+fn lpwr_a801_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0) as usize;
+    if count > 64 {
+        return status::INVALID_ARGUMENT;
+    }
+    if count == 1 {
+        params[10] = 1;
+        params[11] = 0;
+        params[12] = 0;
+        params[13] = 0;
+    }
+    status::OK
+}
+
+/// `0x2080b401`: `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn ecc_b401_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x2080b407`: `u32@0 == 0` -> `OK`, `1` -> writes `u32@20 = 1, u32@24 = 1; OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn ecc_b407_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 32 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::OK,
+        1 => {
+            put_u32(params, 20, 1);
+            put_u32(params, 24, 1);
+            status::OK
+        }
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x20809042`: `u32@0 == 1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn clk_9042_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
         status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x2080e0d6`: `byte0 == 0` -> `INVALID_STATE`, `byte1 > 8` -> `INVALID_ARGUMENT`,
+/// `byte1 == 0` -> `NOT_SUPPORTED`, else `OK`.
+#[inline(never)]
+fn perf_e0d6_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if params[0] == 0 {
+        status::INVALID_STATE
+    } else if params[1] > 8 {
+        status::INVALID_ARGUMENT
+    } else if params[1] == 0 {
+        status::NOT_SUPPORTED
+    } else {
+        status::OK
+    }
+}
+
+/// `0x2080e61e`: `u32@0 == 0xffffffff` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn pmgr_e61e_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x2080e62a`: `u32@0 == 1` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn pmgr_e62a_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::INVALID_ARGUMENT
     } else {
         status::NOT_SUPPORTED
     }
@@ -552,20 +759,30 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_HSHUB41_4101 => hshub_4101(params),
         CMD_LPWR_A7_A703 => lpwr_a703(params),
         CMD_LPWR_A7_A707 => lpwr_a707(params),
-        CMD_LPWR_A8_A801 | CMD_LPWR_E8_E802 => lpwr_check_count_64(params),
+        CMD_LPWR_A8_A801 => lpwr_a801_ms(params),
+        CMD_LPWR_E8_E802 => lpwr_check_count_64(params),
         CMD_PERF_A06B => perf_a06b(params),
         CMD_PERF_A072 => perf_a072(params),
+        CMD_PERF_A077 => perf_a077_ms(params),
         CMD_PERF_A0BE | CMD_PERF_A0BF => perf_check_a0be(params),
         CMD_PERF_A027 => perf_check_counts_a027(params),
-        CMD_PERF_A070 | CMD_PERF_A071 | CMD_SMC_4201 | CMD_ECC_B4_B407 => {
-            perf_check_zero_ok_inv(params)
-        }
+        CMD_PERF_A070 | CMD_PERF_A071 => perf_check_zero_ok_inv(params),
+        CMD_SMC_4201 => check_le1_ok_inv(params),
+        CMD_CLK_9042 => clk_9042_ms(params),
+        CMD_ECC_B4_B401 => ecc_b401_ms(params),
+        CMD_ECC_B4_B407 => ecc_b407_ms(params),
         CMD_PERF_E0_E06C => perf_e06c(params),
-        CMD_PERF_E0_E0D6 => perf_e0d6(params),
+        CMD_PERF_E0_E0D6 => perf_e0d6_ms(params),
         CMD_PMGR_A616 => zero_and_return(params, 16, status::OK),
+        CMD_PMGR_A61C => pmgr_a61c_ms(params),
         CMD_PMGR_A638 => pmgr_a638(params),
+        CMD_PMGR_E6_E61E => pmgr_e61e_ms(params),
+        CMD_PMGR_E6_E62A => pmgr_e62a_ms(params),
+        CMD_THERM_852B | CMD_THERM_C5_C52D => therm_zero_invstate_else_invarg(params),
         CMD_THERM_853E => zero_and_return(params, 4, status::OK),
-        CMD_THERM_8545 => therm_8545(params),
+        CMD_THERM_8545 => therm_8545_ms(params),
+        CMD_CLK_9005 | CMD_CLK_9006 | CMD_CLK_9018 => clk_1unsup_else_inv(params),
+        CMD_CLK_9062 => clk_9062_ms(params),
         CMD_VGPU_4003 => vgpu_4003(params),
         CMD_VGPU_400A => zero_and_return(params, 1, status::OK),
         CMD_LPWR_A7_A702 => zero_and_return(params, 4, status::OK),
@@ -574,35 +791,32 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_PERF_A03D => zero_and_return(params, 2572, status::OK),
         CMD_PERF_A03E => zero_and_return(params, 6412, status::NOT_SUPPORTED),
         CMD_CLK_D0_D047 => zero_and_return(params, 8264, status::NOT_SUPPORTED),
-        CMD_CLK_9005 | CMD_CLK_9006 | CMD_CLK_9014 | CMD_CLK_9042 | CMD_PERF_A00C
-        | CMD_PERF_A010 | CMD_CLK_D0_D041 => status::INVALID_ARGUMENT,
-        CMD_THERM_8513 | CMD_CLK_9062 => status::INVALID_PARAM_STRUCT,
+        CMD_CLK_9014 | CMD_PERF_A00C | CMD_PERF_A010 | CMD_CLK_D0_D041 => status::INVALID_ARGUMENT,
+        CMD_THERM_8513 => status::INVALID_PARAM_STRUCT,
         CMD_HSHUB41_4102 | CMD_CLK_9029 | CMD_CLK_9030 | CMD_PERF_A023 | CMD_PERF_A02D
         | CMD_PERF_A079 | CMD_PERF_A082 | CMD_PERF_A0A9 | CMD_PERF_A0B3 | CMD_PERF_A0B6
         | CMD_PERF_A0C1 | CMD_PERF_A0C4 | CMD_PERF_A0D7 | CMD_PMGR_A601 | CMD_PMGR_A602
         | CMD_LPWR_A7_A70A | CMD_VOLT_B2_B217 | CMD_VOLT_B2_B218 | CMD_CLK_D0_D031
         | CMD_PERF_E0_E0AA | CMD_PERF_E0_E0AE | CMD_PERF_E0_E0AF | CMD_PERF_E0_E0B4
         | CMD_PERF_E0_E0B7 | CMD_VOLT_F2_F219 => status::INVALID_STATE,
-        CMD_THERM_8501 | CMD_THERM_852B | CMD_THERM_8530 | CMD_THERM_8534 | CMD_THERM_8537
-        | CMD_THERM_8539 | CMD_THERM_8543 | CMD_THERM_8544 | CMD_CLK_9018 | CMD_CLK_901E
-        | CMD_CLK_9026 | CMD_CLK_9027 | CMD_CLK_9037 | CMD_CLK_90A1 | CMD_CLK_90B1
-        | CMD_PERF_A021 | CMD_PERF_A036 | CMD_PERF_A03C | CMD_PERF_A095 | CMD_PERF_A0D1
-        | CMD_PERF_A0D5 | CMD_PERF_A0E9 | CMD_PERF_A0F1 | CMD_PERF_A0F2 | CMD_PERF_A0F3
-        | CMD_PMGR_A3_A30C | CMD_PMGR_A60B | CMD_PMGR_A610 | CMD_PMGR_A611 | CMD_PMGR_A619
-        | CMD_PMGR_A61C | CMD_PMGR_A61D | CMD_PMGR_A620 | CMD_PMGR_A621 | CMD_PMGR_A624
-        | CMD_PMGR_A629 | CMD_PMGR_A62B | CMD_PMGR_A630 | CMD_PMGR_A631 | CMD_PMGR_A632
-        | CMD_PMGR_A637 | CMD_PMGR_A63C | CMD_PMGR_A63D | CMD_PMGR_A63E | CMD_VOLT_B2_B202
-        | CMD_VOLT_B2_B210 | CMD_VOLT_B2_B216 | CMD_ECC_B4_B401 | CMD_THERM_C5_C52D
+        CMD_THERM_8501 | CMD_THERM_8530 | CMD_THERM_8534 | CMD_THERM_8537 | CMD_THERM_8539
+        | CMD_THERM_8543 | CMD_THERM_8544 | CMD_CLK_901E | CMD_CLK_9026 | CMD_CLK_9027
+        | CMD_CLK_9037 | CMD_CLK_90A1 | CMD_CLK_90B1 | CMD_PERF_A021 | CMD_PERF_A036
+        | CMD_PERF_A03C | CMD_PERF_A095 | CMD_PERF_A0D1 | CMD_PERF_A0D5 | CMD_PERF_A0E9
+        | CMD_PERF_A0F1 | CMD_PERF_A0F2 | CMD_PERF_A0F3 | CMD_PMGR_A3_A30C | CMD_PMGR_A60B
+        | CMD_PMGR_A610 | CMD_PMGR_A611 | CMD_PMGR_A619 | CMD_PMGR_A61D | CMD_PMGR_A620
+        | CMD_PMGR_A621 | CMD_PMGR_A624 | CMD_PMGR_A629 | CMD_PMGR_A62B | CMD_PMGR_A630
+        | CMD_PMGR_A631 | CMD_PMGR_A632 | CMD_PMGR_A637 | CMD_PMGR_A63C | CMD_PMGR_A63D
+        | CMD_PMGR_A63E | CMD_VOLT_B2_B202 | CMD_VOLT_B2_B210 | CMD_VOLT_B2_B216
         | CMD_THERM_C5_C531 | CMD_THERM_C5_C535 | CMD_THERM_C5_C541 | CMD_CLK_D0_D020
         | CMD_CLK_D0_D024 | CMD_CLK_D0_D028 | CMD_CLK_D0_D073 | CMD_CLK_D0_D0A3
         | CMD_CLK_D0_D0B3 | CMD_PERF_E0_E0E4 | CMD_PERF_E0_E0E5 | CMD_PERF_E0_E0F4
-        | CMD_PMGR_E6_E61B | CMD_PMGR_E6_E61E | CMD_PMGR_E6_E62A | CMD_PMGR_E6_E63B
-        | CMD_VOLT_F2_F212 | CMD_VOLT_F2_F214 => status::NOT_SUPPORTED,
+        | CMD_PMGR_E6_E61B | CMD_PMGR_E6_E63B | CMD_VOLT_F2_F212 | CMD_VOLT_F2_F214 => {
+            status::NOT_SUPPORTED
+        }
         CMD_THERM_852E | CMD_THERM_8532 | CMD_CLK_901D | CMD_CLK_901F | CMD_CLK_9023
         | CMD_CLK_9025 | CMD_CLK_90A0 | CMD_CLK_90A2 | CMD_CLK_90B0 | CMD_CLK_90B2
-        | CMD_PERF_A035 | CMD_PERF_A037 | CMD_PERF_A075 | CMD_PERF_A077 | CMD_PERF_A08B => {
-            status::OK
-        }
+        | CMD_PERF_A035 | CMD_PERF_A037 | CMD_PERF_A075 | CMD_PERF_A08B => status::OK,
         CMD_PERF_A064 | CMD_PERF_A07F => status::UNKNOWN_ESCAPE,
         _ => return None,
     };

@@ -5637,6 +5637,37 @@ def main() -> int:
             check_sw_method_handlers_unicorn(card),
         ],
     }
+    import importlib
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    for mod_name in (
+        "oracle_gsp_rm",
+        "oracle_display_modeset",
+        "oracle_maxwell_pascal",
+        "oracle_enterprise_subsystems",
+    ):
+        mod = importlib.import_module(mod_name)
+        results["checks"].extend(mod.run_checks())
+    # Run oracle_rm_multistate.py in an isolated subprocess so its rmapi_binary_emulator
+    # Unicorn singleton does not collide with check_rm_controls_unicorn_oracle above.
+    ms_proc = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve().parent / "oracle_rm_multistate.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ms_proc.returncode == 0 and ms_proc.stdout.strip():
+        results["checks"].extend(json.loads(ms_proc.stdout))
+    else:
+        results["checks"].append(
+            {
+                "name": "oracle_rm_multistate_subprocess",
+                "passed": False,
+                "rc": ms_proc.returncode,
+                "stderr": ms_proc.stderr[-1000:],
+            }
+        )
     results["passed"] = all(c.get("passed", True) for c in results["checks"])
     REPORT_OUT.write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results, indent=2))

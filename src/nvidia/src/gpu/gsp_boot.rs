@@ -697,6 +697,128 @@ mod tests {
             (0x0400_0000, true)
         );
     }
+
+    #[test]
+    fn riscv_bootstrap_sequences_match_tu102_and_gh100_blackwell() {
+        extern crate std;
+        use std::collections::BTreeMap;
+        use std::vec::Vec;
+        struct MockIo {
+            regs: BTreeMap<u32, u32>,
+            writes: Vec<(u32, u32)>,
+        }
+        impl crate::gpu::registers::RegisterIo for MockIo {
+            fn read32(&mut self, offset: u32) -> Result<u32, nv_rs_abi::NvStatus> {
+                Ok(self.regs.get(&offset).copied().unwrap_or(0))
+            }
+            fn write32(&mut self, offset: u32, value: u32) -> Result<(), nv_rs_abi::NvStatus> {
+                self.regs.insert(offset, value);
+                self.writes.push((offset, value));
+                Ok(())
+            }
+        }
+
+        // GH100/GB100/GB202 BCR sequence (`_nv041222rm`)
+        let mut io = MockIo {
+            regs: BTreeMap::new(),
+            writes: Vec::new(),
+        };
+        let args = GspRiscvBootstrapArgs {
+            class: GspBootstrapClass::Gh100Blackwell,
+            wpr_meta_dma: 0x0000_0001_2345_6000,
+            libos_args_dma: 0,
+            bootloader_dma: 0x0000_0002_0000_0000,
+            bootloader_code_offset: 0x1000,
+            bootloader_data_offset: 0x2000,
+            bootloader_manifest_offset: 0x3000,
+            os_version: 0x580,
+            cc_scratch_val: 0xdead_beef,
+        };
+        bootstrap_riscv_os_early(&mut io, &args).unwrap();
+        assert_eq!(io.regs[&riscv_reg::NV_PGSP_FALCON_MAILBOX0], 0x2345_6000);
+        assert_eq!(io.regs[&riscv_reg::NV_PGSP_FALCON_MAILBOX1], 0x0000_0001);
+        assert_eq!(io.regs[&riscv_reg::NV_PGSP_FALCON_SCRATCH], 0xdead_beef);
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCDATA_LO],
+            0x0200_0020
+        );
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCCODE_LO],
+            0x0200_0010
+        );
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_PKCPARAM_LO],
+            0x0200_0030
+        );
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_BCR_DMACFG],
+            riscv_reg::BCR_DMACFG_VALUE
+        );
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_BCR_CTRL],
+            riscv_reg::BCR_CTRL_RISCV_BRFETCH
+        );
+        assert_eq!(
+            io.regs[&riscv_reg::NV_PRISCV_RISCV_CPUCTL],
+            riscv_reg::RISCV_CPUCTL_STARTCPU
+        );
+
+        // Poll in progress -> false, then MAILBOX0=0 + HWCFG2[13]=0 -> true (`_nv013979rm`)
+        assert_eq!(
+            poll_gh100_bcr_boot_done(&mut io, args.wpr_meta_dma),
+            Ok(false)
+        );
+        io.regs.insert(riscv_reg::NV_PGSP_FALCON_MAILBOX0, 0);
+        io.regs.insert(riscv_reg::NV_PGSP_FALCON_HWCFG2, 0);
+        assert_eq!(
+            poll_gh100_bcr_boot_done(&mut io, args.wpr_meta_dma),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn libos_log_ring_decode_and_format_match_nv042398_and_nv042399() {
+        // 8-qword ring (put + 7 data slots = 64 bytes).
+        let mut buf = [0u8; 64];
+        let wr_q = |b: &mut [u8], idx: usize, v: u64| {
+            b[idx * 8..idx * 8 + 8].copy_from_slice(&v.to_le_bytes());
+        };
+        // Record 0: 1 arg (0x1234), meta_offset=0x100, task=3, entry_qwords=3, ts=1000
+        wr_q(&mut buf, 1, 0x1234);
+        wr_q(&mut buf, 2, (3u64 << 56) | (3u64 << 48) | 0x100);
+        wr_q(&mut buf, 3, 1000);
+        // Record 1: 0 args, meta_offset=0x200, task=5, entry_qwords=2, ts=2000
+        wr_q(&mut buf, 4, (5u64 << 56) | (2u64 << 48) | 0x200);
+        wr_q(&mut buf, 5, 2000);
+        wr_q(&mut buf, 0, 5); // put = 5 qwords
+
+        let mut cursor = LibosLogCursor::new();
+        let mut recs = [LibosLogRecord {
+            timestamp: 0,
+            meta_offset: 0,
+            task_id: 0,
+            arg_count: 0,
+            args: [0; LIBOS_LOG_MAX_ARGS],
+        }; 4];
+        let n = cursor.drain(&buf, &mut recs);
+        assert_eq!(n, 2);
+        assert_eq!(recs[0].timestamp, 1000);
+        assert_eq!(recs[0].task_id, 3);
+        assert_eq!(recs[0].meta_offset, 0x100);
+        assert_eq!(recs[0].arg_count, 1);
+        assert_eq!(recs[0].args[0], 0x1234);
+        assert_eq!(recs[1].timestamp, 2000);
+        assert_eq!(recs[1].task_id, 5);
+        assert_eq!(cursor.last_put, 5);
+
+        let mut line = [0u8; 64];
+        let len = format_libos_record(
+            b"rc=%d addr=%p hex=0x%X",
+            &[(-5i64) as u64, 0x1000, 0xab],
+            &mut line,
+        );
+        assert_eq!(&line[..len], b"rc=-5 addr=0x1000 hex=0xAB");
+    }
 }
 
 /// Exact 580.178.04 `nv_firmware_chip_family_t` enum from `common/inc/nv-firmware.h`.
@@ -769,4 +891,508 @@ impl GspFirmwareChipFamily {
             | Self::Gb20y => "gsp_ga10x",
         }
     }
+}
+
+/// BAR0 registers used by `kgspBootstrapRiscvOSEarly` / `kgspBootstrap` across
+/// Turing (`TU10x`), Ampere (`GA100`/`GA10x`), Ada (`AD10x`), Hopper (`GH100`),
+/// and Blackwell (`GB10x`/`GB20x`), verified in `_nv041407rm`, `_nv041420rm`,
+/// `_nv041253rm`, `_nv041223rm`, `_nv041222rm`, and `_nv013979rm` `[A]`.
+pub mod riscv_reg {
+    pub const NV_PGSP_FALCON_MAILBOX0: u32 = 0x0011_0040;
+    pub const NV_PGSP_FALCON_MAILBOX1: u32 = 0x0011_0044;
+    pub const NV_PGSP_FALCON_OS: u32 = 0x0011_0080;
+    pub const NV_PGSP_FALCON_HWCFG2: u32 = 0x0011_00f4;
+    pub const NV_PGSP_FALCON_ENGINE: u32 = 0x0011_03c0;
+    pub const NV_PGSP_FALCON_SCRATCH: u32 = 0x0011_0804;
+
+    /// GSP RISC-V Boot-from-ROM (BCR) & CPUCTL registers (`0x111000` base, `_nv041222rm` `[A]`).
+    pub const NV_PRISCV_RISCV_CPUCTL: u32 = 0x0011_1388;
+    pub const NV_PRISCV_RISCV_BCR_CTRL: u32 = 0x0011_1668;
+    pub const NV_PRISCV_RISCV_BCR_DMACFG: u32 = 0x0011_166c;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_PKCPARAM_LO: u32 = 0x0011_1670;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_PKCPARAM_HI: u32 = 0x0011_1674;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_FMCDATA_LO: u32 = 0x0011_1678;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_FMCDATA_HI: u32 = 0x0011_167c;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_FMCCODE_LO: u32 = 0x0011_1680;
+    pub const NV_PRISCV_RISCV_BCR_DMAADDR_FMCCODE_HI: u32 = 0x0011_1684;
+
+    /// `NV_PRISCV_RISCV_BCR_DMACFG` value written by `_nv041222rm` (LOCK=1, TARGET=COH_SYS/FB).
+    pub const BCR_DMACFG_VALUE: u32 = 0x8000_0001;
+    /// `NV_PRISCV_RISCV_BCR_CTRL` value (VALID=1, CORE_SELECT=RISCV, BRFETCH=1).
+    pub const BCR_CTRL_RISCV_BRFETCH: u32 = 0x0000_0111;
+    /// `NV_PRISCV_RISCV_CPUCTL` start bit (`STARTCPU=1`).
+    pub const RISCV_CPUCTL_STARTCPU: u32 = 0x0000_0001;
+    /// `NV_PGSP_FALCON_HWCFG2` bit 13 (`RISCV_BR_PRIV_LOCKDOWN` / `MEM_SCRUBBING`, `_nv013979rm`).
+    pub const FALCON_HWCFG2_MEM_SCRUBBING: u32 = 1 << 13;
+
+    /// WPR2 & FRTS verification registers (`_nv041253rm` `[A]`).
+    pub const NV_PBUS_VBIOS_SCRATCH_FRTS_ERR: u32 = 0x0000_1438;
+    pub const NV_PBUS_VBIOS_SCRATCH_FRTS_STATUS: u32 = 0x0000_1454;
+    pub const NV_PFB_PRI_MMU_WPR2_ADDR_LO: u32 = 0x001f_a824;
+    pub const NV_PFB_PRI_MMU_WPR2_ADDR_HI: u32 = 0x001f_a828;
+    pub const NV_PSEC_FALCON_OS_STATUS: u32 = 0x0011_80fc;
+    pub const NV_PSEC_FALCON_WPR2_READY: u32 = 0x0011_8128;
+    pub const NV_PSEC_FALCON_FRTS_STATUS: u32 = 0x0011_8234;
+}
+
+/// Architecture-specific GSP-RM RISC-V bootstrap path (`_nv041397rm`/`_nv041223rm` vs `_nv041396rm`/`_nv041222rm`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GspBootstrapClass {
+    /// Turing (`TU10x`/`TU11x`) and Ampere `GA100` (SEC2 Booter Load + FRTS + Falcon MAILBOX0/1).
+    Tu10xGa100,
+    /// Ampere `GA10x` and Ada `AD10x` (SEC2 HS Booter Load + FRTS/WPR2 + Falcon MAILBOX0/1).
+    Ga10xAd10x,
+    /// Hopper (`GH100`) and Blackwell (`GB10x`/`GB20x`) (FSP/BCR RISC-V Boot-from-ROM).
+    Gh100Blackwell,
+}
+
+impl GspBootstrapClass {
+    pub const fn from_fw_family(family: GspFirmwareChipFamily) -> Option<Self> {
+        match family {
+            GspFirmwareChipFamily::Tu10x
+            | GspFirmwareChipFamily::Tu11x
+            | GspFirmwareChipFamily::Ga100 => Some(Self::Tu10xGa100),
+            GspFirmwareChipFamily::Ga10x | GspFirmwareChipFamily::Ad10x => Some(Self::Ga10xAd10x),
+            GspFirmwareChipFamily::Gh100
+            | GspFirmwareChipFamily::Gb10x
+            | GspFirmwareChipFamily::Gb20x
+            | GspFirmwareChipFamily::Gb10y
+            | GspFirmwareChipFamily::Gb20y => Some(Self::Gh100Blackwell),
+            GspFirmwareChipFamily::Null => None,
+        }
+    }
+}
+
+/// Inputs for `bootstrap_riscv_os_early` matching `_nv041223rm` (TU10x/GA10x/AD10x)
+/// and `_nv041222rm` (GH100/GB10x/GB20x).
+#[derive(Clone, Copy, Debug)]
+pub struct GspRiscvBootstrapArgs {
+    pub class: GspBootstrapClass,
+    pub wpr_meta_dma: u64,
+    pub libos_args_dma: u64,
+    pub bootloader_dma: u64,
+    pub bootloader_code_offset: u32,
+    pub bootloader_data_offset: u32,
+    pub bootloader_manifest_offset: u32,
+    pub os_version: u32,
+    pub cc_scratch_val: u32,
+}
+
+/// Resets GSP Falcon/RISC-V engine via `NV_PGSP_FALCON_ENGINE` (`0x1103c0` bit 0),
+/// matching `_nv041420rm` (`kgspResetHw_TU102` `[A]`).
+pub fn reset_gsp_falcon(
+    io: &mut impl super::registers::RegisterIo,
+) -> Result<(), nv_rs_abi::NvStatus> {
+    let v = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+    io.write32(riscv_reg::NV_PGSP_FALCON_ENGINE, v | 1)?;
+    for _ in 0..10 {
+        let _ = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+    }
+    let v2 = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+    io.write32(riscv_reg::NV_PGSP_FALCON_ENGINE, v2 & !1)?;
+    for _ in 0..10 {
+        let _ = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+    }
+    Ok(())
+}
+
+/// Programs `NV_PGSP_FALCON_MAILBOX0/1` (`0x110040`/`0x110044`) with the 64-bit DMA address
+/// of `LibosMemoryRegionInitArgument[]`, matching `_nv041407rm` (`[A]`).
+pub fn program_libos_boot_args_addr(
+    io: &mut impl super::registers::RegisterIo,
+    libos_args_dma: u64,
+) -> Result<(), nv_rs_abi::NvStatus> {
+    io.write32(riscv_reg::NV_PGSP_FALCON_MAILBOX0, libos_args_dma as u32)?;
+    io.write32(
+        riscv_reg::NV_PGSP_FALCON_MAILBOX1,
+        (libos_args_dma >> 32) as u32,
+    )?;
+    Ok(())
+}
+
+/// Verifies FRTS / WPR2 completion registers matching `_nv041253rm` (`kgspExecuteFwsec` `[A]`).
+pub fn verify_frts_wpr2(
+    io: &mut impl super::registers::RegisterIo,
+    expected_frts_offset: u64,
+    is_frts_cmd: bool,
+) -> Result<(), nv_rs_abi::NvStatus> {
+    if is_frts_cmd {
+        let scratch = io.read32(riscv_reg::NV_PBUS_VBIOS_SCRATCH_FRTS_ERR)?;
+        if (scratch >> 16) != 0 {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        let wpr2_hi = io.read32(riscv_reg::NV_PFB_PRI_MMU_WPR2_ADDR_HI)?;
+        if (wpr2_hi >> 4) == 0 {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        let wpr2_lo = io.read32(riscv_reg::NV_PFB_PRI_MMU_WPR2_ADDR_LO)?;
+        if (wpr2_lo >> 4) != (expected_frts_offset >> 12) as u32 {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        Ok(())
+    } else {
+        let ready = io.read32(riscv_reg::NV_PSEC_FALCON_WPR2_READY)?;
+        if (ready & 1) == 0 {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        let st = io.read32(riscv_reg::NV_PSEC_FALCON_FRTS_STATUS)? as u8;
+        if st != 0xff {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        let vbios_st = io.read32(riscv_reg::NV_PBUS_VBIOS_SCRATCH_FRTS_STATUS)? as u16;
+        if vbios_st != 0 {
+            return Err(nv_rs_abi::NvStatus(0xffff));
+        }
+        Ok(())
+    }
+}
+
+/// Checks Hopper/Blackwell RISC-V BCR boot completion matching `_nv013979rm` `[A]`.
+///
+/// Returns `Ok(true)` when `MAILBOX0 == 0` and `HWCFG2[13] == 0` (boot succeeded),
+/// `Ok(false)` when `MAILBOX0/1` still hold `wpr_meta_dma` (in progress),
+/// or `Err(NvStatus(0x55))` when `MAILBOX0` holds a non-zero error code.
+pub fn poll_gh100_bcr_boot_done(
+    io: &mut impl super::registers::RegisterIo,
+    wpr_meta_dma: u64,
+) -> Result<bool, nv_rs_abi::NvStatus> {
+    let mb0 = io.read32(riscv_reg::NV_PGSP_FALCON_MAILBOX0)?;
+    if mb0 == 0 {
+        let hwcfg2 = io.read32(riscv_reg::NV_PGSP_FALCON_HWCFG2)?;
+        return Ok((hwcfg2 & riscv_reg::FALCON_HWCFG2_MEM_SCRUBBING) == 0);
+    }
+    if mb0 == (wpr_meta_dma as u32) {
+        let mb1 = io.read32(riscv_reg::NV_PGSP_FALCON_MAILBOX1)?;
+        if mb1 == ((wpr_meta_dma >> 32) as u32) {
+            return Ok(false);
+        }
+    }
+    let _ = io.read32(riscv_reg::NV_PGSP_FALCON_HWCFG2)?;
+    Err(nv_rs_abi::NvStatus(0x55))
+}
+
+/// Executes the architecture-exact RISC-V early bootstrap register sequence:
+/// - `Tu10xGa100` / `Ga10xAd10x`: programs `NV_PGSP_FALCON_MAILBOX0/1` (`_nv041407rm`) and
+///   `NV_PGSP_FALCON_OS` (`_nv041223rm`).
+/// - `Gh100Blackwell`: programs `NV_PGSP_FALCON_MAILBOX0/1`, `NV_PGSP_FALCON_SCRATCH` (`0x110804`),
+///   all 6 `NV_PRISCV_RISCV_BCR_DMAADDR_*` registers (`>> 8` / `>> 40`), `BCR_DMACFG` (`0x80000001`),
+///   `BCR_CTRL` (`0x111`), and `RISCV_CPUCTL` (`1`), matching `_nv041222rm` `[A]`.
+pub fn bootstrap_riscv_os_early(
+    io: &mut impl super::registers::RegisterIo,
+    args: &GspRiscvBootstrapArgs,
+) -> Result<(), nv_rs_abi::NvStatus> {
+    match args.class {
+        GspBootstrapClass::Tu10xGa100 | GspBootstrapClass::Ga10xAd10x => {
+            program_libos_boot_args_addr(io, args.libos_args_dma)?;
+            io.write32(riscv_reg::NV_PGSP_FALCON_OS, args.os_version)?;
+            Ok(())
+        }
+        GspBootstrapClass::Gh100Blackwell => {
+            io.write32(riscv_reg::NV_PGSP_FALCON_MAILBOX0, args.wpr_meta_dma as u32)?;
+            io.write32(
+                riscv_reg::NV_PGSP_FALCON_MAILBOX1,
+                (args.wpr_meta_dma >> 32) as u32,
+            )?;
+            io.write32(riscv_reg::NV_PGSP_FALCON_SCRATCH, args.cc_scratch_val)?;
+
+            let fmc_data = args
+                .bootloader_dma
+                .wrapping_add(u64::from(args.bootloader_data_offset));
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCDATA_LO,
+                (fmc_data >> 8) as u32,
+            )?;
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCDATA_HI,
+                (fmc_data >> 40) as u32,
+            )?;
+
+            let fmc_code = args
+                .bootloader_dma
+                .wrapping_add(u64::from(args.bootloader_code_offset));
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCCODE_LO,
+                (fmc_code >> 8) as u32,
+            )?;
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_FMCCODE_HI,
+                (fmc_code >> 40) as u32,
+            )?;
+
+            let pkc_param = args
+                .bootloader_dma
+                .wrapping_add(u64::from(args.bootloader_manifest_offset));
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_PKCPARAM_LO,
+                (pkc_param >> 8) as u32,
+            )?;
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMAADDR_PKCPARAM_HI,
+                (pkc_param >> 40) as u32,
+            )?;
+
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_DMACFG,
+                riscv_reg::BCR_DMACFG_VALUE,
+            )?;
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_BCR_CTRL,
+                riscv_reg::BCR_CTRL_RISCV_BRFETCH,
+            )?;
+            io.write32(
+                riscv_reg::NV_PRISCV_RISCV_CPUCTL,
+                riscv_reg::RISCV_CPUCTL_STARTCPU,
+            )?;
+            Ok(())
+        }
+    }
+}
+
+/// Maximum argument count in one `LIBOS_LOG` record (`0x14` = 20 args, `_nv042398rm`/`_nv042399rm` `[A]`).
+pub const LIBOS_LOG_MAX_ARGS: usize = 20;
+
+/// One decoded `LIBOS_LOG` ring record matching `_nv042398rm` / `_nv042399rm` `[A]`.
+///
+/// Ring buffer layout:
+/// - `+0x00`: `put: u64` (monotonic qword write counter)
+/// - `+0x08..`: circular `data: [u64; capacity]` where `capacity = (buf_bytes >> 3) - 1`
+/// - Each record ends at `(cursor - 1) % capacity` with `timestamp: u64`, preceded by
+///   `meta_word: u64` (`[63:56] = task_id`, `[55:48] = entry_qwords` in `2..=22`,
+///   `[47:0] = meta_offset`), preceded by `arg_count = entry_qwords - 2` `u64` arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibosLogRecord {
+    pub timestamp: u64,
+    pub meta_offset: u64,
+    pub task_id: u8,
+    pub arg_count: u8,
+    pub args: [u64; LIBOS_LOG_MAX_ARGS],
+}
+
+/// Zero-allocation reader over a `LIBOS_LOG` DMA ring buffer (`LOGINIT` / `LOGINTR` / `LOGRM` / `LOGKRNL`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LibosLogCursor {
+    pub last_put: u64,
+    pub lost_qwords: u64,
+}
+
+impl LibosLogCursor {
+    pub const fn new() -> Self {
+        Self {
+            last_put: 0,
+            lost_qwords: 0,
+        }
+    }
+
+    fn rd_qword(buf: &[u8], qidx: usize) -> u64 {
+        let off = qidx * 8;
+        u64::from_le_bytes([
+            buf[off],
+            buf[off + 1],
+            buf[off + 2],
+            buf[off + 3],
+            buf[off + 4],
+            buf[off + 5],
+            buf[off + 6],
+            buf[off + 7],
+        ])
+    }
+
+    /// Reads the monotonic `put` qword pointer at `+0x00` of a `LIBOS_LOG` buffer.
+    pub fn read_put(buf: &[u8]) -> Option<u64> {
+        if buf.len() < 16 {
+            return None;
+        }
+        Some(Self::rd_qword(buf, 0))
+    }
+
+    /// Drains new records between `self.last_put` and `put` (walking backwards from `put` exactly
+    /// like `_nv042398rm`, then reversing into chronological order into `out`), updating `self.last_put`.
+    pub fn drain(&mut self, buf: &[u8], out: &mut [LibosLogRecord]) -> usize {
+        if buf.len() < 24 || out.is_empty() {
+            return 0;
+        }
+        let capacity = ((buf.len() >> 3) - 1) as u64;
+        let put = Self::rd_qword(buf, 0);
+        if put <= self.last_put {
+            return 0;
+        }
+        let mut floor = self.last_put;
+        if floor + capacity < put {
+            let new_floor = put - capacity;
+            self.lost_qwords = self.lost_qwords.saturating_add(new_floor - floor);
+            floor = new_floor;
+        }
+        let mut cursor = put;
+        let mut count = 0usize;
+        while cursor >= floor + 2 && count < out.len() {
+            let ts = Self::rd_qword(buf, 1 + ((cursor - 1) % capacity) as usize);
+            let meta = Self::rd_qword(buf, 1 + ((cursor - 2) % capacity) as usize);
+            let entry_qwords = (meta >> 48) & 0xff;
+            if !(2..=22).contains(&entry_qwords) || cursor < floor + entry_qwords {
+                break;
+            }
+            let arg_count = (entry_qwords - 2) as usize;
+            let base = cursor - entry_qwords;
+            let mut args = [0u64; LIBOS_LOG_MAX_ARGS];
+            for (i, slot) in args.iter_mut().take(arg_count).enumerate() {
+                *slot = Self::rd_qword(buf, 1 + ((base + i as u64) % capacity) as usize);
+            }
+            out[count] = LibosLogRecord {
+                timestamp: ts,
+                meta_offset: meta & 0x0000_ffff_ffff_ffff,
+                task_id: (meta >> 56) as u8,
+                arg_count: arg_count as u8,
+                args,
+            };
+            count += 1;
+            cursor = base;
+        }
+        // Reverse into chronological order (oldest first).
+        let mut lo = 0usize;
+        let mut hi = count;
+        while lo + 1 < hi {
+            hi -= 1;
+            out.swap(lo, hi);
+            lo += 1;
+        }
+        self.last_put = put;
+        count
+    }
+}
+
+impl Default for LibosLogCursor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Formats a `LIBOS_LOG` `printf`-style format string (`%d`, `%i`, `%u`, `%x`, `%X`, `%p`, `%%`,
+/// with optional `l`/`ll` length modifiers) with `args` into `out` (`no_std`, zero-alloc,
+/// matching `_nv042399rm`). Returns the number of bytes written.
+pub fn format_libos_record(fmt: &[u8], args: &[u64], out: &mut [u8]) -> usize {
+    let mut w = 0usize;
+    let mut i = 0usize;
+    let mut arg_idx = 0usize;
+    let push_byte = |buf: &mut [u8], pos: &mut usize, b: u8| {
+        if *pos < buf.len() {
+            buf[*pos] = b;
+            *pos += 1;
+        }
+    };
+    while i < fmt.len() && fmt[i] != 0 {
+        if fmt[i] != b'%' {
+            push_byte(out, &mut w, fmt[i]);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        if i >= fmt.len() || fmt[i] == 0 {
+            break;
+        }
+        if fmt[i] == b'%' {
+            push_byte(out, &mut w, b'%');
+            i += 1;
+            continue;
+        }
+        // Skip flags, width, precision, and length modifiers (0-9, ., #, -, +, l, z).
+        while i < fmt.len()
+            && matches!(
+                fmt[i],
+                b'0'..=b'9' | b'.' | b'#' | b'-' | b'+' | b' ' | b'l' | b'z' | b'h'
+            )
+        {
+            i += 1;
+        }
+        if i >= fmt.len() || fmt[i] == 0 {
+            break;
+        }
+        let spec = fmt[i];
+        i += 1;
+        let val = if arg_idx < args.len() {
+            let v = args[arg_idx];
+            arg_idx += 1;
+            v
+        } else {
+            0
+        };
+        let mut tmp = [0u8; 24];
+        let mut n = 0usize;
+        match spec {
+            b'd' | b'i' => {
+                let s = val as i64;
+                let mut u = if s < 0 {
+                    push_byte(out, &mut w, b'-');
+                    s.wrapping_neg() as u64
+                } else {
+                    s as u64
+                };
+                if u == 0 {
+                    tmp[0] = b'0';
+                    n = 1;
+                } else {
+                    while u != 0 {
+                        tmp[n] = b'0' + (u % 10) as u8;
+                        u /= 10;
+                        n += 1;
+                    }
+                }
+                while n > 0 {
+                    n -= 1;
+                    push_byte(out, &mut w, tmp[n]);
+                }
+            }
+            b'u' => {
+                let mut u = val;
+                if u == 0 {
+                    tmp[0] = b'0';
+                    n = 1;
+                } else {
+                    while u != 0 {
+                        tmp[n] = b'0' + (u % 10) as u8;
+                        u /= 10;
+                        n += 1;
+                    }
+                }
+                while n > 0 {
+                    n -= 1;
+                    push_byte(out, &mut w, tmp[n]);
+                }
+            }
+            b'x' | b'X' | b'p' => {
+                if spec == b'p' {
+                    push_byte(out, &mut w, b'0');
+                    push_byte(out, &mut w, b'x');
+                }
+                let upper = spec == b'X';
+                let mut u = val;
+                if u == 0 {
+                    tmp[0] = b'0';
+                    n = 1;
+                } else {
+                    while u != 0 {
+                        let d = (u & 0xf) as u8;
+                        tmp[n] = if d < 10 {
+                            b'0' + d
+                        } else if upper {
+                            b'A' + (d - 10)
+                        } else {
+                            b'a' + (d - 10)
+                        };
+                        u >>= 4;
+                        n += 1;
+                    }
+                }
+                while n > 0 {
+                    n -= 1;
+                    push_byte(out, &mut w, tmp[n]);
+                }
+            }
+            b'c' => push_byte(out, &mut w, val as u8),
+            _ => {
+                push_byte(out, &mut w, b'%');
+                push_byte(out, &mut w, spec);
+            }
+        }
+    }
+    w
 }

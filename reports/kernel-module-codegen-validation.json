@@ -12,9 +12,9 @@
     "distinct_diagnostic_module_name": true,
     "no_PCI_aliases": true
   },
-  "largest_conservative_function_stack_bytes": 1000,
-  "object_sha256": "dfb6ebdab58cab06412655debce2d269eb1ce51bd772c01534e9400b5e9653e9",
-  "module_sha256": "4484fe7fc58cbf592b5a4e439abfcace722e1e848bb59a90e2bb5ed4ae99ef80",
+  "largest_conservative_function_stack_bytes": 984,
+  "object_sha256": "fc9432e5b8d39b1c9ff69128635a6dc2578aebc6b13124b4589606733391a369",
+  "module_sha256": "7cd10c422f33034dbad8746aa5b5ed01fd6ca6229e99d3d6ddfbee5c5359cd7a",
   "undefined_kernel_symbols": [
     "                 U acpi_evaluate_object",
     "                 U alloc_pages",

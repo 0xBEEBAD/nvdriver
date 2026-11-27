@@ -23,8 +23,8 @@
       616
     ],
     [
-      "<nv_rs_codegen_audit::pci::PmuMessages as nv_rs_core::gpu::pmu_irq::Messages>::dispatch",
-      600
+      "<nv_rs_codegen_audit::pci::LinuxPci>::service_pmu_irq",
+      504
     ],
     [
       "nv_rs_codegen_audit::adapter_start::submit_pmu_sync::<dyn nv_rs_codegen_audit::pci::PmuStartupOwner<Context = usize>>",
@@ -39,16 +39,16 @@
       392
     ],
     [
-      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
-      328
-    ],
-    [
       "nv_rs_codegen_audit::native_program::qmd",
       328
     ],
     [
-      "<nv_rs_codegen_audit::fault_owner::FaultOwner<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::prepare_default",
-      312
+      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
+      328
+    ],
+    [
+      "<nv_rs_core::gpu::pmu_init::Receiver>::receive::<nv_rs_core::gpu::pmu_dmem::BootstrapPort<nv_rs_codegen_audit::pci::IrqRegisters>>",
+      328
     ],
     [
       "<nv_rs_codegen_audit::vram::VramOwner>::discover",
@@ -79,19 +79,19 @@
       264
     ],
     [
+      "<nv_rs_codegen_audit::fault_owner::FaultOwner<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::prepare_default",
+      248
+    ],
+    [
       "<nv_rs_core::mmu::arena_tables::Tree<nv_rs_codegen_audit::bar2_tables::LinuxPool>>::edit",
       232
     ],
     [
       "<nv_rs_codegen_audit::irq::ColdPciPolicy>::resolve",
       232
-    ],
-    [
-      "<nv_rs_codegen_audit::pci::LinuxPci>::submit_pmu_command",
-      216
     ]
   ],
-  "object_sha256": "c701b1fe8040edbd81d1348c637b9b401abea712272f48807cb72a8563ebb932",
+  "object_sha256": "2e8be4f458d9d58bd7f798dfe10df44cea3628fbbca1c1ce1e520fd8752f7fbc",
   "undefined_symbols": [
     "                 U nv_rs_bringup_bar1",
     "                 U nv_rs_bringup_level",

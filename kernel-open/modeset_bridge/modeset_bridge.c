@@ -64,26 +64,50 @@ static void bridge_op(nvidia_modeset_stack_ptr sp, void *ops_cmd)
 	nv_rs_modeset_op((void *)sp, ops_cmd);
 	if (debug_trace && ops_cmd) {
 		const u32 *p = (const u32 *)((const u8 *)ops_cmd + 8);
-		if (op == 0x15)
+		switch (op) {
+		case NV_RM_KERNEL_OP_ALLOC:
 			pr_info("nvidia_rs_modeset_bridge: op(ALLOC hRoot=0x%x hParent=0x%x hNew=0x%x hClass=0x%x) -> status=0x%x\n",
 				p[0], p[1], p[2], p[3], p[6]);
-		else if (op == 0x36)
+			break;
+		case NV_RM_KERNEL_OP_CONTROL:
 			pr_info("nvidia_rs_modeset_bridge: op(CTRL hClient=0x%x hObj=0x%x cmd=0x%x sz=%u) -> status=0x%x\n",
 				p[0], p[1], p[2], p[6], p[7]);
-		else if (op == 0x00)
+			break;
+		case NV_RM_KERNEL_OP_FREE:
 			pr_info("nvidia_rs_modeset_bridge: op(FREE hRoot=0x%x hObj=0x%x) -> status=0x%x\n",
 				p[0], p[2], p[3]);
-		else if (op == 0x04)
+			break;
+		case NV_RM_KERNEL_OP_ALLOC_MEMORY:
+			pr_info("nvidia_rs_modeset_bridge: op(ALLOC_MEM hRoot=0x%x hParent=0x%x hObj=0x%x hClass=0x%x)\n",
+				p[0], p[1], p[2], p[3]);
+			break;
+		case NV_RM_KERNEL_OP_VID_HEAP_CONTROL:
+			pr_info("nvidia_rs_modeset_bridge: op(VID_HEAP_CONTROL)\n");
+			break;
+		case NV_RM_KERNEL_OP_MAP_MEMORY:
 			pr_info("nvidia_rs_modeset_bridge: op(MAP_MEM hClient=0x%x hDev=0x%x hMem=0x%x)\n",
 				p[0], p[1], p[2]);
-		else if (op == 0x05)
+			break;
+		case NV_RM_KERNEL_OP_UNMAP_MEMORY:
 			pr_info("nvidia_rs_modeset_bridge: op(UNMAP_MEM hClient=0x%x hDev=0x%x hMem=0x%x)\n",
 				p[0], p[1], p[2]);
-		else if (op == 0x0c)
+			break;
+		case NV_RM_KERNEL_OP_MAP_MEMORY_DMA:
+			pr_info("nvidia_rs_modeset_bridge: op(MAP_MEM_DMA hClient=0x%x hDev=0x%x hDma=0x%x)\n",
+				p[0], p[1], p[2]);
+			break;
+		case NV_RM_KERNEL_OP_UNMAP_MEMORY_DMA:
+			pr_info("nvidia_rs_modeset_bridge: op(UNMAP_MEM_DMA hClient=0x%x hDev=0x%x hDma=0x%x)\n",
+				p[0], p[1], p[2]);
+			break;
+		case NV_RM_KERNEL_OP_DUP_OBJECT:
 			pr_info("nvidia_rs_modeset_bridge: op(DUP_OBJ hClient=0x%x hParent=0x%x hObj=0x%x)\n",
 				p[0], p[1], p[2]);
-		else
+			break;
+		default:
 			pr_info("nvidia_rs_modeset_bridge: op(cmd=0x%x)\n", op);
+			break;
+		}
 	}
 }
 

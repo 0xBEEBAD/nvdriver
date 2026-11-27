@@ -608,13 +608,32 @@ fn root_0110(params: &mut [u8]) -> NvStatus {
     }
 }
 
-/// `0x0000011a` / `0x0000011b` (`_nv019704rm` / `_nv019703rm`): zeroes `u32@16`, returns `INVALID_ARGUMENT`.
+/// `0x0000011a` (`_nv019704rm`): zeroes `u32@16`, returns `INVALID_ARGUMENT`.
 #[inline(never)]
-fn root_011a_b(params: &mut [u8]) -> NvStatus {
+fn root_011a(params: &mut [u8]) -> NvStatus {
     if params.len() < 24 {
         return status::INVALID_PARAM_STRUCT;
     }
     put_u32(params, 16, 0);
+    status::INVALID_ARGUMENT
+}
+
+/// `0x0000011b` (`_nv019703rm`): validates `ptr = u64@8 != 0` (`INVALID_ARGUMENT`),
+/// `size = u32@16 >= 4000` (`BUFFER_TOO_SMALL = 0x2`), zeroes `u32@16` on error.
+#[inline(never)]
+fn root_011b(params: &mut [u8]) -> NvStatus {
+    if params.len() < 24 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let ptr = get_u64(params, 8);
+    let sz = get_u32(params, 16);
+    put_u32(params, 16, 0);
+    if ptr == 0 {
+        return status::INVALID_ARGUMENT;
+    }
+    if sz < 4000 {
+        return NvStatus(0x2);
+    }
     status::INVALID_ARGUMENT
 }
 
@@ -657,7 +676,8 @@ fn root_013d(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
-/// `0x0000013f` (`_nv019731rm`): `u32@0 == 0` -> `u32@4 = 0; OK`, `1` -> `OK`, else `INVALID_ARGUMENT`.
+/// `0x0000013f` (`_nv019731rm`): `u32@0 == 0` -> `u32@4 = 1` (`DAT_05fd83d0`), `OK`;
+/// `1` -> `OK`; else `INVALID_ARGUMENT`.
 #[inline(never)]
 fn root_013f(params: &mut [u8]) -> NvStatus {
     if params.len() < 8 {
@@ -665,7 +685,7 @@ fn root_013f(params: &mut [u8]) -> NvStatus {
     }
     match get_u32(params, 0) {
         0 => {
-            put_u32(params, 4, 0);
+            put_u32(params, 4, 1);
             status::OK
         }
         1 => status::OK,
@@ -764,17 +784,271 @@ fn root_0489(params: &mut [u8]) -> NvStatus {
     }
 }
 
-/// `0x00800293` (`_nv022206rm`): `u32@0 == 0` -> `OK`, else `OBJECT_NOT_FOUND`.
+/// `0x00800293` (`_nv022206rm`): `u32@0 == 0` -> `u32@4 = 0x2000; OK`, else `OBJECT_NOT_FOUND`.
 #[inline(never)]
 fn dev_0293(params: &mut [u8]) -> NvStatus {
     if params.len() < 8 {
         return status::INVALID_PARAM_STRUCT;
     }
     if get_u32(params, 0) == 0 {
-        put_u32(params, 4, 0);
+        put_u32(params, 4, 0x2000);
         status::OK
     } else {
         status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x00801104` (`_nv022239rm`): embedded pointer at `u64@8`; `ptr == 0` or `count == 0 || count > 0x3a`
+/// -> `INVALID_ARGUMENT`, else `INVALID_POINTER`.
+#[inline(never)]
+fn dev_1104(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0);
+    let ptr = get_u64(params, 8);
+    if ptr == 0 || count == 0 || count > 0x3a {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x0080200a` (`_nv022180rm`): `h_subdev = u32@0 == 0` -> `INSUFFICIENT_PERMISSIONS`,
+/// else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn dev_200a(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        status::INSUFFICIENT_PERMISSIONS
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x20800125` (`_nv057796rm`): `engine = u32@0 == 0` -> `OK`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn subdev_0125(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        status::OK
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x20800155` (`_nv057904rm`): `attr = u32@0 <= 1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn subdev_0155(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x208001a6` (`_nv057860rm`): `u32@12 >= 0x33 || u32@0 == 0` -> `INVALID_PARAM_STRUCT`,
+/// else `INVALID_OBJECT_HANDLE`.
+#[inline(never)]
+fn subdev_01a6(params: &mut [u8]) -> NvStatus {
+    if params.len() < 1832 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 12) >= 0x33 || get_u32(params, 0) == 0 {
+        status::INVALID_PARAM_STRUCT
+    } else {
+        status::INVALID_OBJECT_HANDLE
+    }
+}
+
+/// `0x208001e8` (`_nv057894rm`): `u32@0 == 0 && u32@4 == 0` -> `0x7e` (`TEST_ONLY_CODE_NOT_ENABLED`),
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn subdev_01e8(params: &mut [u8]) -> NvStatus {
+    if params.len() < 32 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 && get_u32(params, 4) == 0 {
+        NvStatus(0x7e)
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20800407` (`_nv058663rm`): `params[0] == 0` -> `ILLEGAL_ACTION`, else `NO_MEMORY`.
+#[inline(never)]
+fn subdev_0407(params: &mut [u8]) -> NvStatus {
+    if params.is_empty() {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if params[0] == 0 {
+        status::ILLEGAL_ACTION
+    } else {
+        status::NO_MEMORY
+    }
+}
+
+/// `0x20800803` / `0x2080080e` (`_nv057399rm` / `_nv057398rm`): `u32@4 > 0x100 || u32@0x20c > 0x100`
+/// -> `INVALID_PARAMETER`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn subdev_0803_080e(params: &mut [u8]) -> NvStatus {
+    if params.len() < 1064 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 4) > 0x100 || get_u32(params, 0x20c) > 0x100 {
+        status::INVALID_PARAMETER
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x20800806` (`_nv057397rm`): `u16@0 == 0xffff` -> writes `u16@32 = 0xfffb, u16@34 = 0xffff; OK`;
+/// `u16@0 == 0` -> `NOT_SUPPORTED`; else `UNKNOWN_ESCAPE`.
+#[inline(never)]
+fn subdev_0806(params: &mut [u8]) -> NvStatus {
+    if params.len() < 40 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let id = u16::from_le_bytes([params[0], params[1]]);
+    if id == 0xffff {
+        put_u16(params, 32, 0xfffb);
+        put_u16(params, 34, 0xffff);
+        status::OK
+    } else if id == 0 {
+        status::NOT_SUPPORTED
+    } else {
+        status::UNKNOWN_ESCAPE
+    }
+}
+
+/// `0x2080110b` (`_nv057702rm`): `count = u32@0 == 0 || count > 0x40` -> `INVALID_PARAM_STRUCT`,
+/// else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn subdev_110b(params: &mut [u8]) -> NvStatus {
+    if params.len() < 536 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0);
+    if count == 0 || count > 0x40 {
+        status::INVALID_PARAM_STRUCT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x20801113` / `0x20801120` (`_nv057691rm` / `_nv057717rm`): `u32@0 == 0 || u32@0 == 0xffffffff`
+/// -> `INVALID_ARGUMENT`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn subdev_1113_1120(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let id = get_u32(params, 0);
+    if id == 0 || id == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x20801313` (`_nv057682rm`): `idx = u32@0`: `0` -> `u32@8 = 1; OK`, `1` -> `u32@8 = 0; OK`,
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn subdev_1313(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => {
+            put_u32(params, 8, 1);
+            status::OK
+        }
+        1 => {
+            put_u32(params, 8, 0);
+            status::OK
+        }
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x20801337` (`_nv057648rm`): `u32@0 <= 1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn subdev_1337(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 1 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20801342` (`_nv057672rm`): `u32@0 == 0` -> writes GV100 FB region flags (`[7]=1, [42]=1, [52]=5`), `OK`,
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn subdev_1342(params: &mut [u8]) -> NvStatus {
+    if params.len() < 56 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        params[7] = 1;
+        params[42] = 1;
+        params[52] = 5;
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20802402` (`_nv058261rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `BUFFER_TOO_SMALL (0x2)`.
+#[inline(never)]
+fn subdev_2402(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        NvStatus(0x2)
+    }
+}
+
+/// `0x20802606` / `0x20802607` (`_nv058695rm` / `_nv058696rm`): embedded pointer at `u64@8`;
+/// `ptr == 0` -> `OK`, `count > 64` -> `INVALID_ARGUMENT`, else `INVALID_POINTER`.
+#[inline(never)]
+fn subdev_2606_2607(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0);
+    let ptr = get_u64(params, 8);
+    if ptr == 0 {
+        status::OK
+    } else if count == 0 || count > 64 {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x20803502` (`_nv057730rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn subdev_3502(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::NOT_SUPPORTED
     }
 }
 
@@ -824,31 +1098,34 @@ fn subdev_1354(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
-/// `0x20801829` (`_nv057442rm`): `u32@0 == 0` -> `OK`, else `NOT_SUPPORTED`.
+/// `0x20801829` (`_nv057442rm`): `u32@0 <= 1` -> `u32@8 = 0; OK`, else `NOT_SUPPORTED`.
 #[inline(never)]
 fn subdev_1829(params: &mut [u8]) -> NvStatus {
-    if params.len() < 4 {
+    if params.len() < 12 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 0) == 0 {
+    if get_u32(params, 0) <= 1 {
+        put_u32(params, 8, 0);
         status::OK
     } else {
         status::NOT_SUPPORTED
     }
 }
 
-/// `0x20802401` (`_nv058260rm`): `u32@0 == 0` -> `u32@4 = 2; OK`, else `u32@4 = 0; INVALID_ARGUMENT`.
+/// `0x20802401` (`_nv058260rm`): `u32@0 == 0` -> `u32@4 = 2; OK`, `1` -> `0x4a`,
+/// else `INVALID_ARGUMENT`.
 #[inline(never)]
 fn subdev_2401(params: &mut [u8]) -> NvStatus {
     if params.len() < 8 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 0) == 0 {
-        put_u32(params, 4, 2);
-        status::OK
-    } else {
-        put_u32(params, 4, 0);
-        status::INVALID_ARGUMENT
+    match get_u32(params, 0) {
+        0 => {
+            put_u32(params, 4, 2);
+            status::OK
+        }
+        1 => NvStatus(0x4a),
+        _ => status::INVALID_ARGUMENT,
     }
 }
 
@@ -905,29 +1182,173 @@ fn root_0135(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
-/// `0x00000141` (`_nv019723rm`): `u32@0 == 0` -> `OK`, else `INVALID_REQUEST`.
+/// `0x00000141` (`_nv019723rm`): `count = u32@0 <= 16` -> zeroes `u32@4`, marks each entry
+/// `u32@(8 + i*8 + 4) = 0x80000000` (not found), returns `OK`; else `INVALID_REQUEST`.
 #[inline(never)]
 fn root_0141(params: &mut [u8]) -> NvStatus {
-    if params.len() < 4 {
+    if params.len() < 136 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 0) == 0 {
-        status::OK
+    let count = get_u32(params, 0) as usize;
+    if count > 16 {
+        return status::INVALID_REQUEST;
+    }
+    put_u32(params, 4, 0);
+    let mut i = 0;
+    while i < count {
+        put_u32(params, 8 + i * 8 + 4, 0x8000_0000);
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x00000146` / `0x00000147` (`_nv019729rm` / `_nv019727rm` -> `_nv051117rm`):
+/// `u32@4 < 4` -> zeroes 32 u32 entries at `0x14..0x94`, returns `OK`; else `NOT_SUPPORTED`.
+#[inline(never)]
+fn root_0146_0147(params: &mut [u8]) -> NvStatus {
+    if params.len() < 148 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 4) >= 4 {
+        return status::NOT_SUPPORTED;
+    }
+    zero_slice(&mut params[0x14..0x94]);
+    status::OK
+}
+
+/// `0x00000203` (`_nv019627rm` -> `_nv031412rm`): `gpu_id = u32@0`: `0xffffffff` -> `INVALID_STATE`
+/// (empty slot in 32-entry table), else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn root_0203(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_STATE
     } else {
-        status::INVALID_REQUEST
+        status::INVALID_ARGUMENT
     }
 }
 
-/// `0x00000283` (`_nv019656rm`): `u32@0 == 0` -> `OK`, else `INVALID_FLAGS`.
+/// `0x00000278` (`_nv019645rm`): `op = u32@4`: `1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn root_0278(params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 4) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00000281` (`_nv019621rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `INVALID_DEVICE`.
+#[inline(never)]
+fn root_0281(params: &mut [u8]) -> NvStatus {
+    if params.len() < 32 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_DEVICE
+    }
+}
+
+/// `0x00000283` (`_nv019656rm` -> `_nv000782rm`): `u32@0 == 0` -> `OK`, else `INVALID_ARGUMENT`.
 #[inline(never)]
 fn root_0283(params: &mut [u8]) -> NvStatus {
-    if params.len() < 4 {
+    if params.len() < 48 {
         return status::INVALID_PARAM_STRUCT;
     }
     if get_u32(params, 0) == 0 {
         status::OK
     } else {
-        status::INVALID_FLAGS
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00000286` (`_nv019648rm` -> `_nv031489rm`): `(params[0] & 7) < 5` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn root_0286(params: &mut [u8]) -> NvStatus {
+    if params.is_empty() {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if (params[0] & 7) < 5 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00000488` (`_nv019603rm`): `u32@0 <= 2` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn root_0488(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 2 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00000501` (`_nv019609rm`): `u32@0 >= 4` -> `INVALID_ARGUMENT`, else `INVALID_STATE`.
+#[inline(never)]
+fn root_0501(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) >= 4 {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_STATE
+    }
+}
+
+/// `0x00000a02` (`_nv019684rm` -> `_nv031314rm`): writes `u32@0x84 = 0xffffffff`;
+/// `count = u32@0 == 0 || count > 32` -> `OUT_OF_RANGE`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn root_0a02(params: &mut [u8]) -> NvStatus {
+    if params.len() < 140 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    put_u32(params, 0x84, 0xffff_ffff);
+    let count = get_u32(params, 0);
+    if count == 0 || count > 32 {
+        status::OUT_OF_RANGE
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x00000d06` (`_nv019599rm`): `u16@12 >= 8` -> `INVALID_ARGUMENT`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn root_0d06(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let op = u16::from_le_bytes([params[12], params[13]]);
+    if op >= 8 {
+        status::INVALID_ARGUMENT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x00003d05` (`_nv019671rm`): `(params[20] & 1) != 0 || u32@0 != 1 || u32@16 == 0xffffffff`
+/// -> `INVALID_PARAMETER`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn root_3d05(params: &mut [u8]) -> NvStatus {
+    if params.len() < 24 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if (params[20] & 1) != 0 || get_u32(params, 0) != 1 || get_u32(params, 16) == 0xffff_ffff {
+        status::INVALID_PARAMETER
+    } else {
+        status::OBJECT_NOT_FOUND
     }
 }
 
@@ -948,19 +1369,22 @@ fn root_0603(params: &mut [u8]) -> NvStatus {
 }
 
 /// `0x00800201` (`_nv022203rm`): if `u64@8 == 0`, writes GV100 class count `u32@0 = 108` (`0x6c`), `OK`;
-/// else zeroes `params[8..16]` and returns `INVALID_ARGUMENT`.
+/// else if `u32@0 == 0 || u32@0 > 108` -> `INVALID_ARGUMENT`, else `INVALID_POINTER`.
 #[inline(never)]
 fn dev_0201(params: &mut [u8]) -> NvStatus {
     if params.len() < 16 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 8) == 0 && get_u32(params, 12) == 0 {
+    if get_u64(params, 8) == 0 {
         put_u32(params, 0, 108);
         status::OK
     } else {
-        put_u32(params, 8, 0);
-        put_u32(params, 12, 0);
-        status::INVALID_ARGUMENT
+        let count = get_u32(params, 0);
+        if count == 0 || count > 108 {
+            status::INVALID_ARGUMENT
+        } else {
+            status::INVALID_POINTER
+        }
     }
 }
 
@@ -1062,8 +1486,8 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_ROOT_0108 => root_0108(params),
         CMD_ROOT_0110 => root_0110(params),
         CMD_ROOT_0111 => zero_and_return(params, 4, status::OK),
-        CMD_ROOT_011A => root_011a_b(params),
-        CMD_ROOT_011B => root_011a_b(params),
+        CMD_ROOT_011A => root_011a(params),
+        CMD_ROOT_011B => root_011b(params),
         CMD_ROOT_0124 => root_0124(params),
         CMD_ROOT_0134 => zero_and_return(params, 65, status::OK),
         CMD_ROOT_0135 => root_0135(params),
@@ -1073,7 +1497,8 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_ROOT_013F => root_013f(params),
         CMD_ROOT_0141 => root_0141(params),
         CMD_ROOT_0144 => zero_and_return(params, 513, status::OK),
-        CMD_ROOT_0146 | CMD_ROOT_0147 => subdev_1829(params),
+        CMD_ROOT_0146 | CMD_ROOT_0147 => root_0146_0147(params),
+        CMD_ROOT_0203 => root_0203(params),
         CMD_ROOT_0204 => root_0204(params),
         CMD_ROOT_0210 => root_0210(params),
         CMD_ROOT_0213 => root_0213(params),
@@ -1082,26 +1507,49 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_ROOT_021C => root_021c(params),
         CMD_ROOT_021D => root_021d(params),
         CMD_ROOT_0276 => zero_and_return(params, 1, status::OK),
+        CMD_ROOT_0278 => root_0278(params),
+        CMD_ROOT_0281 => root_0281(params),
         CMD_ROOT_0283 => root_0283(params),
+        CMD_ROOT_0286 => root_0286(params),
         CMD_ROOT_0287 => zero_and_return(params, 2, status::OK),
         CMD_ROOT_0301 => fill_and_return(params, 16, 0xff, status::OK),
-        CMD_ROOT_0488 | CMD_ROOT_0489 | CMD_SUBDEV_130E => root_0489(params),
+        CMD_ROOT_0488 => root_0488(params),
+        CMD_ROOT_0489 => root_0489(params),
+        CMD_SUBDEV_130E => status::OK,
+        CMD_ROOT_0501 => root_0501(params),
         CMD_ROOT_0603 => root_0603(params),
         CMD_ROOT_0A01 => zero_and_return(params, 1, status::OK),
+        CMD_ROOT_0A02 => root_0a02(params),
+        CMD_ROOT_0D06 => root_0d06(params),
+        CMD_ROOT_3D05 => root_3d05(params),
         CMD_DEV_0201 => dev_0201(params),
         CMD_DEV_0291 => dev_0291(params),
         CMD_DEV_0293 => dev_0293(params),
+        CMD_DEV_1104 => dev_1104(params),
         CMD_DEV_1306 => dev_1306(params),
         CMD_DEV_1E02 => zero_and_return(params, 32, status::OK),
+        CMD_DEV_200A => dev_200a(params),
+        CMD_SUBDEV_0125 => subdev_0125(params),
+        CMD_SUBDEV_0155 => subdev_0155(params),
         CMD_SUBDEV_015A => zero_and_return(params, 1, status::OK),
+        CMD_SUBDEV_01A6 => subdev_01a6(params),
         CMD_SUBDEV_01E6 => subdev_01e6(params),
+        CMD_SUBDEV_01E8 => subdev_01e8(params),
         CMD_SUBDEV_0303 => subdev_0303(params),
         CMD_SUBDEV_0403 => zero_and_return(params, 8, status::OK),
         CMD_SUBDEV_0404 => subdev_0404(params),
+        CMD_SUBDEV_0407 => subdev_0407(params),
+        CMD_SUBDEV_0803 | CMD_SUBDEV_080E => subdev_0803_080e(params),
+        CMD_SUBDEV_0806 => subdev_0806(params),
         CMD_SUBDEV_1108 => subdev_1108(params),
+        CMD_SUBDEV_110B => subdev_110b(params),
         CMD_SUBDEV_110D => subdev_110d(params),
+        CMD_SUBDEV_1113 | CMD_SUBDEV_1120 => subdev_1113_1120(params),
         CMD_SUBDEV_1119 => subdev_1119(params),
         CMD_SUBDEV_130C => subdev_130c(params),
+        CMD_SUBDEV_1313 => subdev_1313(params),
+        CMD_SUBDEV_1337 => subdev_1337(params),
+        CMD_SUBDEV_1342 => subdev_1342(params),
         CMD_SUBDEV_1354 => subdev_1354(params),
         CMD_SUBDEV_1360 | CMD_SUBDEV_A099 | CMD_SUBDEV_E09A => {
             zero_and_return(params, 4, status::OK)
@@ -1109,12 +1557,14 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_SUBDEV_1829 => subdev_1829(params),
         CMD_SUBDEV_182D => zero_and_return(params, 168, status::NOT_SUPPORTED),
         CMD_SUBDEV_2401 => subdev_2401(params),
+        CMD_SUBDEV_2402 => subdev_2402(params),
         CMD_SUBDEV_240C => subdev_240c(params),
+        CMD_SUBDEV_2606 | CMD_SUBDEV_2607 => subdev_2606_2607(params),
         CMD_SUBDEV_270D => subdev_270d(params),
+        CMD_SUBDEV_3502 => subdev_3502(params),
         CMD_SUBDEV_3D07 => zero_and_return(params, 1, status::OK),
         CMD_SUBDEV_9067 => subdev_9067(params),
         CMD_SUBDEV_A0B9 => subdev_a0b9(params),
-        CMD_SUBDEV_2402 => NvStatus(0x2),
         CMD_SUBDEV_2A05 | CMD_SUBDEV_2A0D => status::INSUFFICIENT_RESOURCES,
         CMD_ROOT_012B | CMD_ROOT_0138 | CMD_ROOT_0211 | CMD_ROOT_0212 | CMD_ROOT_0218
         | CMD_ROOT_021A | CMD_ROOT_0230 | CMD_ROOT_0240 | CMD_ROOT_0250 | CMD_ROOT_0273
@@ -1126,28 +1576,22 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_ROOT_0607 | CMD_SUBDEV_0301 | CMD_SUBDEV_1822 | CMD_SUBDEV_9040 | CMD_SUBDEV_A304
         | CMD_SUBDEV_A625 | CMD_SUBDEV_A626 | CMD_SUBDEV_E627 => status::INVALID_STATE,
         CMD_ROOT_0107 | CMD_ROOT_0109 | CMD_ROOT_011F | CMD_ROOT_0121 | CMD_ROOT_0142
-        | CMD_ROOT_0143 | CMD_ROOT_0145 | CMD_ROOT_0203 | CMD_ROOT_0275 | CMD_ROOT_0278
-        | CMD_ROOT_0281 | CMD_ROOT_0282 | CMD_ROOT_0285 | CMD_ROOT_0501 | CMD_ROOT_0502
-        | CMD_ROOT_0601 | CMD_ROOT_0602 | CMD_ROOT_0901 | CMD_ROOT_0902 | CMD_ROOT_0A02
+        | CMD_ROOT_0143 | CMD_ROOT_0145 | CMD_ROOT_0275 | CMD_ROOT_0282 | CMD_ROOT_0285
+        | CMD_ROOT_0502 | CMD_ROOT_0601 | CMD_ROOT_0602 | CMD_ROOT_0901 | CMD_ROOT_0902
         | CMD_ROOT_0A03 | CMD_ROOT_0C02 | CMD_ROOT_0C03 | CMD_ROOT_0C04 | CMD_ROOT_0C05
-        | CMD_ROOT_0D02 | CMD_ROOT_0D03 | CMD_ROOT_0D05 | CMD_ROOT_0D06 | CMD_ROOT_0D07
-        | CMD_ROOT_0D08 | CMD_ROOT_3D02 | CMD_ROOT_3D05 | CMD_ROOT_3D06 | CMD_ROOT_3D08
-        | CMD_ROOT_3D0A | CMD_ROOT_3D0B | CMD_ROOT_3D0C | CMD_DEV_0104 | CMD_DEV_0296
-        | CMD_DEV_1104 | CMD_DEV_1304 | CMD_DEV_170F | CMD_DEV_1711 | CMD_DEV_1712
-        | CMD_DEV_1801 | CMD_DEV_1802 | CMD_DEV_1809 | CMD_DEV_180C | CMD_DEV_180E
-        | CMD_DEV_180F | CMD_DEV_1812 | CMD_DEV_1816 | CMD_DEV_200A | CMD_DEV_9907
-        | CMD_SUBDEV_0122 | CMD_SUBDEV_0125 | CMD_SUBDEV_0155 | CMD_SUBDEV_0174
-        | CMD_SUBDEV_0175 | CMD_SUBDEV_0177 | CMD_SUBDEV_0198 | CMD_SUBDEV_01A6
-        | CMD_SUBDEV_01A9 | CMD_SUBDEV_01AE | CMD_SUBDEV_01E8 | CMD_SUBDEV_01E9
-        | CMD_SUBDEV_0309 | CMD_SUBDEV_030A | CMD_SUBDEV_0401 | CMD_SUBDEV_0407
-        | CMD_SUBDEV_0803 | CMD_SUBDEV_0806 | CMD_SUBDEV_080E | CMD_SUBDEV_0A28
-        | CMD_SUBDEV_0A3E | CMD_SUBDEV_1102 | CMD_SUBDEV_110B | CMD_SUBDEV_110C
-        | CMD_SUBDEV_1111 | CMD_SUBDEV_1113 | CMD_SUBDEV_1115 | CMD_SUBDEV_1120
-        | CMD_SUBDEV_1219 | CMD_SUBDEV_1238 | CMD_SUBDEV_1310 | CMD_SUBDEV_1313
-        | CMD_SUBDEV_1337 | CMD_SUBDEV_133D | CMD_SUBDEV_133E | CMD_SUBDEV_133F
-        | CMD_SUBDEV_1340 | CMD_SUBDEV_1350 | CMD_SUBDEV_1355 | CMD_SUBDEV_170E
-        | CMD_SUBDEV_1814 | CMD_SUBDEV_2502 | CMD_SUBDEV_2606 | CMD_SUBDEV_2607
-        | CMD_SUBDEV_3401 | CMD_SUBDEV_3502 | CMD_SUBDEV_900B | CMD_SUBDEV_900F
+        | CMD_ROOT_0D02 | CMD_ROOT_0D03 | CMD_ROOT_0D05 | CMD_ROOT_0D07 | CMD_ROOT_0D08
+        | CMD_ROOT_3D02 | CMD_ROOT_3D06 | CMD_ROOT_3D08 | CMD_ROOT_3D0A | CMD_ROOT_3D0B
+        | CMD_ROOT_3D0C | CMD_DEV_0104 | CMD_DEV_0296 | CMD_DEV_1304 | CMD_DEV_170F
+        | CMD_DEV_1711 | CMD_DEV_1712 | CMD_DEV_1801 | CMD_DEV_1802 | CMD_DEV_1809
+        | CMD_DEV_180C | CMD_DEV_180E | CMD_DEV_180F | CMD_DEV_1812 | CMD_DEV_1816
+        | CMD_DEV_9907 | CMD_SUBDEV_0122 | CMD_SUBDEV_0174 | CMD_SUBDEV_0175 | CMD_SUBDEV_0177
+        | CMD_SUBDEV_0198 | CMD_SUBDEV_01A9 | CMD_SUBDEV_01AE | CMD_SUBDEV_01E9
+        | CMD_SUBDEV_0309 | CMD_SUBDEV_030A | CMD_SUBDEV_0401 | CMD_SUBDEV_0A28
+        | CMD_SUBDEV_0A3E | CMD_SUBDEV_1102 | CMD_SUBDEV_110C | CMD_SUBDEV_1111
+        | CMD_SUBDEV_1115 | CMD_SUBDEV_1219 | CMD_SUBDEV_1238 | CMD_SUBDEV_1310
+        | CMD_SUBDEV_133D | CMD_SUBDEV_133E | CMD_SUBDEV_133F | CMD_SUBDEV_1340
+        | CMD_SUBDEV_1350 | CMD_SUBDEV_1355 | CMD_SUBDEV_170E | CMD_SUBDEV_1814
+        | CMD_SUBDEV_2502 | CMD_SUBDEV_3401 | CMD_SUBDEV_900B | CMD_SUBDEV_900F
         | CMD_SUBDEV_9011 | CMD_SUBDEV_901A | CMD_SUBDEV_902A | CMD_SUBDEV_902B
         | CMD_SUBDEV_902C | CMD_SUBDEV_9032 | CMD_SUBDEV_A015 | CMD_SUBDEV_A091
         | CMD_SUBDEV_A098 | CMD_SUBDEV_A0AC | CMD_SUBDEV_A0AD | CMD_SUBDEV_A0D2
@@ -1158,8 +1602,7 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         }
         CMD_ROOT_0122 | CMD_ROOT_0123 | CMD_ROOT_012A | CMD_ROOT_012C | CMD_ROOT_012D
         | CMD_ROOT_012E | CMD_ROOT_012F | CMD_ROOT_0132 | CMD_ROOT_013C | CMD_ROOT_0277
-        | CMD_ROOT_0286 | CMD_ROOT_0290 | CMD_DEV_0105 | CMD_SUBDEV_0308 | CMD_SUBDEV_0A69
-        | CMD_SUBDEV_1342 => status::OK,
+        | CMD_ROOT_0290 | CMD_DEV_0105 | CMD_SUBDEV_0308 | CMD_SUBDEV_0A69 => status::OK,
         _ => return None,
     };
     Some(st)

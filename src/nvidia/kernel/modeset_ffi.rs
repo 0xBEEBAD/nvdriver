@@ -7,6 +7,12 @@
 
 use core::{ptr, slice};
 use nv_rs_abi::NvStatus;
+use nv_rs_core::gpu::display::display_channels::{
+    ctrl, DispIrqCallback, DispIrqEventKind, DispIrqRegistry, DispSystemCapsFlags,
+    Nv0073GetEdidV2Header, Nv0073GetNumHeadsParams, Nv0073GetSupportedParams,
+    Nv0073HotplugStateParams, Nv0073RgLineCallbackParams, Nv0073SpecificGetTypeParams,
+    RmKernelOp, NV_ERR_INVALID_ARGUMENT, NV_ERR_NOT_SUPPORTED, NV_OK,
+};
 use nv_rs_core::gpu::display::{
     ModesetRegistry, NvGpuInfo, NvGpuPciInfo, NvModesetCallbacks, NvModesetRmOps,
     NvModesetSystemInfo, NV_MAX_GPUS, NV_MODESET_VERSION_STRING,
@@ -20,6 +26,7 @@ extern "C" {
 }
 
 static mut MODESET_REG: ModesetRegistry = ModesetRegistry::new();
+static mut DISP_IRQS: DispIrqRegistry = DispIrqRegistry::new();
 static VERSION_CSTR: &[u8] = b"580.178.04\0";
 
 struct LockGuard;
@@ -42,6 +49,11 @@ impl Drop for LockGuard {
 #[inline(always)]
 unsafe fn reg_mut() -> &'static mut ModesetRegistry {
     &mut *ptr::addr_of_mut!(MODESET_REG)
+}
+
+#[inline(always)]
+unsafe fn irqs_mut() -> &'static mut DispIrqRegistry {
+    &mut *ptr::addr_of_mut!(DISP_IRQS)
 }
 
 /// Registers a live probed GPU in the `nvidia-modeset` RM registry.
@@ -123,11 +135,13 @@ pub unsafe extern "C" fn nv_rs_modeset_unregister_gpu(gpu_id: u32) -> bool {
     removed
 }
 
-/// Dispatches `nvidia_modeset_callbacks_t::suspend` matching `nv-modeset-interface.c`.
+/// Dispatches `nvidia_modeset_callbacks_t::suspend` matching `nv-modeset-interface.c`
+/// and marks the GPU suspended in `DISP_IRQS`.
 #[no_mangle]
 pub unsafe extern "C" fn nv_rs_modeset_notify_suspend(gpu_id: u32) {
     let suspend_fn = {
         let _guard = LockGuard::acquire();
+        irqs_mut().set_gpu_suspended(gpu_id & 0x1f, true);
         reg_mut().callbacks().map_or(0, |cb| cb.suspend)
     };
     if suspend_fn != 0 {
@@ -136,17 +150,88 @@ pub unsafe extern "C" fn nv_rs_modeset_notify_suspend(gpu_id: u32) {
     }
 }
 
-/// Dispatches `nvidia_modeset_callbacks_t::resume` matching `nv-modeset-interface.c`.
+/// Dispatches `nvidia_modeset_callbacks_t::resume` matching `nv-modeset-interface.c`
+/// and clears the GPU suspended flag in `DISP_IRQS`.
 #[no_mangle]
 pub unsafe extern "C" fn nv_rs_modeset_notify_resume(gpu_id: u32) {
     let resume_fn = {
         let _guard = LockGuard::acquire();
+        irqs_mut().set_gpu_suspended(gpu_id & 0x1f, false);
         reg_mut().callbacks().map_or(0, |cb| cb.resume)
     };
     if resume_fn != 0 {
         let cb: extern "C" fn(u32) = core::mem::transmute(resume_fn);
         cb(gpu_id);
     }
+}
+
+/// Registers a hotplug (`1`), vblank (`2`), or RG-line (`3`) display IRQ callback.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_modeset_register_irq_callback(
+    kind: u32,
+    gpu_id: u32,
+    head_or_dpy_mask: u32,
+    rg_line_num: u32,
+    callback_fn: usize,
+    user_data: usize,
+) -> i32 {
+    let ev = match kind {
+        1 => DispIrqEventKind::Hotplug,
+        2 => DispIrqEventKind::Vblank,
+        3 => DispIrqEventKind::RgLine,
+        _ => return -22,
+    };
+    let _guard = LockGuard::acquire();
+    match irqs_mut().register(ev, gpu_id, head_or_dpy_mask, rg_line_num, callback_fn, user_data) {
+        Ok(slot) => slot as i32,
+        Err(_) => -22,
+    }
+}
+
+/// Unregisters a display IRQ callback slot.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_modeset_unregister_irq_callback(slot: u32) -> bool {
+    let _guard = LockGuard::acquire();
+    irqs_mut().unregister(slot as usize)
+}
+
+/// Dispatches hotplug (`1`), vblank (`2`), or RG-line (`3`) display IRQ callbacks
+/// without holding `nv_rs_rm_api_lock` during callback invocation.
+#[no_mangle]
+#[inline(never)]
+pub unsafe extern "C" fn nv_rs_modeset_dispatch_irq(
+    kind: u32,
+    gpu_id: u32,
+    head_or_dpy: u32,
+    extra_unplug_mask: u32,
+) -> u32 {
+    let ev = match kind {
+        1 => DispIrqEventKind::Hotplug,
+        2 => DispIrqEventKind::Vblank,
+        3 => DispIrqEventKind::RgLine,
+        _ => return 0,
+    };
+    let mut batch = [DispIrqCallback::default(); 4];
+    let count = {
+        let _guard = LockGuard::acquire();
+        match ev {
+            DispIrqEventKind::Hotplug => irqs_mut().record_hotplug(head_or_dpy, extra_unplug_mask),
+            DispIrqEventKind::Vblank => {
+                let _ = irqs_mut().increment_vblank(head_or_dpy);
+            }
+            DispIrqEventKind::RgLine => {}
+        }
+        irqs_mut().collect_matching(ev, gpu_id, head_or_dpy, &mut batch)
+    };
+    let mut i = 0;
+    while i < count {
+        if batch[i].callback_fn != 0 {
+            let cb: extern "C" fn(usize, u32) = core::mem::transmute(batch[i].callback_fn);
+            cb(batch[i].user_data, head_or_dpy);
+        }
+        i += 1;
+    }
+    count as u32
 }
 
 #[no_mangle]
@@ -192,12 +277,110 @@ pub unsafe extern "C" fn nv_rs_modeset_close_gpu(gpu_id: u32, _sp: *mut core::ff
     nv_rs_rmapi_kernel_close_gpu(gpu_id);
 }
 
+/// Handles `NV0073` (`DispCommon`) RM control commands directly when invoked via
+/// `nv_rs_modeset_op` (`RM_CONTROL` = `0x36`), returning `Some(status)` if handled.
+#[inline(never)]
+unsafe fn try_handle_disp_ctrl(cmd: u32, params_ptr: *mut u8, params_size: u32) -> Option<u32> {
+    if (cmd >> 16) != 0x0073 {
+        return None;
+    }
+    if params_ptr.is_null() {
+        return Some(NV_ERR_INVALID_ARGUMENT);
+    }
+    match cmd {
+        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_CAPS_V2 => {
+            if params_size < 2 {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let packed = DispSystemCapsFlags::default().pack();
+            ptr::write_volatile(params_ptr, packed[0]);
+            ptr::write_volatile(params_ptr.add(1), packed[1]);
+            Some(NV_OK)
+        }
+        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_NUM_HEADS => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073GetNumHeadsParams>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let p = &mut *(params_ptr as *mut Nv0073GetNumHeadsParams);
+            p.num_heads = 0;
+            Some(NV_OK)
+        }
+        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_SUPPORTED => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073GetSupportedParams>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let p = &mut *(params_ptr as *mut Nv0073GetSupportedParams);
+            p.display_mask = 0;
+            p.display_mask_ddc = 0;
+            Some(NV_OK)
+        }
+        ctrl::NV0073_CTRL_CMD_SPECIFIC_GET_TYPE => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073SpecificGetTypeParams>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let p = &mut *(params_ptr as *mut Nv0073SpecificGetTypeParams);
+            p.display_type = 0;
+            Some(NV_ERR_INVALID_ARGUMENT)
+        }
+        ctrl::NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2 => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073GetEdidV2Header>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let hdr = &mut *(params_ptr as *mut Nv0073GetEdidV2Header);
+            if Nv0073GetEdidV2Header::validate_single_display_id(hdr.display_id).is_err() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            hdr.buffer_size = 0;
+            Some(NV_ERR_NOT_SUPPORTED)
+        }
+        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_HOTPLUG_UNPLUG_STATE => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073HotplugStateParams>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let p = &mut *(params_ptr as *mut Nv0073HotplugStateParams);
+            let (hp, unp) = irqs_mut().take_hotplug_state();
+            p.flags &= !1;
+            p.hotplug_mask = hp;
+            p.unplug_mask = unp;
+            Some(NV_OK)
+        }
+        ctrl::NV0073_CTRL_CMD_SYSTEM_SET_RG_LINE_CALLBACK => {
+            if (params_size as usize) < core::mem::size_of::<Nv0073RgLineCallbackParams>() {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            let p = &*(params_ptr as *const Nv0073RgLineCallbackParams);
+            if p.head >= 8 {
+                return Some(NV_ERR_INVALID_ARGUMENT);
+            }
+            Some(NV_OK)
+        }
+        _ => None,
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn nv_rs_modeset_op(
     _sp: *mut core::ffi::c_void,
     ops_cmd: *mut core::ffi::c_void,
 ) {
+    if ops_cmd.is_null() {
+        return;
+    }
     let _guard = LockGuard::acquire();
+    let op_raw = *(ops_cmd as *const u32);
+    if matches!(RmKernelOp::from_u32(op_raw), Some(RmKernelOp::Control)) {
+        // NVOS54_PARAMETERS at ops_cmd + 8:
+        // +0x00 hClient, +0x04 hObject, +0x08 cmd, +0x0c flags,
+        // +0x10 params (u64), +0x18 paramsSize (u32), +0x1c status (u32)
+        let nvos54 = (ops_cmd as *mut u8).add(8);
+        let cmd = *(nvos54.add(0x08) as *const u32);
+        let params_ptr = *(nvos54.add(0x10) as *const u64) as *mut u8;
+        let params_size = *(nvos54.add(0x18) as *const u32);
+        if let Some(status) = try_handle_disp_ctrl(cmd, params_ptr, params_size) {
+            *(nvos54.add(0x1c) as *mut u32) = status;
+            return;
+        }
+    }
     crate::rmapi_node::execute_kernel_rmapi_op(ops_cmd);
 }
 

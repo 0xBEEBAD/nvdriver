@@ -643,3 +643,116 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
     };
     Some(st)
 }
+
+#[cfg(test)]
+mod multistate_oracle_bridge {
+    extern crate std;
+    use super::*;
+    use crate::rmapi::{
+        ctrl_ext, ctrl_ext2, ctrl_ext3, ctrl_ext4, ctrl_ext5, ctrl_ext6, ctrl_ext7, ctrl_ext8,
+        ctrl_ext9,
+    };
+    use std::env;
+    use std::fs;
+    use std::io::{BufRead, BufReader, BufWriter, Write};
+    use std::vec;
+    use std::vec::Vec;
+
+    fn dispatch_all_ext(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
+        ctrl_ext::dispatch(cmd, params)
+            .or_else(|| ctrl_ext2::dispatch(cmd, params))
+            .or_else(|| ctrl_ext3::dispatch(cmd, params))
+            .or_else(|| ctrl_ext4::dispatch(cmd, params))
+            .or_else(|| ctrl_ext5::dispatch(cmd, params))
+            .or_else(|| ctrl_ext6::dispatch(cmd, params))
+            .or_else(|| ctrl_ext7::dispatch(cmd, params))
+            .or_else(|| ctrl_ext8::dispatch(cmd, params))
+            .or_else(|| ctrl_ext9::dispatch(cmd, params))
+            .or_else(|| dispatch(cmd, params))
+    }
+
+    fn decode_hex(s: &str) -> Vec<u8> {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len() / 2);
+        let mut i = 0;
+        while i + 1 < b.len() {
+            let hi = (b[i] as char).to_digit(16).unwrap() as u8;
+            let lo = (b[i + 1] as char).to_digit(16).unwrap() as u8;
+            out.push((hi << 4) | lo);
+            i += 2;
+        }
+        out
+    }
+
+    fn encode_hex(bytes: &[u8]) -> std::string::String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = std::string::String::with_capacity(bytes.len() * 2);
+        for &byte in bytes {
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+        out
+    }
+
+    /// Batch oracle bridge for `tools/oracle_rm_multistate.py`.
+    /// When `NV_RS_ORACLE_BATCH_IN` and `NV_RS_ORACLE_BATCH_OUT` are set, executes
+    /// every `cmd size hex_in` line against the real compiled `ctrl_ext*::dispatch`
+    /// chain and writes `cmd handled status hex_out` lines.
+    #[test]
+    fn oracle_multistate_batch_dispatch() {
+        let Ok(in_path) = env::var("NV_RS_ORACLE_BATCH_IN") else {
+            // Fast self-check when run under `make test`.
+            let mut buf = vec![0u8; 4];
+            assert_eq!(
+                dispatch_all_ext(CMD_CLS_2082_0101, &mut buf),
+                Some(NvStatus(0xffff))
+            );
+            buf.copy_from_slice(&0xdead_beefu32.to_le_bytes());
+            assert_eq!(
+                dispatch_all_ext(CMD_CLS_2082_0101, &mut buf),
+                Some(status::OK)
+            );
+            assert_eq!(buf, 0xf0f0_f0f0u32.to_le_bytes());
+            return;
+        };
+        let out_path = env::var("NV_RS_ORACLE_BATCH_OUT").expect("NV_RS_ORACLE_BATCH_OUT");
+        let fin = fs::File::open(&in_path).expect("open batch in");
+        let fout = fs::File::create(&out_path).expect("create batch out");
+        let mut writer = BufWriter::new(fout);
+        for line in BufReader::new(fin).lines() {
+            let line = line.expect("read line");
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut parts = trimmed.split(' ');
+            let cmd = u32::from_str_radix(parts.next().unwrap(), 16).unwrap();
+            let psz: usize = parts.next().unwrap().parse().unwrap();
+            let hex_in = parts.next().unwrap_or("");
+            let mut buf = if hex_in == "-" {
+                vec![0u8; psz]
+            } else {
+                let mut v = decode_hex(hex_in);
+                if v.len() < psz {
+                    v.resize(psz, 0);
+                }
+                v
+            };
+            match dispatch_all_ext(cmd, &mut buf) {
+                Some(st) => {
+                    // Only emit up to 256 bytes of prefix + full hash/bytes for comparison
+                    let out_hex = if buf.is_empty() {
+                        std::string::String::from("-")
+                    } else {
+                        encode_hex(&buf)
+                    };
+                    writeln!(writer, "{cmd:08x} 1 {:08x} {out_hex}", st.0).unwrap();
+                }
+                None => {
+                    writeln!(writer, "{cmd:08x} 0 00000000 -").unwrap();
+                }
+            }
+        }
+        writer.flush().unwrap();
+    }
+}

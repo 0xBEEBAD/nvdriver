@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Additional REA-derived RM control handlers (Batch 6: Device `0x0080xxxx` and
 //! Subdevice `0x2080xxxx`) matching NVIDIA 580.178.04 (`nv-kernel.o_binary`) on GV100.
 //!
@@ -476,52 +477,310 @@ fn check_u32_0_ok_unsup(params: &mut [u8]) -> NvStatus {
     }
 }
 
+/// `0x20801109` (`_nv057711rm`): `count = u32@0 <= 0x100`, each `idx <= 10` -> writes `0`, `OK`.
+#[inline(never)]
+fn fifo_1109_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0) as usize;
+    if count > 0x100 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let mut i = 0;
+    while i < count {
+        if 12 + i * 8 > params.len() {
+            return status::INVALID_PARAM_STRUCT;
+        }
+        if get_u32(params, 4 + i * 8) > 10 {
+            return status::INVALID_ARGUMENT;
+        }
+        put_u32(params, 8 + i * 8, 0);
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x2080110e`: `u32@0 == 0 || u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn fifo_110e_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let v = get_u32(params, 0);
+    if v == 0 || v == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x2080111a`: `u32@0 == 0` -> `INVALID_PARAM_STRUCT`, `0xffffffff` -> `INVALID_ARGUMENT`,
+/// else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn fifo_111a_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::INVALID_PARAM_STRUCT,
+        0xffff_ffff => status::INVALID_ARGUMENT,
+        _ => status::OBJECT_NOT_FOUND,
+    }
+}
+
+/// `0x20801121` / `0x20803014` / `0x2080c601` / `0x2080c701`: `0` -> `OK`, `1` -> `NOT_SUPPORTED`,
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn check_0ok_1unsup_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::OK,
+        1 => status::NOT_SUPPORTED,
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x2080120a`: `0` -> `OK`, `1` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn gr_120a_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::OK,
+        1 => status::INVALID_ARGUMENT,
+        _ => status::NOT_SUPPORTED,
+    }
+}
+
+/// `0x2080120e`: `0` -> `NOT_SUPPORTED`, `1` -> `OBJECT_NOT_FOUND`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn gr_120e_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => status::NOT_SUPPORTED,
+        1 => status::OBJECT_NOT_FOUND,
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x20801228`: `1` -> `INVALID_STATE`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn gr_1228_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::INVALID_STATE
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20801328`: zeroes `params[4..20]`, returns `OK`.
+#[inline(never)]
+fn fb_1328_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 20 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    zero_slice(&mut params[4..20]);
+    status::OK
+}
+
+/// `0x20801346`: `0` -> `WARN_NOTHING_TO_DO (0x10006)`, `1` -> `put_u32(params, 12, 0); OK`,
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn fb_1346_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => NvStatus(0x10006),
+        1 => {
+            put_u32(params, 12, 0);
+            status::OK
+        }
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x20801121`: `u32@0 == 0 || (u32@0 == 1 && u32@4 == 1)` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn fifo_1121_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let w0 = get_u32(params, 0);
+    let w1 = get_u32(params, 4);
+    if w0 == 0 || (w0 == 1 && w1 == 1) {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20801356` / `0x20803b03`: `0xffffffff` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn check_ff_inv_else_unsup(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x20801805` / `0x2080206f`: `1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn check_1unsup_else_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20801110` / `0x20801212` / `0x2080205b` / `0x2080220d`: `u32@0 <= 1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn check_le1_ok_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 1 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x2080205d`: `1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn perf_205d_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20802093`: `0` -> `ILLEGAL_ACTION`, `1` -> `OK`, else `STATE_IN_USE`.
+#[inline(never)]
+fn perf_2093_ms(params: &mut [u8]) -> NvStatus {
+    if params.is_empty() {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match params[0] {
+        0 => status::ILLEGAL_ACTION,
+        1 => status::OK,
+        _ => status::STATE_IN_USE,
+    }
+}
+
+/// `0x20802608`: embedded pointer at `u64@8`; `ptr == 0` -> `OK`, `count > 64` -> `INVALID_ARGUMENT`,
+/// else `INVALID_POINTER`.
+#[inline(never)]
+fn pmgr_2608_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0);
+    let ptr = u64::from(get_u32(params, 8)) | (u64::from(get_u32(params, 12)) << 32);
+    if ptr == 0 {
+        status::OK
+    } else if count == 0 || count > 64 {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x20803405`: `0` -> `u32@4 = 0x101; OK`, `1` -> `u32@4 = 0x100; OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn ecc_3405_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match get_u32(params, 0) {
+        0 => {
+            put_u32(params, 4, 0x101);
+            status::OK
+        }
+        1 => {
+            put_u32(params, 4, 0x100);
+            status::OK
+        }
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
 /// Dispatch a Batch-6 REA-verified RM control.
 #[inline(never)]
 pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
     let st = match cmd {
-        CMD_FIFO_1109 => fifo_1109(params),
-        CMD_FIFO_1110 | CMD_GR_1212 | CMD_NVLINK_3014 | CMD_CTRL_2080C6_C601
-        | CMD_CTRL_2080C7_C701 => check_u32_0_ok_inv(params),
-        CMD_FIFO_1121 => fifo_1121(params),
-        CMD_GR_120A => check_u32_0_ok_unsup(params),
+        CMD_FIFO_1109 => fifo_1109_ms(params),
+        CMD_FIFO_110E => fifo_110e_ms(params),
+        CMD_FIFO_1110 | CMD_GR_1212 | CMD_PERF20_205B | CMD_RC_220D => check_le1_ok_inv(params),
+        CMD_FIFO_111A => fifo_111a_ms(params),
+        CMD_FIFO_1121 => fifo_1121_ms(params),
+        CMD_BUS_1804 | CMD_NVLINK_3014 | CMD_CTRL_2080C6_C601 | CMD_CTRL_2080C7_C701 => {
+            check_0ok_1unsup_inv(params)
+        }
+        CMD_GR_120A => gr_120a_ms(params),
+        CMD_GR_120E => gr_120e_ms(params),
+        CMD_GR_1228 => gr_1228_ms(params),
         CMD_GR_1236 | CMD_RC_220E => zero_and_return(params, 4, status::OK),
-        CMD_FB_1346 => fb_1346(params),
+        CMD_FB_1328 => fb_1328_ms(params),
+        CMD_FB_1346 => fb_1346_ms(params),
         CMD_FB_1351 => fb_1351(params),
+        CMD_FB_1356 | CMD_BIF3B_3B03 => check_ff_inv_else_unsup(params),
+        CMD_BUS_1805 | CMD_PERF20_206F => check_1unsup_else_inv(params),
         CMD_PERF20_205A => perf_205a(params),
-        CMD_PERF20_2093 => perf_2093(params),
+        CMD_PERF20_205D => perf_205d_ms(params),
+        CMD_PERF20_2093 => perf_2093_ms(params),
+        CMD_PMGR26_2608 => pmgr_2608_ms(params),
         CMD_NVLINK_303B => nvlink_303b(params),
         CMD_NVLINK_3044 => nvlink_3044(params),
         CMD_NVLINK_3088 => nvlink_3088(params),
         CMD_NVLINK_308B | CMD_PERF_A0F5 => zero_and_return(params, 1, status::OK),
-        CMD_ECC34_3405 => ecc_3405(params),
+        CMD_ECC34_3405 => ecc_3405_ms(params),
         CMD_PERF_A042 => perf_a042(params),
         CMD_VGPU_400D => zero_and_return(params, 1, status::OK),
         CMD_ECC_B4_B406 => zero_and_return(params, 1544, status::OK),
-        CMD_FIFO_111A | CMD_FIFO_111B | CMD_RC_220D => status::INVALID_ARGUMENT,
+        CMD_FIFO_111B => status::INVALID_ARGUMENT,
         CMD_GR_120F | CMD_GR_1232 | CMD_GR_1233 | CMD_FB_1338 | CMD_BUS_1831 | CMD_BUS_1832
         | CMD_NVD_2409 | CMD_HSHUB82_8203 | CMD_PMGR_A622 | CMD_PMGR_E6_E623 | CMD_PMGR_E6_E633 => {
             status::INVALID_STATE
         }
-        CMD_FIFO_110E | CMD_FIFO_1112 | CMD_FIFO_1116 | CMD_GR_1205 | CMD_GR_1207 | CMD_GR_1208
-        | CMD_GR_1209 | CMD_GR_120E | CMD_GR_1211 | CMD_GR_1215 | CMD_GR_121C | CMD_GR_121D
-        | CMD_GR_121F | CMD_GR_1220 | CMD_GR_1221 | CMD_GR_1222 | CMD_GR_1228 | CMD_GR_122C
-        | CMD_GR_1231 | CMD_GR_1235 | CMD_GR_123B | CMD_FB_133C | CMD_FB_1344 | CMD_FB_1347
-        | CMD_FB_1348 | CMD_FB_1356 | CMD_FB_1358 | CMD_FB_1362 | CMD_MC17_170D | CMD_BUS_1804
-        | CMD_BUS_1805 | CMD_BUS_1812 | CMD_BUS_1815 | CMD_BUS_1816 | CMD_BUS_1818
+        CMD_FIFO_1112 | CMD_FIFO_1116 | CMD_GR_1205 | CMD_GR_1207 | CMD_GR_1208 | CMD_GR_1209
+        | CMD_GR_1211 | CMD_GR_1215 | CMD_GR_121C | CMD_GR_121D | CMD_GR_121F | CMD_GR_1220
+        | CMD_GR_1221 | CMD_GR_1222 | CMD_GR_122C | CMD_GR_1231 | CMD_GR_1235 | CMD_GR_123B
+        | CMD_FB_133C | CMD_FB_1344 | CMD_FB_1347 | CMD_FB_1348 | CMD_FB_1358 | CMD_FB_1362
+        | CMD_MC17_170D | CMD_BUS_1812 | CMD_BUS_1815 | CMD_BUS_1816 | CMD_BUS_1818
         | CMD_BUS_1820 | CMD_BUS_1824 | CMD_BUS_1826 | CMD_BUS_1827 | CMD_BUS_1828
-        | CMD_BUS_182E | CMD_BUS_182F | CMD_BUS_1830 | CMD_PERF20_200B | CMD_PERF20_205B
-        | CMD_PERF20_205D | CMD_PERF20_206F | CMD_PERF20_2092 | CMD_PERF20_2096
-        | CMD_PMGR26_2608 | CMD_PMGR26_2621 | CMD_CE_2A01 | CMD_CE_2A03 | CMD_NVLINK_3028
+        | CMD_BUS_182E | CMD_BUS_182F | CMD_BUS_1830 | CMD_PERF20_200B | CMD_PERF20_2092
+        | CMD_PERF20_2096 | CMD_PMGR26_2621 | CMD_CE_2A01 | CMD_CE_2A03 | CMD_NVLINK_3028
         | CMD_NVLINK_3029 | CMD_NVLINK_3042 | CMD_NVLINK_3043 | CMD_NVLINK_3046
-        | CMD_LPWR31_3124 | CMD_LPWR31_3125 | CMD_FLA_3501 | CMD_FLA_3503 | CMD_BIF3B_3B03
-        | CMD_VGPU_4004 | CMD_VGPU_4005 | CMD_VGPU_4006 | CMD_VGPU_4007 | CMD_VGPU_4009
-        | CMD_VGPU_400C | CMD_VGPU_400E | CMD_VGPU_400F | CMD_PERF_A043 | CMD_PERF_A0AB
-        | CMD_PERF_A0BC | CMD_PERF_A0C5 | CMD_PERF_A0CD | CMD_PERF_A0E6 | CMD_PERF_A0E8
-        | CMD_PMGR_A643 | CMD_PMGR_A644 | CMD_PMGR_A645 | CMD_CTRL_2080A7_A7D7
-        | CMD_CTRL_2080B7_B703 | CMD_PERF_E0_E019 | CMD_PERF_E0_E08A | CMD_PERF_E0_E0E1
-        | CMD_PMGR_E6_E634 | CMD_PMGR_E6_E635 | CMD_PMGR_E6_E639 => status::NOT_SUPPORTED,
-        CMD_FIFO_1104 | CMD_FIFO_1122 | CMD_FB_1328 | CMD_HSHUB3D_3D03 => status::OK,
+        | CMD_LPWR31_3124 | CMD_LPWR31_3125 | CMD_FLA_3501 | CMD_FLA_3503 | CMD_VGPU_4004
+        | CMD_VGPU_4005 | CMD_VGPU_4006 | CMD_VGPU_4007 | CMD_VGPU_4009 | CMD_VGPU_400C
+        | CMD_VGPU_400E | CMD_VGPU_400F | CMD_PERF_A043 | CMD_PERF_A0AB | CMD_PERF_A0BC
+        | CMD_PERF_A0C5 | CMD_PERF_A0CD | CMD_PERF_A0E6 | CMD_PERF_A0E8 | CMD_PMGR_A643
+        | CMD_PMGR_A644 | CMD_PMGR_A645 | CMD_CTRL_2080A7_A7D7 | CMD_CTRL_2080B7_B703
+        | CMD_PERF_E0_E019 | CMD_PERF_E0_E08A | CMD_PERF_E0_E0E1 | CMD_PMGR_E6_E634
+        | CMD_PMGR_E6_E635 | CMD_PMGR_E6_E639 => status::NOT_SUPPORTED,
+        CMD_FIFO_1104 | CMD_FIFO_1122 | CMD_HSHUB3D_3D03 => status::OK,
         _ => return None,
     };
     Some(st)

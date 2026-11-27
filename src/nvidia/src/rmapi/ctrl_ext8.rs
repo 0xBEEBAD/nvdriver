@@ -690,16 +690,42 @@ fn vgpucfg_0118(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
-/// `0xa081011e` / `0xa081011f`: `u32@0 == 0` -> `OK`, else `INVALID_ARGUMENT`.
+/// `0xa081011e` / `0xa081011f`: `u32@0 <= 1` -> `OK`, else `INVALID_ARGUMENT`.
 #[inline(never)]
 fn vgpucfg_check_zero_ok_inv(params: &mut [u8]) -> NvStatus {
     if params.len() < 4 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 0) == 0 {
+    if get_u32(params, 0) <= 1 {
         status::OK
     } else {
         status::INVALID_ARGUMENT
+    }
+}
+
+/// `0xa0810106`: `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `INVALID_STATE`.
+#[inline(never)]
+fn vgpucfg_0106_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_STATE
+    }
+}
+
+/// `0xa0810120` / `0xa0810124`: `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
+#[inline(never)]
+fn vgpucfg_ff_inv_else_unsup(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::NOT_SUPPORTED
     }
 }
 
@@ -722,6 +748,7 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_DBG_0326 => dbg_0326_7(params),
         CMD_DBG_0327 => dbg_0326_7(params),
         CMD_DBG_0408 => dbg_0408(params),
+        CMD_VGPUCFG_0106 => vgpucfg_0106_ms(params),
         CMD_VGPUCFG_0111 | CMD_VGPUCFG_0122 => zero_and_return(params, 4, status::OK),
         CMD_VGPUCFG_0112 => zero_and_return(params, 1, status::OK),
         CMD_VGPUCFG_0117 => vgpucfg_0117(params),
@@ -729,6 +756,7 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_VGPUCFG_011B => vgpucfg_011b(params),
         CMD_VGPUCFG_011D => zero_and_return(params, 1, status::OK),
         CMD_VGPUCFG_011E | CMD_VGPUCFG_011F => vgpucfg_check_zero_ok_inv(params),
+        CMD_VGPUCFG_0120 | CMD_VGPUCFG_0124 => vgpucfg_ff_inv_else_unsup(params),
         CMD_DIAG_0702 => NvStatus(0x2c),
         CMD_VGPUCFG_011A => NvStatus(0x38),
         CMD_GSYNC_0150 | CMD_GSYNC_0151 | CMD_DBG_040B | CMD_DBG_040C => status::INVALID_ARGUMENT,
@@ -768,21 +796,20 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         | CMD_PROF_0204 | CMD_PROF_0205 | CMD_PROF_0206 | CMD_PROF_0207 | CMD_PROF_0208
         | CMD_PROF_0209 | CMD_PROF_0301 | CMD_PROF_0302 | CMD_TSG_0102 | CMD_TSG_0107
         | CMD_TSG_0109 | CMD_TSG_0111 | CMD_TSG_0201 | CMD_TSG_0202 | CMD_VGPUCFG_0102
-        | CMD_VGPUCFG_0103 | CMD_VGPUCFG_0104 | CMD_VGPUCFG_0105 | CMD_VGPUCFG_0106
-        | CMD_VGPUCFG_0113 | CMD_VGPUCFG_0115 | CMD_VGPUCFG_011C | CMD_VGPUCFG_0120
-        | CMD_VGPUCFG_0121 | CMD_VGPUHOST_0102 | CMD_VGPUHOST_0103 | CMD_VGPUHOST_0104
-        | CMD_VGPUHOST_010D | CMD_VGPUHOST_0110 | CMD_VGPUHOST_0111 | CMD_VGPUHOST_0118
-        | CMD_VGPUHOST_0119 | CMD_VGPUHOST_011A | CMD_VGPUHOST_011B | CMD_VGPUHOST_011C
-        | CMD_VGPUHOST_011F | CMD_VGPUHOST_0123 | CMD_VGPUHOST_0124 | CMD_VGPUHOST_0126
-        | CMD_VGPUHOST_0127 | CMD_VGPUHOST_0129 | CMD_VGPUHOST_012A | CMD_VGPUHOST_012B
-        | CMD_VGPUHOST_012C | CMD_VGPUHOST_012D | CMD_VGPUHOST_012E | CMD_VGPUHOST_012F
-        | CMD_VGPUHOST_0130 | CMD_VGPUHOST_0131 | CMD_VGPUHOST_0132 | CMD_VGPUHOST_0133
-        | CMD_VGPUHOST_0136 | CMD_HOSTVGPU_0101 | CMD_HOSTVGPU_0102 | CMD_HOSTVGPU_0103
-        | CMD_HOSTVGPU_0104 | CMD_HOSTVGPU_0105 | CMD_HOSTVGPU_0106 | CMD_HOSTVGPU_0107
-        | CMD_HOSTVGPU_010A | CMD_HOSTVGPU_010B | CMD_HOSTVGPU_010C | CMD_HOSTVGPU_010D
-        | CMD_HOSTVGPU_010E => status::NOT_SUPPORTED,
+        | CMD_VGPUCFG_0103 | CMD_VGPUCFG_0104 | CMD_VGPUCFG_0105 | CMD_VGPUCFG_0113
+        | CMD_VGPUCFG_0115 | CMD_VGPUCFG_011C | CMD_VGPUCFG_0121 | CMD_VGPUHOST_0102
+        | CMD_VGPUHOST_0103 | CMD_VGPUHOST_0104 | CMD_VGPUHOST_010D | CMD_VGPUHOST_0110
+        | CMD_VGPUHOST_0111 | CMD_VGPUHOST_0118 | CMD_VGPUHOST_0119 | CMD_VGPUHOST_011A
+        | CMD_VGPUHOST_011B | CMD_VGPUHOST_011C | CMD_VGPUHOST_011F | CMD_VGPUHOST_0123
+        | CMD_VGPUHOST_0124 | CMD_VGPUHOST_0126 | CMD_VGPUHOST_0127 | CMD_VGPUHOST_0129
+        | CMD_VGPUHOST_012A | CMD_VGPUHOST_012B | CMD_VGPUHOST_012C | CMD_VGPUHOST_012D
+        | CMD_VGPUHOST_012E | CMD_VGPUHOST_012F | CMD_VGPUHOST_0130 | CMD_VGPUHOST_0131
+        | CMD_VGPUHOST_0132 | CMD_VGPUHOST_0133 | CMD_VGPUHOST_0136 | CMD_HOSTVGPU_0101
+        | CMD_HOSTVGPU_0102 | CMD_HOSTVGPU_0103 | CMD_HOSTVGPU_0104 | CMD_HOSTVGPU_0105
+        | CMD_HOSTVGPU_0106 | CMD_HOSTVGPU_0107 | CMD_HOSTVGPU_010A | CMD_HOSTVGPU_010B
+        | CMD_HOSTVGPU_010C | CMD_HOSTVGPU_010D | CMD_HOSTVGPU_010E => status::NOT_SUPPORTED,
         CMD_VGPUCFG_0101 | CMD_VGPUCFG_0109 | CMD_VGPUCFG_0110 | CMD_VGPUCFG_0116
-        | CMD_VGPUCFG_0119 | CMD_VGPUCFG_0124 => status::OBJECT_NOT_FOUND,
+        | CMD_VGPUCFG_0119 => status::OBJECT_NOT_FOUND,
         CMD_SUBBIN_010D | CMD_SUBBIN_010F | CMD_TSG_010A => status::OK,
         _ => return None,
     };

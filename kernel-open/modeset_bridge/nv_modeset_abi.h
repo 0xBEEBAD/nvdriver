@@ -62,4 +62,20 @@ typedef struct {
 
 NV_STATUS nvidia_get_rm_ops(nvidia_modeset_rm_ops_t *rm_ops);
 
+/* Exact rm_kernel_rmapi_op (nv-kernel.o_binary 0x6ed9510) opcodes in 580.178.04. */
+#define NV_RM_KERNEL_OP_FREE              0x00U
+#define NV_RM_KERNEL_OP_ALLOC_MEMORY      0x02U
+#define NV_RM_KERNEL_OP_ALLOC             0x15U
+#define NV_RM_KERNEL_OP_VID_HEAP_CONTROL  0x20U
+#define NV_RM_KERNEL_OP_MAP_MEMORY        0x21U
+#define NV_RM_KERNEL_OP_UNMAP_MEMORY      0x22U
+#define NV_RM_KERNEL_OP_ALLOC_CTX_DMA2    0x27U
+#define NV_RM_KERNEL_OP_MAP_MEMORY_DMA    0x2eU
+#define NV_RM_KERNEL_OP_UNMAP_MEMORY_DMA  0x2fU
+#define NV_RM_KERNEL_OP_BIND_CTX_DMA      0x31U
+#define NV_RM_KERNEL_OP_CONTROL           0x36U
+#define NV_RM_KERNEL_OP_DUP_OBJECT        0x37U
+#define NV_RM_KERNEL_OP_NVOS61            0x3dU
+#define NV_RM_KERNEL_OP_NVOS62            0x3eU
+
 #endif /* _NV_RS_MODESET_ABI_H_ */

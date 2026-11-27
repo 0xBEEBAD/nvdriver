@@ -659,18 +659,173 @@ fn disp_0101(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
+/// `0x00730105` (`_nv025656rm`): validates `head = u32@4 <= 7`, else `INVALID_ARGUMENT`;
+/// writes `u32@12 = 0` and returns `OK`.
+#[inline(never)]
+fn disp_0105(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 4) > 7 {
+        return status::INVALID_ARGUMENT;
+    }
+    put_u32(params, 12, 0);
+    status::OK
+}
+
+/// `0x00730290` (`_nv025481rm`): validates `display_id = u32@4` is a single power-of-2 bit,
+/// else `INVALID_ARGUMENT`; writes `u16@8 = 0x31, u16@10 = 0x31` and 3x256-entry identity LUT, `OK`.
+#[inline(never)]
+fn disp_0290(params: &mut [u8]) -> NvStatus {
+    if params.len() < 1548 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let id = get_u32(params, 4);
+    if id == 0 || (id & (id - 1)) != 0 {
+        return status::INVALID_ARGUMENT;
+    }
+    params[8] = 0x31;
+    params[9] = 0x00;
+    params[10] = 0x31;
+    params[11] = 0x00;
+    let mut i = 0usize;
+    while i < 256 {
+        let v = ((i as u16) << 8).to_le_bytes();
+        let off = 12 + i * 2;
+        params[off] = v[0];
+        params[off + 1] = v[1];
+        params[off + 512] = v[0];
+        params[off + 513] = v[1];
+        params[off + 1024] = v[0];
+        params[off + 1025] = v[1];
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x007302a8` (`_nv025539rm`): `op = params[0]`: `1..=6` -> `OK` (`3` clears `params[0x74]`,
+/// `6` clears `params[0x80]`), else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn disp_02a8(params: &mut [u8]) -> NvStatus {
+    if params.len() < 132 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    match params[0] {
+        1 | 2 | 4 | 5 => status::OK,
+        3 => {
+            params[0x74] = 0;
+            status::OK
+        }
+        6 => {
+            params[0x80] = 0;
+            status::OK
+        }
+        _ => status::INVALID_ARGUMENT,
+    }
+}
+
+/// `0x0073013c` / `0x00730285` (`_nv025447rm` / `_nv025475rm`): validates `u32@4` is a single
+/// power-of-2 bit (`INVALID_ARGUMENT`), then checks `subdev = u32@0 == 0` (`OBJECT_NOT_FOUND`).
+#[inline(never)]
+fn disp_pow2_subdev(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let id = get_u32(params, 4);
+    if id == 0 || (id & (id - 1)) != 0 {
+        return status::INVALID_ARGUMENT;
+    }
+    if get_u32(params, 0) != 0 {
+        status::OBJECT_NOT_FOUND
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x00731367` / `0x0073136c` / `0x0073137e` / `0x0073137f`: validates `u32@4 != 0`
+/// (`INVALID_ARGUMENT`), then `subdev = u32@0 != 0` -> `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn disp_nonzero4_subdev(params: &mut [u8]) -> NvStatus {
+    if params.len() < 8 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 4) == 0 {
+        return status::INVALID_ARGUMENT;
+    }
+    if get_u32(params, 0) != 0 {
+        status::OBJECT_NOT_FOUND
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00730130` / `0x00730245` / `0x00730250` / `0x0073028b` / `0x00731166` /
+/// `0x00731362` / `0x00731372` / `0x0073137d` / `0x00731388`:
+/// `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn disp_ff_inv_else_notfound(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x00730246`: `u32@0 == 0xffffffff` -> `INVALID_PARAM_STRUCT`, else `OBJECT_NOT_FOUND`.
+#[inline(never)]
+fn disp_0246_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_PARAM_STRUCT
+    } else {
+        status::OBJECT_NOT_FOUND
+    }
+}
+
+/// `0x00730130`: `u32@0 == 0` -> `OBJECT_NOT_FOUND`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn disp_0130_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        status::OBJECT_NOT_FOUND
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
 /// Dispatch a Batch-9 Display Common (`0x0073xxxx`) RM control.
 #[inline(never)]
 pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
     let st = match cmd {
         CMD_DISP73_0101 => disp_0101(params),
         CMD_DISP73_0103 => disp_0103(params),
+        CMD_DISP73_0105 => disp_0105(params),
         CMD_DISP73_0111 => disp_0111(params),
+        CMD_DISP73_0130 => disp_0130_ms(params),
+        CMD_DISP73_0245 | CMD_DISP73_0250 | CMD_DISP73_028B | CMD_DISP73_1166 | CMD_DISP73_1362
+        | CMD_DISP73_1372 | CMD_DISP73_137D | CMD_DISP73_1388 => disp_ff_inv_else_notfound(params),
+        CMD_DISP73_0246 => disp_0246_ms(params),
+        CMD_DISP73_0151 | CMD_DISP73_0157 | CMD_DISP73_0402 | CMD_DISP73_170C => {
+            status::NOT_SUPPORTED
+        }
+        CMD_DISP73_013C | CMD_DISP73_0285 => disp_pow2_subdev(params),
         CMD_DISP73_014C | CMD_DISP73_1376 => disp_zero8_invarg(params),
         CMD_DISP73_0281 => disp_0281(params),
+        CMD_DISP73_0290 => disp_0290(params),
         CMD_DISP73_02A7 | CMD_DISP73_02AE => disp_zero4_ok(params),
+        CMD_DISP73_02A8 => disp_02a8(params),
         CMD_DISP73_114A => disp_114a(params),
         CMD_DISP73_1153 => disp_1153(params),
+        CMD_DISP73_1367 | CMD_DISP73_136C | CMD_DISP73_137E | CMD_DISP73_137F => {
+            disp_nonzero4_subdev(params)
+        }
         CMD_DISP73_1602 => disp_1602(params),
         CMD_DISP73_0502 | CMD_DISP73_137B => {
             if params.len() >= 4 && get_u32(params, 0) != 0 {
@@ -680,33 +835,29 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
             }
         }
         CMD_DISP73_0104 | CMD_DISP73_010B | CMD_DISP73_010C | CMD_DISP73_010F | CMD_DISP73_011A
-        | CMD_DISP73_012E | CMD_DISP73_0130 | CMD_DISP73_0137 | CMD_DISP73_0138
-        | CMD_DISP73_0139 | CMD_DISP73_013B | CMD_DISP73_013C | CMD_DISP73_013F
-        | CMD_DISP73_0140 | CMD_DISP73_0141 | CMD_DISP73_0146 | CMD_DISP73_0147
-        | CMD_DISP73_0148 | CMD_DISP73_0149 | CMD_DISP73_0152 | CMD_DISP73_0153
-        | CMD_DISP73_0161 | CMD_DISP73_0211 | CMD_DISP73_0240 | CMD_DISP73_0274
-        | CMD_DISP73_0275 | CMD_DISP73_0278 | CMD_DISP73_0285 | CMD_DISP73_0289
-        | CMD_DISP73_028B | CMD_DISP73_028D | CMD_DISP73_028E | CMD_DISP73_0290
-        | CMD_DISP73_0297 | CMD_DISP73_029C | CMD_DISP73_029E | CMD_DISP73_029F
-        | CMD_DISP73_02A5 | CMD_DISP73_02A8 | CMD_DISP73_0404 | CMD_DISP73_0460
-        | CMD_DISP73_1140 | CMD_DISP73_1141 | CMD_DISP73_1142 | CMD_DISP73_1146
-        | CMD_DISP73_1148 | CMD_DISP73_114B | CMD_DISP73_114C | CMD_DISP73_114E
-        | CMD_DISP73_1150 | CMD_DISP73_1154 | CMD_DISP73_1156 | CMD_DISP73_1157
-        | CMD_DISP73_1160 | CMD_DISP73_1163 | CMD_DISP73_1166 | CMD_DISP73_1169
-        | CMD_DISP73_1173 | CMD_DISP73_1176 | CMD_DISP73_1179 | CMD_DISP73_117A
-        | CMD_DISP73_1341 | CMD_DISP73_1343 | CMD_DISP73_1345 | CMD_DISP73_1346
-        | CMD_DISP73_1347 | CMD_DISP73_1348 | CMD_DISP73_1351 | CMD_DISP73_1352
-        | CMD_DISP73_1354 | CMD_DISP73_1355 | CMD_DISP73_1356 | CMD_DISP73_135A
-        | CMD_DISP73_135B | CMD_DISP73_1360 | CMD_DISP73_1361 | CMD_DISP73_1362
-        | CMD_DISP73_1363 | CMD_DISP73_1366 | CMD_DISP73_1367 | CMD_DISP73_1368
-        | CMD_DISP73_136B | CMD_DISP73_136C | CMD_DISP73_136F | CMD_DISP73_1370
-        | CMD_DISP73_1372 | CMD_DISP73_1373 | CMD_DISP73_1375 | CMD_DISP73_1377
-        | CMD_DISP73_1378 | CMD_DISP73_1379 | CMD_DISP73_137A | CMD_DISP73_137C
-        | CMD_DISP73_137D | CMD_DISP73_137E | CMD_DISP73_137F | CMD_DISP73_1380
-        | CMD_DISP73_1381 | CMD_DISP73_1383 | CMD_DISP73_1384 | CMD_DISP73_1385
-        | CMD_DISP73_1386 | CMD_DISP73_1387 | CMD_DISP73_1388 | CMD_DISP73_1389
-        | CMD_DISP73_138A | CMD_DISP73_138B | CMD_DISP73_138C | CMD_DISP73_138E
-        | CMD_DISP73_170B => status::INVALID_ARGUMENT,
+        | CMD_DISP73_012E | CMD_DISP73_0137 | CMD_DISP73_0138 | CMD_DISP73_0139
+        | CMD_DISP73_013B | CMD_DISP73_013F | CMD_DISP73_0140 | CMD_DISP73_0141
+        | CMD_DISP73_0146 | CMD_DISP73_0147 | CMD_DISP73_0148 | CMD_DISP73_0149
+        | CMD_DISP73_0152 | CMD_DISP73_0153 | CMD_DISP73_0161 | CMD_DISP73_0211
+        | CMD_DISP73_0240 | CMD_DISP73_0274 | CMD_DISP73_0275 | CMD_DISP73_0278
+        | CMD_DISP73_0289 | CMD_DISP73_028D | CMD_DISP73_028E | CMD_DISP73_0297
+        | CMD_DISP73_029C | CMD_DISP73_029E | CMD_DISP73_029F | CMD_DISP73_02A5
+        | CMD_DISP73_0404 | CMD_DISP73_0460 | CMD_DISP73_1140 | CMD_DISP73_1141
+        | CMD_DISP73_1142 | CMD_DISP73_1146 | CMD_DISP73_1148 | CMD_DISP73_114B
+        | CMD_DISP73_114C | CMD_DISP73_114E | CMD_DISP73_1150 | CMD_DISP73_1154
+        | CMD_DISP73_1156 | CMD_DISP73_1157 | CMD_DISP73_1160 | CMD_DISP73_1163
+        | CMD_DISP73_1169 | CMD_DISP73_1173 | CMD_DISP73_1176 | CMD_DISP73_1179
+        | CMD_DISP73_117A | CMD_DISP73_1341 | CMD_DISP73_1343 | CMD_DISP73_1345
+        | CMD_DISP73_1346 | CMD_DISP73_1347 | CMD_DISP73_1348 | CMD_DISP73_1351
+        | CMD_DISP73_1352 | CMD_DISP73_1354 | CMD_DISP73_1355 | CMD_DISP73_1356
+        | CMD_DISP73_135A | CMD_DISP73_135B | CMD_DISP73_1360 | CMD_DISP73_1361
+        | CMD_DISP73_1363 | CMD_DISP73_1366 | CMD_DISP73_1368 | CMD_DISP73_136B
+        | CMD_DISP73_136F | CMD_DISP73_1370 | CMD_DISP73_1373 | CMD_DISP73_1375
+        | CMD_DISP73_1377 | CMD_DISP73_1378 | CMD_DISP73_1379 | CMD_DISP73_137A
+        | CMD_DISP73_137C | CMD_DISP73_1380 | CMD_DISP73_1381 | CMD_DISP73_1383
+        | CMD_DISP73_1384 | CMD_DISP73_1385 | CMD_DISP73_1386 | CMD_DISP73_1387
+        | CMD_DISP73_1389 | CMD_DISP73_138A | CMD_DISP73_138B | CMD_DISP73_138C
+        | CMD_DISP73_138E | CMD_DISP73_170B => status::INVALID_ARGUMENT,
         CMD_DISP73_011D | CMD_DISP73_0135 => status::INVALID_STATE,
         CMD_DISP73_011B | CMD_DISP73_011C | CMD_DISP73_0120 | CMD_DISP73_012D | CMD_DISP73_028F
         | CMD_DISP73_0291 | CMD_DISP73_0292 | CMD_DISP73_02AC | CMD_DISP73_0301
@@ -717,29 +868,26 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_DISP73_012B | CMD_DISP73_0155 | CMD_DISP73_0156 => {
             subdev_then(params, status::INVALID_STATE)
         }
-        CMD_DISP73_0105 => subdev_then(params, status::OK),
         CMD_DISP73_0106 | CMD_DISP73_0107 | CMD_DISP73_0108 | CMD_DISP73_0109 | CMD_DISP73_010D
         | CMD_DISP73_0116 | CMD_DISP73_0117 | CMD_DISP73_0118 | CMD_DISP73_0119
         | CMD_DISP73_011E | CMD_DISP73_0121 | CMD_DISP73_0126 | CMD_DISP73_0127
         | CMD_DISP73_0128 | CMD_DISP73_0129 | CMD_DISP73_012A | CMD_DISP73_012F
         | CMD_DISP73_0132 | CMD_DISP73_0134 | CMD_DISP73_013D | CMD_DISP73_0142
         | CMD_DISP73_0143 | CMD_DISP73_0144 | CMD_DISP73_0145 | CMD_DISP73_014D
-        | CMD_DISP73_0151 | CMD_DISP73_0154 | CMD_DISP73_0157 | CMD_DISP73_0159
-        | CMD_DISP73_0160 | CMD_DISP73_0243 | CMD_DISP73_0245 | CMD_DISP73_0246
-        | CMD_DISP73_0250 | CMD_DISP73_0260 | CMD_DISP73_0273 | CMD_DISP73_0280
-        | CMD_DISP73_0282 | CMD_DISP73_0288 | CMD_DISP73_028A | CMD_DISP73_0293
-        | CMD_DISP73_0295 | CMD_DISP73_0299 | CMD_DISP73_029A | CMD_DISP73_029B
-        | CMD_DISP73_029D | CMD_DISP73_02A1 | CMD_DISP73_02A2 | CMD_DISP73_02A6
-        | CMD_DISP73_02A9 | CMD_DISP73_02AA | CMD_DISP73_02AB | CMD_DISP73_02AD
-        | CMD_DISP73_02B0 | CMD_DISP73_02B1 | CMD_DISP73_0402 | CMD_DISP73_1144
-        | CMD_DISP73_1152 | CMD_DISP73_1155 | CMD_DISP73_1158 | CMD_DISP73_1159
-        | CMD_DISP73_1161 | CMD_DISP73_1162 | CMD_DISP73_1164 | CMD_DISP73_1165
-        | CMD_DISP73_1167 | CMD_DISP73_1168 | CMD_DISP73_1170 | CMD_DISP73_1171
-        | CMD_DISP73_1172 | CMD_DISP73_1174 | CMD_DISP73_1175 | CMD_DISP73_1177
-        | CMD_DISP73_1178 | CMD_DISP73_1180 | CMD_DISP73_1359 | CMD_DISP73_1365
-        | CMD_DISP73_1369 | CMD_DISP73_1701 | CMD_DISP73_1702 | CMD_DISP73_1703
-        | CMD_DISP73_1704 | CMD_DISP73_1705 | CMD_DISP73_1707 | CMD_DISP73_1708
-        | CMD_DISP73_1709 | CMD_DISP73_170A | CMD_DISP73_170C => {
+        | CMD_DISP73_0154 | CMD_DISP73_0159 | CMD_DISP73_0160 | CMD_DISP73_0243
+        | CMD_DISP73_0260 | CMD_DISP73_0273 | CMD_DISP73_0280 | CMD_DISP73_0282
+        | CMD_DISP73_0288 | CMD_DISP73_028A | CMD_DISP73_0293 | CMD_DISP73_0295
+        | CMD_DISP73_0299 | CMD_DISP73_029A | CMD_DISP73_029B | CMD_DISP73_029D
+        | CMD_DISP73_02A1 | CMD_DISP73_02A2 | CMD_DISP73_02A6 | CMD_DISP73_02A9
+        | CMD_DISP73_02AA | CMD_DISP73_02AB | CMD_DISP73_02AD | CMD_DISP73_02B0
+        | CMD_DISP73_02B1 | CMD_DISP73_1144 | CMD_DISP73_1152 | CMD_DISP73_1155
+        | CMD_DISP73_1158 | CMD_DISP73_1159 | CMD_DISP73_1161 | CMD_DISP73_1162
+        | CMD_DISP73_1164 | CMD_DISP73_1165 | CMD_DISP73_1167 | CMD_DISP73_1168
+        | CMD_DISP73_1170 | CMD_DISP73_1171 | CMD_DISP73_1172 | CMD_DISP73_1174
+        | CMD_DISP73_1175 | CMD_DISP73_1177 | CMD_DISP73_1178 | CMD_DISP73_1180
+        | CMD_DISP73_1359 | CMD_DISP73_1365 | CMD_DISP73_1369 | CMD_DISP73_1701
+        | CMD_DISP73_1702 | CMD_DISP73_1703 | CMD_DISP73_1704 | CMD_DISP73_1705
+        | CMD_DISP73_1707 | CMD_DISP73_1708 | CMD_DISP73_1709 | CMD_DISP73_170A => {
             subdev_then(params, status::NOT_SUPPORTED)
         }
         CMD_DISP73_0102 | CMD_DISP73_010A | CMD_DISP73_0115 | CMD_DISP73_012C | CMD_DISP73_0131

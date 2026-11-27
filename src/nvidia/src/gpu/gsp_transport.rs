@@ -7,13 +7,15 @@
 
 use crate::gpu::chip_arch::{ArchFamily, BootId, ChipProfile};
 use crate::gpu::gsp_boot::{
-    calculate_wpr_heap_size, init_wpr_meta_gb10b, init_wpr_meta_gh100, init_wpr_meta_tu102,
-    Gh100WprInputs, GspFirmwareChipFamily, GspFwWprMeta, GspRadix3Layout, Tu102WprInputs,
+    bootstrap_riscv_os_early, calculate_wpr_heap_size, init_wpr_meta_gb10b, init_wpr_meta_gh100,
+    init_wpr_meta_tu102, Gh100WprInputs, GspBootstrapClass, GspFirmwareChipFamily, GspFwWprMeta,
+    GspRadix3Layout, GspRiscvBootstrapArgs, Tu102WprInputs,
 };
 use crate::gpu::gsp_image::{GspFirmware, EXPECTED_FW_VERSION};
 use crate::gpu::gsp_rpc::{
-    cmdq_head_reg, event, func, msgq_head_reg, pack_message, unpack_message, BootPhase, Error,
-    RpcHeader, MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES, NV_PGSP_CMDQ_TAIL_0, NV_PGSP_MSGQ_TAIL_0,
+    cmdq_head_reg, event, func, msgq_head_reg, pack_message, unpack_message, BootPhase,
+    ContinuationAssembler, ContinuationSplitter, Error, GspPostNocatRecord, RpcHeader,
+    MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES, NV_PGSP_CMDQ_TAIL_0, NV_PGSP_MSGQ_TAIL_0,
     NV_PGSP_QUEUE_HEAD_0, RPC_HEADER_BYTES,
 };
 use crate::gpu::gsp_sequencer::{execute_rpc_sequencer, SequencerHost};
@@ -225,6 +227,121 @@ pub fn recv_rpc(
     Ok(Some((seq, rpc, payload_len)))
 }
 
+/// Sends an arbitrarily large RPC payload by automatically fragmenting across a primary packet
+/// and zero or more `CONTINUATION_RECORD` (`0x47`) packets, matching `_nv013893rm` `[A]`.
+///
+/// Returns `(first_sequence, packets_sent)`.
+#[allow(clippy::too_many_arguments)]
+pub fn send_rpc_fragmented(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    cmdq_ring: &mut [u8],
+    scratch: &mut [u8],
+    function: u32,
+    payload: &[u8],
+    gfid: u32,
+    max_rpc_bytes: usize,
+) -> Result<(u32, u32), NvStatus> {
+    let start_seq = indices.next_seq;
+    let mut splitter = ContinuationSplitter::new(function, payload, start_seq, gfid, max_rpc_bytes)
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    let mut packets = 0u32;
+    while let Some((hdr, chunk)) = splitter.next_chunk() {
+        let _ = send_rpc(
+            io,
+            indices,
+            queue_id,
+            cmdq_ring,
+            scratch,
+            hdr.function,
+            chunk,
+            gfid,
+        )?;
+        packets += 1;
+    }
+    Ok((start_seq, packets))
+}
+
+/// Receives and reassembles a primary RPC response followed by zero or more
+/// `CONTINUATION_RECORD` (`0x47`) packets into `out_payload`, matching `_nv013893rm` `[A]`.
+#[allow(clippy::too_many_arguments)]
+pub fn recv_rpc_reassembled(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    msgq_ring: &[u8],
+    scratch: &mut [u8],
+    expected_func: u32,
+    start_seq: u32,
+    out_payload: &mut [u8],
+) -> Result<(NvStatus, usize), NvStatus> {
+    let mut asm = ContinuationAssembler::new(expected_func, start_seq, out_payload.len());
+    while !asm.is_complete() {
+        let Some((_, rpc, plen)) = recv_rpc(io, indices, queue_id, msgq_ring, scratch)? else {
+            return Err(NvStatus(0x65)); // NV_ERR_TIMEOUT
+        };
+        let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+        asm.push(&rpc, &scratch[pstart..pstart + plen], out_payload)
+            .map_err(|_| NvStatus(0x25))?;
+    }
+    Ok((asm.primary_status(), asm.received_bytes()))
+}
+
+/// Result of [`wait_for_rm_init_done`] (`_nv041450rm`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InitDoneSummary {
+    pub sequencer_cmds_executed: u32,
+    pub nocat_records_seen: u32,
+    pub last_nocat: Option<GspPostNocatRecord>,
+}
+
+/// Polls the GSP status queue for `GSP_INIT_DONE` (`0x1001`) matching `_nv041450rm`
+/// (`kgspWaitForRmInitDone` `[A]`), dispatching any intervening `GSP_RUN_CPU_SEQUENCER` (`0x1002`)
+/// and decoding any `GSP_POST_NOCAT_RECORD` (`0x1020`) events.
+#[inline(never)]
+pub fn wait_for_rm_init_done<H: SequencerHost>(
+    host: &mut H,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    msgq_ring: &[u8],
+    scratch: &mut [u8],
+    max_polls: u32,
+) -> Result<InitDoneSummary, NvStatus> {
+    let mut sequencer_cmds_executed = 0u32;
+    let mut nocat_records_seen = 0u32;
+    let mut last_nocat = None;
+    let polls = max_polls.max(1);
+    for _ in 0..polls {
+        match recv_rpc(host, indices, queue_id, msgq_ring, scratch)? {
+            Some((_, rpc, plen)) => {
+                let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+                if rpc.function == event::GSP_RUN_CPU_SEQUENCER {
+                    let ran =
+                        dispatch_sequencer_event(host, &rpc, &scratch[pstart..pstart + plen])?;
+                    sequencer_cmds_executed = sequencer_cmds_executed.saturating_add(ran);
+                } else if rpc.function == event::GSP_POST_NOCAT_RECORD {
+                    if let Ok(rec) = GspPostNocatRecord::decode(&scratch[pstart..pstart + plen]) {
+                        last_nocat = Some(rec);
+                    }
+                    nocat_records_seen = nocat_records_seen.saturating_add(1);
+                } else if rpc.function == event::GSP_INIT_DONE {
+                    if rpc.rpc_result != 0 {
+                        return Err(NvStatus(rpc.rpc_result));
+                    }
+                    return Ok(InitDoneSummary {
+                        sequencer_cmds_executed,
+                        nocat_records_seen,
+                        last_nocat,
+                    });
+                }
+            }
+            None => host.delay_us(10),
+        }
+    }
+    Err(NvStatus(0x65)) // NV_ERR_TIMEOUT
+}
+
 /// Dispatches an inbound `GSP_RUN_CPU_SEQUENCER` (`0x1002`) payload (`0x28`-byte
 /// `rpc_run_cpu_sequencer_v17_00` header followed by packed `gsp_sequencer` command stream,
 /// matching `_nv041260rm`) against `host`.
@@ -393,11 +510,24 @@ pub fn execute_gsp_boot<H: SequencerHost>(
     }
     let mut indices = RingIndices::new(cfg.ring_pages);
 
-    // 1. Reset CPU-owned queue pointers and publish WPR2 metadata DMA address via Falcon mailboxes.
+    // 1. Reset CPU-owned queue pointers and execute architecture-exact RISC-V early bootstrap
+    //    (TU10x/GA100 & GA10x/AD10x: MAILBOX0/1 + FALCON_OS; GH100/GB10x/GB20x: MAILBOX0/1 + BCR + CPUCTL).
     host.write32(NV_PGSP_QUEUE_HEAD_0, 0)?;
     host.write32(NV_PGSP_MSGQ_TAIL_0, 0)?;
-    host.write32(NV_PGSP_FALCON_MAILBOX0, cfg.wpr_meta_dma as u32)?;
-    host.write32(NV_PGSP_FALCON_MAILBOX1, (cfg.wpr_meta_dma >> 32) as u32)?;
+    let boot_class =
+        GspBootstrapClass::from_fw_family(plan.fw_family).ok_or(NvStatus::NOT_SUPPORTED)?;
+    let boot_args = GspRiscvBootstrapArgs {
+        class: boot_class,
+        wpr_meta_dma: cfg.wpr_meta_dma,
+        libos_args_dma: cfg.wpr_meta_dma,
+        bootloader_dma: cfg.bootloader_dma,
+        bootloader_code_offset: 0,
+        bootloader_data_offset: 0,
+        bootloader_manifest_offset: 0,
+        os_version: 0,
+        cc_scratch_val: 0,
+    };
+    bootstrap_riscv_os_early(host, &boot_args)?;
 
     // 2. Enqueue initial boot RPCs before GSP-RM completes early init.
     let sys_info = [0u8; 16];
@@ -423,27 +553,19 @@ pub fn execute_gsp_boot<H: SequencerHost>(
         0,
     )?;
 
-    // 3. Poll status queue for GSP_RUN_CPU_SEQUENCER (0x1002) and GSP_INIT_DONE (0x1001).
-    let mut sequencer_cmds_executed = 0u32;
-    let mut init_done_received = false;
-    let max_polls = cfg.max_poll_iters.max(1);
-    for _ in 0..max_polls {
-        match recv_rpc(host, &mut indices, PRIMARY_QUEUE_ID, msgq_ring, scratch)? {
-            Some((_, rpc, plen)) => {
-                if rpc.function == event::GSP_RUN_CPU_SEQUENCER {
-                    let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
-                    let ran =
-                        dispatch_sequencer_event(host, &rpc, &scratch[pstart..pstart + plen])?;
-                    sequencer_cmds_executed = sequencer_cmds_executed.saturating_add(ran);
-                } else if rpc.function == event::GSP_INIT_DONE {
-                    init_done_received = true;
-                    break;
-                }
-            }
-            None => host.delay_us(10),
-        }
-    }
-    if !init_done_received || indices.phase != BootPhase::InitDoneReceived {
+    // 3. Poll status queue via `wait_for_rm_init_done` (`_nv041450rm`) for
+    //    `GSP_RUN_CPU_SEQUENCER` (`0x1002`), `GSP_POST_NOCAT_RECORD` (`0x1020`), and `GSP_INIT_DONE` (`0x1001`).
+    let summary = wait_for_rm_init_done(
+        host,
+        &mut indices,
+        PRIMARY_QUEUE_ID,
+        msgq_ring,
+        scratch,
+        cfg.max_poll_iters,
+    )?;
+    let sequencer_cmds_executed = summary.sequencer_cmds_executed;
+    let init_done_received = true;
+    if indices.phase != BootPhase::InitDoneReceived {
         return Err(NvStatus(0x65)); // NV_ERR_TIMEOUT
     }
 
@@ -1056,5 +1178,99 @@ mod tests {
             Err(NvStatus(0x65))
         );
         assert!(io.delays >= 40);
+    }
+
+    #[test]
+    fn fragmented_continuation_record_and_nocat_event_over_ring_transport() {
+        const RING_PAGES: u32 = 8;
+        let mut io = MockGspBar0::new();
+        let mut cmdq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut msgq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut scratch = vec![0u8; 2 * MSG_PAGE_BYTES];
+        let mut idx = RingIndices::new(RING_PAGES);
+        let mut gsp_msg_head = 0u32;
+
+        // Send a 300-byte SET_REGISTRY payload fragmented with max_rpc_bytes=0x80 (4 packets).
+        let mut big_payload = [0u8; 300];
+        for (i, b) in big_payload.iter_mut().enumerate() {
+            *b = (i as u8).wrapping_mul(13).wrapping_add(7);
+        }
+        let (first_seq, pkts) = send_rpc_fragmented(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::SET_REGISTRY,
+            &big_payload,
+            0,
+            0x80,
+        )
+        .unwrap();
+        assert_eq!(first_seq, 0);
+        assert_eq!(pkts, 4);
+        assert_eq!(idx.tx_head, 4);
+
+        // Push fragmented response (primary + 3 CONTINUATION_RECORDs) into msgq and reassemble.
+        let mut split =
+            ContinuationSplitter::new(func::SET_REGISTRY, &big_payload, first_seq, 0, 0x80)
+                .unwrap();
+        while let Some((hdr, chunk)) = split.next_chunk() {
+            push_gsp_to_cpu(
+                &mut io,
+                &mut msgq,
+                RING_PAGES,
+                &mut gsp_msg_head,
+                hdr.sequence,
+                hdr.function,
+                0,
+                chunk,
+            );
+        }
+        let mut reassembled = [0u8; 300];
+        let (st, n) = recv_rpc_reassembled(
+            &mut io,
+            &mut idx,
+            0,
+            &msgq,
+            &mut scratch,
+            func::SET_REGISTRY,
+            first_seq,
+            &mut reassembled,
+        )
+        .unwrap();
+        assert_eq!(st, NvStatus::OK);
+        assert_eq!(n, 300);
+        assert_eq!(reassembled, big_payload);
+
+        // Test wait_for_rm_init_done with intervening GSP_POST_NOCAT_RECORD (0x1020)
+        let mut nocat = [0u8; crate::gpu::gsp_rpc::GSP_POST_NOCAT_RECORD_MIN_BYTES];
+        nocat[0x08..0x10].copy_from_slice(&0x1234_5678u64.to_le_bytes());
+        nocat[0x10] = 4;
+        nocat[0x14..0x18].copy_from_slice(&0x55u32.to_le_bytes());
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            4,
+            event::GSP_POST_NOCAT_RECORD,
+            0,
+            &nocat,
+        );
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            5,
+            event::GSP_INIT_DONE,
+            0,
+            &[],
+        );
+        let summary = wait_for_rm_init_done(&mut io, &mut idx, 0, &msgq, &mut scratch, 8).unwrap();
+        assert_eq!(summary.nocat_records_seen, 1);
+        assert_eq!(summary.last_nocat.unwrap().timestamp, 0x1234_5678);
+        assert_eq!(summary.last_nocat.unwrap().error_code, 0x55);
     }
 }

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Additional REA-derived RM control handlers (Batch 3: Device `0x0080xxxx` and
 //! Subdevice `0x2080xxxx`) matching NVIDIA 580.178.04 (`nv-kernel.o_binary`) on GV100.
 //!
@@ -383,14 +384,18 @@ fn gpu_013b(params: &mut [u8]) -> NvStatus {
     }
 }
 
-/// `0x20800147` (`_nv057798rm`): clears `u32@12 = 0`, returns `INVALID_ARGUMENT` on GV100.
+/// `0x20800147` (`_nv057798rm`): clears `u32@12 = 0`; `u32@0 == 1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
 #[inline(never)]
 fn gpu_0147(params: &mut [u8]) -> NvStatus {
     if params.len() < 16 {
         return status::INVALID_PARAM_STRUCT;
     }
     put_u32(params, 12, 0);
-    status::INVALID_ARGUMENT
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
 }
 
 /// `0x2080014d` (`_nv057820rm`): `u32@0 in 1..=5` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
@@ -600,18 +605,255 @@ fn nvlink_3039(params: &mut [u8]) -> NvStatus {
     status::OK
 }
 
-/// `0x2080303e` (`_nv058341rm`): `u32@0 >= 0x2000` -> `INVALID_ARGUMENT`;
-/// else `u32@4 == u32::MAX` -> `OK`, else `NOT_SUPPORTED`.
+/// `0x2080303e` (`_nv058341rm`): `u32@4 == u32::MAX` -> `OK`;
+/// else `u32@0 >= 0x2000` -> `INVALID_ARGUMENT`, else `NOT_SUPPORTED`.
 #[inline(never)]
 fn nvlink_set_303e(params: &mut [u8]) -> NvStatus {
     if params.len() < 8 {
         return status::INVALID_PARAM_STRUCT;
     }
-    if get_u32(params, 0) >= 0x2000 {
+    if get_u32(params, 4) == u32::MAX {
+        status::OK
+    } else if get_u32(params, 0) >= 0x2000 {
         status::INVALID_ARGUMENT
-    } else if get_u32(params, 4) == u32::MAX {
+    } else {
+        status::NOT_SUPPORTED
+    }
+}
+
+/// `0x00800102` (`_nv022144rm`): `u32@0 == 1` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn dev_bif_0102(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x00801110` (`_nv022238rm`): `count = u32@0`: `1..=0x3a` -> `INVALID_STATE`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn dev_gr_1110(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0);
+    if count == 0 || count > 0x3a {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_STATE
+    }
+}
+
+/// `0x20800123` (`_nv057801rm`): `u64@8 == 0` -> `u32@0 = 16; OK`; `u32@0 == 0 || u32@0 > 64`
+/// -> `INVALID_ARGUMENT`; else `INVALID_POINTER`.
+#[inline(never)]
+fn gpu_0123_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u64(params, 8) == 0 {
+        put_u32(params, 0, 16);
         status::OK
     } else {
+        let cnt = get_u32(params, 0);
+        if cnt == 0 || cnt > 64 {
+            status::INVALID_ARGUMENT
+        } else {
+            status::INVALID_POINTER
+        }
+    }
+}
+
+/// `0x20800124` (`_nv057795rm`): `u32@0 == 0 || u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`,
+/// else `INVALID_POINTER`.
+#[inline(never)]
+fn gpu_0124_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let eng = get_u32(params, 0);
+    if eng == 0 || eng == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x2080016e` (`_nv057827rm`): `u64@8 == 0` -> `u32@0 = 0; OK`; `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`;
+/// else `INVALID_POINTER`.
+#[inline(never)]
+fn gpu_016e_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u64(params, 8) == 0 {
+        put_u32(params, 0, 0);
+        status::OK
+    } else if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x20800182` (`_nv057787rm`): `count = u32@0`: `1..=32` -> zeroes `u32@(8 + i*16)`, `OK`;
+/// else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn gpu_0182_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 564 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0) as usize;
+    if count == 0 || count > 32 {
+        return status::INVALID_ARGUMENT;
+    }
+    let mut i = 0;
+    while i < count {
+        put_u32(params, 8 + i * 16, 0);
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x2080018e` (`_nv057837rm`): `count = u32@0`: `1..=200` -> marks each entry status `0x1f`
+/// and tail `0xffffffff, 0xffffffff`, returns `OK`; else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn gpu_018e_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 14408 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let count = get_u32(params, 0) as usize;
+    if count == 0 || count > 200 {
+        return status::INVALID_ARGUMENT;
+    }
+    let mut i = 0;
+    while i < count {
+        let base = i * 72;
+        put_u32(params, base + 72, 0xffff_ffff);
+        put_u32(params, base + 76, 0xffff_ffff);
+        if get_u32(params, base + 12) == 0 {
+            zero_slice(&mut params[base + 24..base + 72]);
+        }
+        put_u32(params, base + 16, 0x1f);
+        i += 1;
+    }
+    status::OK
+}
+
+/// `0x20800194`: `u32@0 == 0` -> `NOT_SUPPORTED`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn gpu_0194_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        status::NOT_SUPPORTED
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20800610` (`_nv057965rm`): `u32@0 == 0 && u32@4 == 0` -> `UNKNOWN_ESCAPE`,
+/// `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `STATE_IN_USE`.
+#[inline(never)]
+fn gpio_0610_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 40 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let w0 = get_u32(params, 0);
+    let w1 = get_u32(params, 4);
+    if w0 == 0 && w1 == 0 {
+        status::UNKNOWN_ESCAPE
+    } else if w0 == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        status::STATE_IN_USE
+    }
+}
+
+/// `0x20800906` (`_nv057507rm`): `u32@0 == 0` -> `u32@0 = 1; OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn cipher_0906_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0 {
+        put_u32(params, 0, 1);
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20801336` (`_nv057650rm`): `u64@8 == 0` -> `OK`, else `INVALID_POINTER`.
+#[inline(never)]
+fn fb_1336_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u64(params, 8) == 0 {
+        status::OK
+    } else {
+        status::INVALID_POINTER
+    }
+}
+
+/// `0x20802801` (`_nv058212rm`): `u32@0 == 1` -> `NOT_SUPPORTED`, else `OK`.
+#[inline(never)]
+fn lpwr_2801_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::NOT_SUPPORTED
+    } else {
+        status::OK
+    }
+}
+
+/// `0x20803011` (`_nv058265rm`): `u32@0 == 0xffffffff` -> `INVALID_ARGUMENT`, else `BUFFER_TOO_SMALL (0x2)`.
+#[inline(never)]
+fn nvlink_3011_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 16 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 0xffff_ffff {
+        status::INVALID_ARGUMENT
+    } else {
+        NvStatus(0x2)
+    }
+}
+
+/// `0x20803050` / `0x20803051` / `0x20803081` / `0x20803082`: `u32@0 <= 1` -> `OK`, else `INVALID_ARGUMENT`.
+#[inline(never)]
+fn nvlink_le1_ok_inv(params: &mut [u8]) -> NvStatus {
+    if params.len() < 4 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) <= 1 {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
+}
+
+/// `0x20803b01` / `0x20803b02`: `u32@0 == 1` -> `OK`; `u32@0x108 > 0x20` -> `INVALID_ARGUMENT`;
+/// else writes `u32@0x104 = 0x56` and returns `NOT_SUPPORTED`.
+#[inline(never)]
+fn bif_3b01_3b02_ms(params: &mut [u8]) -> NvStatus {
+    if params.len() < 268 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    if get_u32(params, 0) == 1 {
+        status::OK
+    } else if get_u32(params, 0x108) > 0x20 {
+        status::INVALID_ARGUMENT
+    } else {
+        put_u32(params, 0x104, 0x56);
         status::NOT_SUPPORTED
     }
 }
@@ -700,19 +942,29 @@ fn nvlink_check_zero_ok_inv(params: &mut [u8]) -> NvStatus {
 #[inline(never)]
 pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
     let st = match cmd {
-        CMD_BIF3B_3B01 => bif_3b01(params),
-        CMD_BIF3B_3B02 => bif_3b02(params),
+        CMD_BIF3B_3B01 | CMD_BIF3B_3B02 => bif_3b01_3b02_ms(params),
         CMD_CE_2A12 => ce_2a12(params),
+        CMD_DEV_BIF_0102 => dev_bif_0102(params),
+        CMD_DEV_GR_1110 => dev_gr_1110(params),
         CMD_DEV_OS_1E01 => dev_os_1e01(params),
         CMD_DMA_2503 => dma_check_count_2503(params),
-        CMD_GPU_0123 => gpu_0123(params),
+        CMD_GPU_0123 => gpu_0123_ms(params),
+        CMD_GPU_0124 => gpu_0124_ms(params),
         CMD_GPU_013B => gpu_013b(params),
         CMD_GPU_0147 => gpu_0147(params),
         CMD_GPU_014D => gpu_014d(params),
         CMD_GPU_0162 => gpu_0162(params),
+        CMD_GPU_016E => gpu_016e_ms(params),
+        CMD_GPU_0182 => gpu_0182_ms(params),
         CMD_GPU_018C => gpu_018c(params),
-        CMD_GPU_0194 | CMD_FB_133B => gpu_check_zero_off0_unsup(params),
+        CMD_GPU_018E => gpu_018e_ms(params),
+        CMD_GPU_0194 => gpu_0194_ms(params),
+        CMD_FB_133B => gpu_check_zero_off0_unsup(params),
         CMD_GPU_0112 => gpu_lpwr_0112(params),
+        CMD_GPIO_0610 => gpio_0610_ms(params),
+        CMD_CIPHER_0906 => cipher_0906_ms(params),
+        CMD_FB_1336 => fb_1336_ms(params),
+        CMD_LPWR_2801 => lpwr_2801_ms(params),
         CMD_INTERNAL_0A42 => internal_0a42(params),
         CMD_INTERNAL_0ADC => internal_0adc(params),
         CMD_INTERNAL_0AB3 => internal_ab3_check9(params),
@@ -722,43 +974,41 @@ pub fn dispatch(cmd: u32, params: &mut [u8]) -> Option<NvStatus> {
         CMD_PMGR26_2609 => pmgr_2609(params),
         CMD_NVLINK_3003 => nvlink_3003(params),
         CMD_NVLINK_3010 => zero_and_return(params, 84, status::OK),
-        CMD_NVLINK_3004 | CMD_NVLINK_3005 | CMD_NVLINK_3015 | CMD_NVLINK_3050 | CMD_NVLINK_3051
-        | CMD_NVLINK_3081 | CMD_NVLINK_3082 => nvlink_check_zero_ok_inv(params),
+        CMD_NVLINK_3011 => nvlink_3011_ms(params),
+        CMD_NVLINK_3004 | CMD_NVLINK_3005 | CMD_NVLINK_3015 => nvlink_check_zero_ok_inv(params),
+        CMD_NVLINK_3050 | CMD_NVLINK_3051 | CMD_NVLINK_3081 | CMD_NVLINK_3082 => {
+            nvlink_le1_ok_inv(params)
+        }
         CMD_NVLINK_3039 => nvlink_3039(params),
         CMD_NVLINK_303E => nvlink_set_303e(params),
         CMD_GPU_015B => zero_byte0_ok(params),
-        CMD_GPU_016E | CMD_GPU_019B | CMD_GPU_01AF => zero_u32_0_ok(params),
+        CMD_GPU_019B | CMD_GPU_01AF => zero_u32_0_ok(params),
         CMD_FB_1320 => zero_u32_0_unsup(params),
         CMD_INTERNAL_0AAF => zero_and_return(params, 3, status::OK),
-        CMD_CIPHER_0906 | CMD_FB_1357 => zero_and_return(params, 4, status::NOT_SUPPORTED),
+        CMD_FB_1357 => zero_and_return(params, 4, status::NOT_SUPPORTED),
         CMD_GPU_01B0 => zero_and_return(params, 1284, status::OK),
         CMD_GPU_017C => zero_and_return(params, 13316, status::OK),
         CMD_CE_2A08 | CMD_CE_2A09 | CMD_CE_2A0E | CMD_CE_2A0F => status::INSUFFICIENT_RESOURCES,
-        CMD_DEV_BIF_0102 | CMD_DEV_GR_1102 | CMD_DEV_FB_1301 | CMD_DEV_HOST_1401
-        | CMD_DEV_FIFO_1701 | CMD_GPU_0124 | CMD_GPU_013D | CMD_GPU_0182 | CMD_GPU_018E
-        | CMD_GPIO_0620 | CMD_INTERNAL_0A1D | CMD_INTERNAL_0A4E | CMD_INTERNAL_0A64
-        | CMD_INTERNAL_0ACD | CMD_INTERNAL_0AD9 | CMD_RC_2204 | CMD_CE_2A02 | CMD_CE_2A07
-        | CMD_CE_2A0C | CMD_FIFO_3101 | CMD_FIFO_3118 | CMD_HSHUB_3D01 | CMD_HSHUB_3D02 => {
-            status::INVALID_ARGUMENT
-        }
+        CMD_DEV_GR_1102 | CMD_DEV_FB_1301 | CMD_DEV_HOST_1401 | CMD_DEV_FIFO_1701
+        | CMD_GPU_013D | CMD_GPIO_0620 | CMD_INTERNAL_0A1D | CMD_INTERNAL_0A4E
+        | CMD_INTERNAL_0A64 | CMD_INTERNAL_0ACD | CMD_INTERNAL_0AD9 | CMD_RC_2204 | CMD_CE_2A02
+        | CMD_CE_2A07 | CMD_CE_2A0C | CMD_FIFO_3101 | CMD_FIFO_3118 | CMD_HSHUB_3D01
+        | CMD_HSHUB_3D02 => status::INVALID_ARGUMENT,
         CMD_GR_1124 => status::INVALID_PARAMETER,
         CMD_INTERNAL_0ACE | CMD_INTERNAL_0ACF => status::INVALID_POINTER,
         CMD_INTERNAL_0A1B | CMD_INTERNAL_0A79 | CMD_INTERNAL_0A88 | CMD_INTERNAL_0A8A
         | CMD_INTERNAL_0A8B | CMD_INTERNAL_0A8C | CMD_INTERNAL_0A8D | CMD_GR_1123
         | CMD_GR12_1213 | CMD_GR12_121E | CMD_GR12_122D | CMD_GR12_1230 | CMD_GR12_1239
         | CMD_GR12_123C | CMD_GR12_123D => status::INVALID_STATE,
-        CMD_DEV_GR_1110 | CMD_DEV_CIPHER_1204 | CMD_DEV_DMA_1815 | CMD_GPU_0149 | CMD_GPU_0164
-        | CMD_GPU_0185 | CMD_GPU_0186 | CMD_GPU_0187 | CMD_GPU_0191 | CMD_GPU_0197
-        | CMD_I2C_0522 | CMD_GPIO_0610 | CMD_INTERNAL_0A76 | CMD_INTERNAL_0A77
-        | CMD_INTERNAL_0AA3 | CMD_INTERNAL_0AA5 | CMD_INTERNAL_0AA8 | CMD_INTERNAL_0AAA
-        | CMD_INTERNAL_0AE1 | CMD_INTERNAL_0AE2 | CMD_INTERNAL_0AED | CMD_GR_1118
-        | CMD_GR12_1206 | CMD_FB_1336 | CMD_BUS_1825 | CMD_NVD_2300 | CMD_NVD_2301
-        | CMD_NVD_2302 | CMD_NVD_2303 | CMD_LPWR_2801 | CMD_NVLINK_3009 | CMD_NVLINK_3011
-        | CMD_NVLINK_3018 | CMD_NVLINK_303C | CMD_NVLINK_303D | CMD_NVLINK_3052 | CMD_FIFO_3120
-        | CMD_FIFO_3122 | CMD_FIFO_3123 | CMD_FIFO_3126 | CMD_FIFO_3127 | CMD_FIFO_3128
-        | CMD_FIFO_3129 | CMD_FIFO_3130 | CMD_ECC_3402 | CMD_ECC_3406 | CMD_NVJPG_3504 => {
-            status::NOT_SUPPORTED
-        }
+        CMD_DEV_CIPHER_1204 | CMD_DEV_DMA_1815 | CMD_GPU_0149 | CMD_GPU_0164 | CMD_GPU_0185
+        | CMD_GPU_0186 | CMD_GPU_0187 | CMD_GPU_0191 | CMD_GPU_0197 | CMD_I2C_0522
+        | CMD_INTERNAL_0A76 | CMD_INTERNAL_0A77 | CMD_INTERNAL_0AA3 | CMD_INTERNAL_0AA5
+        | CMD_INTERNAL_0AA8 | CMD_INTERNAL_0AAA | CMD_INTERNAL_0AE1 | CMD_INTERNAL_0AE2
+        | CMD_INTERNAL_0AED | CMD_GR_1118 | CMD_GR12_1206 | CMD_BUS_1825 | CMD_NVD_2300
+        | CMD_NVD_2301 | CMD_NVD_2302 | CMD_NVD_2303 | CMD_NVLINK_3009 | CMD_NVLINK_3018
+        | CMD_NVLINK_303C | CMD_NVLINK_303D | CMD_NVLINK_3052 | CMD_FIFO_3120 | CMD_FIFO_3122
+        | CMD_FIFO_3123 | CMD_FIFO_3126 | CMD_FIFO_3127 | CMD_FIFO_3128 | CMD_FIFO_3129
+        | CMD_FIFO_3130 | CMD_ECC_3402 | CMD_ECC_3406 | CMD_NVJPG_3504 => status::NOT_SUPPORTED,
         CMD_INTERNAL_0A7F | CMD_INTERNAL_0AB1 | CMD_NVD24_240B | CMD_FLA_270C | CMD_CE_2A0B
         | CMD_NVLINK_303F => status::OK,
         _ => return None,
