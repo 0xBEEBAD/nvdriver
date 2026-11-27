@@ -2,6 +2,7 @@
 #ifndef NV_RS_RMAPI_NODE_H
 #define NV_RS_RMAPI_NODE_H
 struct pci_dev;
+struct nv_rs_gpu_owner;
 /* RM API nodes of the Rust driver: the control node /dev/nvidia-rs-rmapi-ctl and one device
  * node /dev/nvidia-rs-rmapi-gpu<minor> per listed GPU. They speak the escape protocol of the
  * original's nodes as far as the implementation notes say; they do not use the original's
@@ -20,5 +21,7 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0);
 int nv_rs_rmapi_node_gpu_reader(struct pci_dev *pdev,
                                 int (*read32)(void *cookie, u64 offset, u32 *value),
                                 void (*release)(void *cookie), void *cookie);
+int nv_rs_rmapi_node_gpu_runtime(struct pci_dev *pdev, struct nv_rs_gpu_owner *owner);
 void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev);
+u32 nv_rs_rmapi_handle_rc_fault(u32 gpu_id, u64 inst_ptr, u64 fault_va, u32 xid_code);
 #endif

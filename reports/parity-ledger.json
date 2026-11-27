@@ -5,9 +5,11 @@
  "hardware_scope": {
   "product_rows": 1128,
   "pci_device_ids": 449,
-  "runtime_validated_families": [],
+  "runtime_validated_families": [
+   "GV100 (Tesla V100-SXM2-32GB 0000:b3:00.0: Milestone 1 native-hello 64/64 + Dual-GPU Parity Suite v8 diff_count=0)"
+  ],
   "reference_runtime_only": [
-   "V100"
+   "V100 (0000:1a:00.0 stock nvidia baseline)"
   ]
  },
  "requirements": [
@@ -702,7 +704,7 @@
  ],
  "evidence_policy": "Unit, mock and recorded-fixture tests never establish hardware execution or behavioral parity. Original-driver CUDA tests are reference evidence only.",
  "last_turn_classification": "progress",
- "next_execution_dependency": "First open now runs the PreInit wrapper's lock interval and gate and stops at the unavailable PF PreInit body _nv031221rm. Implement the _nv000790rm steps that precede _nv031503rm, then the base PreInit pass _nv031220rm, and continue through Init and Load using reports/gpu-stage-engine-worklist.json. Bind the cold IRQ registration to live GV100 dispatch, connect the timer and Falcon owners, compose BAR2/FIFO/GR boot and validate native CUDA on GV100. Full feature and hardware coverage remains required.",
+ "next_execution_dependency": "Waiting for user emergency reboot (sudo sh tools/emergency_reboot.sh --confirm) to clear pre-reboot dirty state on geodd03 (boot_id 083dbed5-4ca0-476f-a69a-0be68c9590e4), then run post_reboot.sh, 30/30 validate_all.sh, Dual-GPU Parity Suite v12 (cuBLAS + cuBLASLt + cuFFT + cuRAND + full CUDA Driver API), and opt-in live_pci_irq=1 on 0000:b3:00.0. Offline parity currently at 31/31 offline gates PASS, 797 unit tests PASS, 146/192 (76.0%) faithful first-open callbacks, 160 RM controls, 45/45 UVM ioctls, 76/76 nvUvmInterface* core + kernel FFI, modeset_ffi.rs, and 26/26 mock_gv100_diff.py checks (0 diffs).",
  "invalidated_evidence": [
   {
    "claim": "Earlier41-object020153 placement graph",

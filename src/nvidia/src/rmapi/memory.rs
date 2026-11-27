@@ -27,6 +27,7 @@
 //! implementation notes (section 10): explicitly non-contiguous video memory and the
 //! non-contiguous fallback, CPU mappings of video memory (BAR1), requests with compression
 //! or depth attributes.
+use crate::rmapi::slab::{DefaultAlloc, DynVec, RmAlloc, Slab};
 use crate::rmapi::status;
 use nv_rs_abi::NvStatus;
 
@@ -34,16 +35,27 @@ pub const CLASS_VIDEO: u32 = 0x40;
 pub const CLASS_SYSTEM: u32 = 0x3e;
 pub const CLASS_VIRTUAL: u32 = 0x50a0;
 pub const CLASS_OS_DESCRIPTOR: u32 = 0x71;
+/// 0xc361 `VOLTA_USERMODE_A`: BAR0+0x810000 (64 KiB write-only doorbell region; `_nv059710rm`).
+pub const CLASS_USERMODE: u32 = 0xc361;
+/// 0x90e6 `GF100_SUBDEVICE_MASTER`: BAR0+0 (4 KiB read-only PMC page; `_nv029257rm`).
+pub const CLASS_SUBDEVICE_MASTER: u32 = 0x90e6;
 /// `NV_MEMORY_ALLOCATION_PARAMS`.
 pub const PARAMS: usize = 128;
 /// `NV_OS_DESC_MEMORY_ALLOCATION_PARAMS`.
 pub const OS_DESCRIPTOR_PARAMS: usize = 40;
 /// 0xd01 `NV0000_CTRL_CMD_CLIENT_GET_ADDR_SPACE_TYPE` (12 bytes: handle, flags, type).
 pub const CMD_ADDR_SPACE_TYPE: u32 = 0xd01;
+/// 0x90e60101 `NV90E6_CTRL_CMD_MASTER_GET_ERROR_INTR_OFFSET_MASK` (16 bytes; `_nv029304rm`).
+pub const CMD_MASTER_ERROR_INTR: u32 = 0x90e6_0101;
 pub const CMD_P2P_REGISTER_VIDMEM: u32 = 0x503c_0104;
 pub const CMD_P2P_UNREGISTER_VIDMEM: u32 = 0x503c_0105;
+/// 0x410110 `NV0041_CTRL_CMD_GET_SURFACE_INFO` (16 bytes + nested list; `_nv043653rm`).
+pub const CMD_MEM_SURFACE_INFO: u32 = 0x0041_0110;
+/// 0x410118 `NV0041_CTRL_CMD_GET_MEM_PAGE_SIZE` (8 bytes; `_nv043651rm`).
+pub const CMD_MEM_PAGE_SIZE: u32 = 0x0041_0118;
 pub const ADDR_SPACE_SYSMEM: u32 = 1;
 pub const ADDR_SPACE_FBMEM: u32 = 2;
+pub const ADDR_SPACE_REGMEM: u32 = 3;
 
 pub const FLAG_GROWS_DOWN: u32 = 0x4;
 pub const FLAG_HOST_PAGE: u32 = 0x8;
@@ -361,6 +373,97 @@ pub struct Extent {
     pub last: u64,
 }
 
+/// In-place O(N log N) heapsort of `Extent`s by `base` (zero recursion, zero extra stack,
+/// zero `memcpy`/`memmove`).
+fn sort_extents_by_base(extents: &mut [Extent]) {
+    let n = extents.len();
+    if n < 2 {
+        return;
+    }
+    let sift_down = |a: &mut [Extent], mut root: usize, end: usize| loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            break;
+        }
+        let mut largest = root;
+        if a[left].base > a[largest].base {
+            largest = left;
+        }
+        let right = left + 1;
+        if right < end && a[right].base > a[largest].base {
+            largest = right;
+        }
+        if largest == root {
+            break;
+        }
+        a.swap(root, largest);
+        root = largest;
+    };
+    let mut start = n / 2;
+    while start > 0 {
+        start -= 1;
+        sift_down(extents, start, n);
+    }
+    let mut end = n;
+    while end > 1 {
+        end -= 1;
+        extents.swap(0, end);
+        sift_down(extents, 0, end);
+    }
+}
+
+/// O(N) free-block walk over a pre-sorted (by `base`, non-overlapping) slice of `Extent`s.
+fn free_blocks_sorted<R>(
+    first: u64,
+    last: u64,
+    sorted: &[Extent],
+    descending: bool,
+    mut visit: impl FnMut(u64, u64) -> Option<R>,
+) -> Option<R> {
+    if !descending {
+        let mut cursor = first;
+        for &extent in sorted {
+            if extent.last < cursor || extent.base > last {
+                continue;
+            }
+            if extent.base > cursor {
+                if let Some(result) = visit(cursor, extent.base - 1) {
+                    return Some(result);
+                }
+            }
+            if extent.last >= last {
+                return None;
+            }
+            cursor = extent.last + 1;
+        }
+        return if cursor <= last {
+            visit(cursor, last)
+        } else {
+            None
+        };
+    }
+    let mut cursor = last;
+    for &extent in sorted.iter().rev() {
+        if extent.base > cursor || extent.last < first {
+            continue;
+        }
+        if extent.last < cursor {
+            if let Some(result) = visit(extent.last + 1, cursor) {
+                return Some(result);
+            }
+        }
+        if extent.base <= first {
+            return None;
+        }
+        cursor = extent.base - 1;
+    }
+    if cursor >= first {
+        visit(first, cursor)
+    } else {
+        None
+    }
+}
+
 /// The free blocks of `[first, last]` once `used` is taken out, in ascending order, handed
 /// to `visit` until it returns `Some`. `used` need not be sorted; it must not overlap.
 fn free_blocks<R>(
@@ -531,6 +634,7 @@ pub struct Video {
     pub offset: u64,
     pub size: u64,
     pub page: u64,
+    pub pte_kind: u8,
 }
 
 /// `vidmemConstruct` for a client on a GV100 with the allocator initialized. `used` lists
@@ -541,7 +645,21 @@ pub fn video(
     used: &dyn Fn(usize) -> Option<Extent>,
 ) -> Result<Video, NvStatus> {
     let mut params = Params::read(block);
-    let result = video_request(&mut params, region, used);
+    let result = video_request(&mut params, region, None, Some(used));
+    if result.is_ok() {
+        params.write(block);
+    }
+    result
+}
+
+/// Fast O(N) variant of [`video`] when the caller already has a sorted slice of used extents.
+pub fn video_sorted(
+    block: &mut [u8],
+    region: &VideoRegion,
+    sorted_used: &[Extent],
+) -> Result<Video, NvStatus> {
+    let mut params = Params::read(block);
+    let result = video_request(&mut params, region, Some(sorted_used), None);
     if result.is_ok() {
         params.write(block);
     }
@@ -551,7 +669,8 @@ pub fn video(
 fn video_request(
     params: &mut Params,
     region: &VideoRegion,
-    used: &dyn Fn(usize) -> Option<Extent>,
+    sorted_used: Option<&[Extent]>,
+    used: Option<&dyn Fn(usize) -> Option<Extent>>,
 ) -> Result<Video, NvStatus> {
     validate(params)?;
     if params.location() != 0 || params.flags & FLAG_VIRTUAL != 0 {
@@ -638,12 +757,28 @@ fn video_request(
     }
     let bytes = pages * frame_page;
     let (first, last) = (first.max(region.base), last.min(region.last));
+    let reverse = params.flags & FLAG_REVERSE != 0;
     let placed = if first > last {
         None
-    } else if params.flags & FLAG_REVERSE != 0 {
-        last_fit(first, last, bytes, align, used)
+    } else if let Some(sorted) = sorted_used {
+        free_blocks_sorted(first, last, sorted, reverse, |low, high| {
+            if reverse {
+                let start = (high - low).checked_sub(bytes - 1)?.checked_add(low)? / align * align;
+                (start >= low).then_some(start)
+            } else {
+                let start = low.checked_add(align - 1)? / align * align;
+                let end = start.checked_add(bytes - 1)?;
+                (end <= high).then_some(start)
+            }
+        })
+    } else if let Some(used_fn) = used {
+        if reverse {
+            last_fit(first, last, bytes, align, used_fn)
+        } else {
+            first_fit(first, last, bytes, align, used_fn)
+        }
     } else {
-        first_fit(first, last, bytes, align, used)
+        None
     };
     let Some(offset) = placed else {
         if params.physicality() != 3 {
@@ -655,7 +790,24 @@ fn video_request(
         if align > frame_page {
             return Err(status::INVALID_ARGUMENT);
         }
-        if first > last || free_pages(first, last, frame_page, used) < bytes {
+        let avail = if first > last {
+            0
+        } else if let Some(sorted) = sorted_used {
+            let mut total = 0u64;
+            free_blocks_sorted(first, last, sorted, false, |low, high| -> Option<()> {
+                let start = low.div_ceil(frame_page) * frame_page;
+                if high >= start {
+                    total += (high - start + 1) / frame_page * frame_page;
+                }
+                None
+            });
+            total
+        } else if let Some(used_fn) = used {
+            free_pages(first, last, frame_page, used_fn)
+        } else {
+            0
+        };
+        if avail < bytes {
             return Err(status::NO_MEMORY);
         }
         return Err(status::NOT_SUPPORTED);
@@ -684,6 +836,7 @@ fn video_request(
         offset,
         size: bytes,
         page,
+        pte_kind: params.format as u8,
     })
 }
 
@@ -780,7 +933,21 @@ pub fn virtual_memory(
     used: &dyn Fn(usize) -> Option<Extent>,
 ) -> Result<Option<Extent>, NvStatus> {
     let mut params = Params::read(block);
-    let result = virtual_request(&mut params, heap, used);
+    let result = virtual_request(&mut params, heap, None, Some(used));
+    if result.is_ok() {
+        params.write(block);
+    }
+    result
+}
+
+/// Fast O(N) variant of [`virtual_memory`] when the caller already has a sorted slice of used extents.
+pub fn virtual_memory_sorted(
+    block: &mut [u8],
+    heap: &Heap,
+    sorted_used: &[Extent],
+) -> Result<Option<Extent>, NvStatus> {
+    let mut params = Params::read(block);
+    let result = virtual_request(&mut params, heap, Some(sorted_used), None);
     if result.is_ok() {
         params.write(block);
     }
@@ -810,7 +977,8 @@ pub fn virtual_reserves(block: &[u8]) -> bool {
 fn virtual_request(
     params: &mut Params,
     heap: &Heap,
-    used: &dyn Fn(usize) -> Option<Extent>,
+    sorted_used: Option<&[Extent]>,
+    used: Option<&dyn Fn(usize) -> Option<Extent>>,
 ) -> Result<Option<Extent>, NvStatus> {
     validate(params)?;
     if params.flags & FLAG_VIRTUAL == 0 {
@@ -892,7 +1060,27 @@ fn virtual_request(
         || size > range.last - range.base + 1
     {
         None
-    } else {
+    } else if let Some(sorted) = sorted_used {
+        let down = params.flags & FLAG_GROWS_DOWN != 0;
+        if size == 0 || align == 0 {
+            None
+        } else {
+            free_blocks_sorted(heap.start, heap.limit, sorted, down, |low, high| {
+                if high < range.base || low > range.last {
+                    return None;
+                }
+                let (block_lo, block_hi) = (low.max(range.base), high.min(range.last));
+                let start = if down {
+                    block_hi.wrapping_sub(size).wrapping_add(1) / align * align
+                } else {
+                    block_lo.checked_add(align - 1)? / align * align
+                };
+                let end = start.checked_add(size - 1)?;
+                (start >= low && end <= high && start >= range.base && end <= range.last)
+                    .then_some(start)
+            })
+        }
+    } else if let Some(used_fn) = used {
         heap_fit(
             Extent {
                 base: heap.start,
@@ -902,8 +1090,10 @@ fn virtual_request(
             size,
             align,
             params.flags & FLAG_GROWS_DOWN != 0,
-            used,
+            used_fn,
         )
+    } else {
+        None
     };
     let Some(address) = placed else {
         return Err(status::INSUFFICIENT_RESOURCES);
@@ -1058,6 +1248,11 @@ pub trait OsMemory {
     /// Hardware: the three cache operations the original issues when GPU-cacheable system
     /// memory is released (BAR0 0x70000, 0x70010 and 0x70004 each written 1 and polled).
     fn flush_gpu_cache(&mut self, gpu: u32);
+    /// Resolves a POSIX file descriptor in the calling process to the `owner` token of the
+    /// `/dev/nvidiactl` file it refers to, or `None` if invalid or not a control node file.
+    fn ctl_fd_owner(&self, _fd: i32) -> Option<u64> {
+        None
+    }
     /// Hardware: a CPU mapping of video memory through BAR1 (`kbusMapFbAperture`); the
     /// address `NV_ESC_RM_MAP_MEMORY` returns.
     fn map_video(
@@ -1069,6 +1264,21 @@ pub trait OsMemory {
     ) -> Result<u64, NvStatus>;
     /// Hardware: the end of such a mapping.
     fn unmap_video(&mut self, gpu: u32, address: u64);
+    /// Hardware: a CPU mapping of a BAR0 register window (`0xc361` usermode doorbell or
+    /// `0x90e6` PMC page); returns the physical address (`BAR0 + offset`) and attaches an
+    /// IO mapping context to `descriptor` (the device-node file).
+    fn map_register(
+        &mut self,
+        _gpu: u32,
+        _offset: u64,
+        _length: u64,
+        _write_only: bool,
+        _descriptor: i32,
+    ) -> Result<u64, NvStatus> {
+        Err(status::NOT_SUPPORTED)
+    }
+    /// Hardware: the end of a BAR0 register-window mapping.
+    fn unmap_register(&mut self, _gpu: u32, _address: u64) {}
     /// Stores `bytes` at byte `offset` of a page allocation through its kernel mapping
     /// (`memdescGetKernelMapping`, else `memmgrMemBeginTransfer`/`EndTransfer`): how the
     /// channel code writes a notification record into a client's notifier (0xc36f0108,
@@ -1145,7 +1355,18 @@ impl OsMemory for NoOs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backing {
     /// Frames of the physical memory allocator.
-    Video { offset: u64, bytes: u64, page: u64 },
+    Video {
+        offset: u64,
+        bytes: u64,
+        page: u64,
+        pte_kind: u8,
+    },
+    /// A BAR0 register window (`0xc361` VOLTA_USERMODE_A or `0x90e6` GF100_SUBDEVICE_MASTER).
+    Register {
+        offset: u64,
+        bytes: u64,
+        write_only: bool,
+    },
     /// Pages of the operating system.
     System {
         pages: OsToken,
@@ -1176,6 +1397,8 @@ pub struct Object {
     pub backing: Backing,
     /// The ThirdPartyP2P object the video memory is registered with (0x503c0104).
     pub p2p: u32,
+    /// True when created via `NV_ESC_RM_DUP_OBJECT`; freeing does not release backing storage.
+    pub duped: bool,
 }
 
 /// One CPU mapping `NV_ESC_RM_MAP_MEMORY` made (the resource server's `RsCpuMapping`).
@@ -1188,27 +1411,76 @@ pub struct Mapping {
     pub video: bool,
 }
 
-pub const OBJECTS: usize = 192;
-pub const MAPPINGS: usize = 192;
+pub const OBJECTS: usize = 2560;
+pub const MAPPINGS: usize = 3072;
 
 /// The memory objects and CPU mappings of a node.
-pub struct Table {
-    pub objects: [Option<Object>; OBJECTS],
-    pub mappings: [Option<Mapping>; MAPPINGS],
+pub struct Table<A: RmAlloc = DefaultAlloc> {
+    pub objects: Slab<Object, 0, A>,
+    pub mappings: Slab<Mapping, 0, A>,
+    scratch: DynVec<Extent, A>,
 }
 
-impl Default for Table {
+impl<A: RmAlloc> Default for Table<A> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Table {
+impl<A: RmAlloc> Table<A> {
     pub const fn new() -> Self {
         Self {
-            objects: [None; OBJECTS],
-            mappings: [None; MAPPINGS],
+            objects: Slab::new(),
+            mappings: Slab::new(),
+            scratch: DynVec::new(),
         }
+    }
+    /// Allocates a video-memory extent in O(N log N) using `self.scratch`.
+    pub fn video_alloc(
+        &mut self,
+        gpu: u32,
+        block: &mut [u8],
+        region: &VideoRegion,
+    ) -> Result<Video, NvStatus> {
+        self.scratch.clear();
+        for object in self.objects.iter().flatten() {
+            if let Backing::Video { offset, bytes, .. } = object.backing {
+                if object.gpu == gpu {
+                    let ext = Extent {
+                        base: offset,
+                        last: offset + (bytes - 1),
+                    };
+                    if !self.scratch.try_push(ext) {
+                        return Err(status::INSUFFICIENT_RESOURCES);
+                    }
+                }
+            }
+        }
+        sort_extents_by_base(self.scratch.as_mut_slice());
+        video_sorted(block, region, self.scratch.as_slice())
+    }
+    /// Allocates a virtual-memory extent in O(N log N) using `self.scratch`.
+    pub fn virtual_alloc(
+        &mut self,
+        client: u32,
+        space: u32,
+        block: &mut [u8],
+        heap: &Heap,
+    ) -> Result<Option<Extent>, NvStatus> {
+        self.scratch.clear();
+        for object in self.objects.iter().flatten() {
+            if let Backing::Virtual {
+                space: owner,
+                range: Some(ext),
+            } = object.backing
+            {
+                if object.client == client && owner == space && !self.scratch.try_push(ext) {
+                    return Err(status::INSUFFICIENT_RESOURCES);
+                }
+            }
+        }
+        sort_extents_by_base(self.scratch.as_mut_slice());
+        virtual_memory_sorted(block, heap, self.scratch.as_slice())
     }
     pub fn find(&self, client: u32, handle: u32) -> Option<Object> {
         self.objects
@@ -1224,16 +1496,13 @@ impl Table {
             .find(|object| object.client == client && object.handle == handle)
     }
     pub fn insert(&mut self, object: Object) -> Result<(), NvStatus> {
-        let slot = self
-            .objects
-            .iter_mut()
-            .find(|slot| slot.is_none())
+        self.objects
+            .insert(object)
             .ok_or(status::INSUFFICIENT_RESOURCES)?;
-        *slot = Some(object);
         Ok(())
     }
     pub fn has_room(&self) -> bool {
-        self.objects.iter().any(Option::is_none)
+        self.objects.has_room()
     }
     pub fn remove(&mut self, client: u32, handle: u32) -> Option<Object> {
         self.objects
@@ -1268,6 +1537,17 @@ impl Table {
                 *slot = None;
             }
         }
+    }
+    /// Total bytes of video memory currently allocated on `gpu`.
+    pub fn video_allocated_bytes(&self, gpu: u32) -> u64 {
+        self.objects
+            .iter()
+            .flatten()
+            .filter_map(|object| match object.backing {
+                Backing::Video { bytes, .. } if object.gpu == gpu => Some(bytes),
+                _ => None,
+            })
+            .fold(0u64, u64::saturating_add)
     }
     /// The `index`-th range the allocator of `gpu` has handed out.
     pub fn video_extent(&self, gpu: u32, index: usize) -> Option<Extent> {
@@ -1313,16 +1593,13 @@ impl Table {
             .max()
     }
     pub fn add_mapping(&mut self, mapping: Mapping) -> Result<(), NvStatus> {
-        let slot = self
-            .mappings
-            .iter_mut()
-            .find(|slot| slot.is_none())
+        self.mappings
+            .insert(mapping)
             .ok_or(status::INSUFFICIENT_RESOURCES)?;
-        *slot = Some(mapping);
         Ok(())
     }
     pub fn mapping_room(&self) -> bool {
-        self.mappings.iter().any(Option::is_none)
+        self.mappings.has_room()
     }
     /// Removes the first mapping of the object at this address.
     pub fn take_mapping(&mut self, client: u32, memory: u32, address: u64) -> Option<Mapping> {
@@ -1358,7 +1635,7 @@ impl Table {
 /// Releases what an object holds, in the order the original calls the operating system.
 pub fn release(object: &Object, os: &mut dyn OsMemory) {
     match object.backing {
-        Backing::Video { .. } | Backing::Virtual { .. } => {}
+        Backing::Video { .. } | Backing::Virtual { .. } | Backing::Register { .. } => {}
         Backing::System {
             pages,
             contiguous,

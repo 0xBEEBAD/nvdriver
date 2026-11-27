@@ -85,7 +85,7 @@ static int root(int fd, uint32_t *handle, uint32_t *status)
 
 int main(void)
 {
-    static uint8_t block[4096];
+    static uint8_t block[16384];
     static uint32_t list[201];
     struct card cards[32];
     struct version v;
@@ -315,7 +315,15 @@ int main(void)
     CHECK(make(fd, client, hdev, hbin, 0x2081, NULL) == 0x36);
     CHECK(make(fd, client, hsub, hbin, 0x2081, NULL) == 0);
     CHECK(make(fd, client, client, hcc, 0xcb33, NULL) == 0);
-    CHECK(make(fd, client, hsub, 0, 0xc361, NULL) == 0x56);
+    CHECK(make(fd, client, hsub, 0, 0x208f, NULL) == 0x56);
+    CHECK(make(fd, client, hsub, 0x5c000027, 0x90e7, NULL) == 0);
+    CHECK(make(fd, client, hsub, 0x5c000028, 0xc361, NULL) == 0);
+    CHECK(make(fd, client, hsub, 0x5c000029, 0x90e6, NULL) == 0);
+    memset(words, 0xa5, 16);
+    CHECK(control(fd, client, 0x5c000029, 0x90e60101, words, 16, &status) == 0 && status == 0);
+    CHECK(words[0] == 0x100 && words[1] == 0x02003000 && words[2] == 0x02003000 && words[3] == 0x00400000);
+    words[0] = 0x5c000028; words[1] = 0; words[2] = 0xa5a5a5a5;
+    CHECK(control(fd, client, client, 0xd01, words, 12, &status) == 0 && status == 0 && words[2] == 3);
     /* Slice 6, channel classes. This node has no engine side, so after their parameter
      * checks they are unavailable (0x56) and nothing is constructed. */
     {
@@ -337,21 +345,21 @@ int main(void)
         CHECK(make(fd, client, hsub, htsg, 0xa06c, tsg) == 0x36);
         CHECK(make(fd, client, hdev, htsg, 0xa06c, NULL) == 0x1f);
         CHECK(make(fd, client, hdev, htsg + 1, 0x9067, share) == 0x36);
-        /* The channel's unique id is taken and written back whatever happens later. */
-        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x56 && chan[33] != 0);
-        first = chan[33]; chan[33] = 0;
-        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x56 && chan[33] == first + 1);
-        chan[33] = 0; chan[5] = 1;
+        /* Failed allocations do not copy out parameters (cid at +0x84 stays 0). */
+        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x56 && chan[33] == 0);
+        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x56 && chan[33] == 0);
+        chan[5] = 1;
         CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x56 && chan[33] == 0);
         chan[5] = 0; chan[6] = 1; chan[7] = 1;
-        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x1f && chan[33] == first + 2);
+        CHECK(make(fd, client, hdev, htsg + 2, 0xc36f, chan) == 0x1f && chan[33] == 0);
+        (void)first;
         CHECK(make(fd, client, hdev, htsg + 3, 0xc3c0, engine) == 0x36);
         CHECK(make(fd, client, hdev, htsg + 3, 0xc3b5, engine) == 0x36);
-        /* Controls that read channel state: no channel can exist. The nested buffers of
-         * 0x80170d are not copied by this node. */
+        /* Controls that read channel state: no channel can exist. */
         CHECK(control(fd, client, hdev, 0x80170d, &listing, 24, &status) == 0 && status == 0x1f);
-        listing.count = 1;
-        CHECK(control(fd, client, hdev, 0x80170d, &listing, 24, &status) == 0 && status == 0x56);
+        words[0] = 0x1234;
+        listing.count = 1; listing.handles = (uintptr_t)words;
+        CHECK(control(fd, client, hdev, 0x80170d, &listing, 24, &status) == 0 && status == 0 && words[0] == 0xffffffff);
         words[0] = 0x1234; words[1] = 0; words[2] = 0; words[3] = 0;
         CHECK(control(fd, client, hsub, 0x20801218, words, 16, &status) == 0 && status == 0x57);
         CHECK(control(fd, client, hdev, 0xa06c0101, words, 3, &status) == 0 && status == 0x56);
@@ -489,9 +497,34 @@ int main(void)
     memset(words, 0xa5, 16);
     CHECK(control(fd, client, hbin, 0x20801701, words, 16, &status) == 0 && status == 0x56 && words[0] == 0xa5a5a5a5);
     CHECK(control(fd, client, hsub, 0x20801701, words, 12, &status) == 0 && status == 0x1f);
-    /* Commands that need engine state, and a command of another class. */
-    CHECK(control(fd, client, hsub, 0x20800102, block, 564, &status) == 0 && status == 0x56);
-    CHECK(control(fd, client, hdev, 0x801307, block, 3, &status) == 0 && status == 0x56);
+    /* Priority 2B information controls. */
+    memset(block, 0, 564); block[0] = 1; block[4] = 0x11;
+    CHECK(control(fd, client, hsub, 0x20800102, block, 564, &status) == 0 && status == 0 && block[8] == 1);
+    memset(block, 0, 420); block[0] = 1; block[4] = 0;
+    CHECK(control(fd, client, hsub, 0x20801823, block, 420, &status) == 0 && status == 0 && block[8] == 3);
+    memset(block, 0, 48);
+    CHECK(control(fd, client, hsub, 0x20801227, block, 48, &status) == 0 && status == 0 && block[0] == 0xb0 && block[0x28] == 1);
+    memset(block, 0, 9240);
+    CHECK(control(fd, client, hsub, 0x2080121b, block, 9240, &status) == 0 && status == 0 && block[0x2400] == 80 && block[0x2402] == 40);
+    {
+        uint32_t gr_list[4] = { 0x0c, 0, 0x08, 0 };
+        struct { uint32_t count, pad; uint64_t ptr; uint32_t pad2[4]; } gri = { 2, 0, (uintptr_t)gr_list, { 0 } };
+        CHECK(control(fd, client, hsub, 0x20801201, &gri, 32, &status) == 0 && status == 0 && gr_list[1] == 0x700 && gr_list[3] == 80);
+    }
+    memset(block, 0xa5, 3);
+    CHECK(control(fd, client, hdev, 0x801307, block, 3, &status) == 0 && status == 0 && block[0] == 0x0b && block[1] == 0x01 && block[2] == 0x12);
+    memset(words, 0xa5, 200);
+    CHECK(control(fd, client, hsub, 0x20801803, words, 200, &status) == 0 && status == 0 && words[0] == 4);
+    memset(block, 0, 132);
+    CHECK(control(fd, client, hsub, 0x20800110, block, 132, &status) == 0 && status == 0 && block[4] != 0);
+    memset(block, 0, 64);
+    CHECK(control(fd, client, hsub, 0x20800111, block, 64, &status) == 0 && status == 0 && !strcmp((char *)block, "GV100GL-A"));
+    memset(words, 0, 24);
+    CHECK(control(fd, client, hsub, 0x2080122a, words, 24, &status) == 0 && status == 0 && words[4] == 0x3f);
+    memset(words, 0, 24); words[4] = 3;
+    CHECK(control(fd, client, hsub, 0x2080122b, words, 24, &status) == 0 && status == 0 && words[5] == 0x7e);
+    memset(block, 0, 1928); block[0] = 1; block[8] = 2; block[16] = 3;
+    CHECK(control(fd, client, hsub, 0x20803801, block, 1928, &status) == 0 && status == 0 && block[12] == 0 && block[20] == 3);
     /* A subdevice command that is not cacheable is not exported by the device. */
     CHECK(control(fd, client, hdev, 0x20800131, words, 4, &status) == 0 && status == 0x56);
     /* Slice 5. Memory objects. System memory (0x3e) with the workload's parameters: a
@@ -502,15 +535,15 @@ int main(void)
     CHECK(mem.attr == 0x2a800000 && mem.attr2 == 9 && mem.alignment == 0x1000 && mem.size == 0x200000 && mem.offset == 0 && mem.limit == 0x1fffff);
     words[0] = hbig; words[1] = 0; words[2] = 0xa5a5a5a5;
     CHECK(control(fd, client, client, 0xd01, words, 12, &status) == 0 && status == 0 && words[2] == 1);
-    /* The node's page budget is 64 MiB: three more objects of 16 MiB fit, a fourth does not. */
+    /* The node's page budget is 256 MiB: three more objects of 64 MiB fit, a fourth does not. */
     for (i = 0; i < 3; i++)
-        CHECK(sysmem(fd, client, hdev, 0x5c000030 + i, client, 0, 0x1000000, &mem) == 0 && mem.limit == 0xffffff);
-    CHECK(sysmem(fd, client, hdev, 0x5c000033, client, 0, 0x1000000, &mem) == 0x51);
+        CHECK(sysmem(fd, client, hdev, 0x5c000030 + i, client, 0, 0x4000000, &mem) == 0 && mem.limit == 0x3ffffff);
+    CHECK(sysmem(fd, client, hdev, 0x5c000033, client, 0, 0x4000000, &mem) == 0x51);
     for (i = 0; i < 3; i++) {
         f.root = client; f.parent = 0; f.object = 0x5c000030 + i; f.status = 0xdddddddd;
         CHECK(ioctl(fd, ESC(0x29, sizeof f), &f) == 0 && f.status == 0);
     }
-    CHECK(sysmem(fd, client, hdev, 0x5c000033, client, 0, 0x1000000, &mem) == 0);
+    CHECK(sysmem(fd, client, hdev, 0x5c000033, client, 0, 0x4000000, &mem) == 0);
     f.object = 0x5c000033; f.status = 0xdddddddd;
     CHECK(ioctl(fd, ESC(0x29, sizeof f), &f) == 0 && f.status == 0);
     /* NV_ESC_RM_MAP_MEMORY: the mapping context goes to a control file of this driver. */

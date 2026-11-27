@@ -302,6 +302,7 @@ fn original_memory_record() {
                 // The RM's internal client: consume its handle index.
                 let kernel = Caller {
                     owner: 0xffff,
+                    pid: 0,
                     admin: true,
                     gpu_access: 0,
                     pinned: false,
@@ -347,6 +348,7 @@ fn original_memory_record() {
                 };
                 let caller = Caller {
                     owner: 0x1000 + owner,
+                    pid: 0,
                     admin: false,
                     gpu_access: 1,
                     pinned: false,

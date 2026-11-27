@@ -122,3 +122,105 @@ pub fn release_channel(
     locks.release()?;
     result
 }
+
+/// Resource entry passed to `bind_channel_resources` (`UvmGpuChannelResourceBindParams`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChannelResourceBind {
+    pub resource_id: u32,
+    pub resource_va: u64,
+}
+
+/// Summary filled by `retain_channel` (`UvmGpuChannelInfo`, 0x460 bytes in the original).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChannelInfo {
+    pub channel_id: u32,
+    pub runlist_id: u32,
+    pub ch_ram_bar0_offset: u32,
+    pub instance_address: u64,
+    pub instance_aperture: u32,
+    pub resource_count: u32,
+    pub resources: [u64; MAX_RESOURCES],
+}
+
+/// `rm_gpu_ops_bind_channel_resources` -> `_nv046776rm`: promotes the channel's context
+/// buffers into the externally owned VA space via `0x2080012b` (`PROMOTE_CTX`).
+#[allow(clippy::too_many_arguments)]
+pub fn bind_channel_resources(
+    api: &mut impl RmApi,
+    locks: &mut impl Locks,
+    device: &Device,
+    subdevice: u32,
+    channel: &RetainedChannel,
+    channel_handle: u32,
+    engine_type: u32,
+    resources: &[ChannelResourceBind],
+) -> Result<Result<(), NvStatus>, Unavailable> {
+    if resources.is_empty() || resources.len() > MAX_RESOURCES {
+        return Ok(Err(status::INVALID_ARGUMENT));
+    }
+    let client = device.session.handle;
+    let result = locks.acquire(LockSet::ReadAll, client)?;
+    if result != status::OK {
+        return Ok(Err(result));
+    }
+    api.interface(Interface::GpuLockInternal)?;
+    let mut params = [0u8; 560];
+    params[0..4].copy_from_slice(&engine_type.to_le_bytes());
+    params[4..8].copy_from_slice(&client.to_le_bytes());
+    params[12..16].copy_from_slice(&client.to_le_bytes());
+    params[16..20].copy_from_slice(&channel_handle.to_le_bytes());
+    params[40..44].copy_from_slice(&(resources.len() as u32).to_le_bytes());
+    for (i, res) in resources.iter().enumerate() {
+        let base = 48 + 32 * i;
+        let desc = channel.resources.get(i).copied().unwrap_or(0);
+        params[base..base + 8].copy_from_slice(&desc.to_le_bytes());
+        params[base + 8..base + 16].copy_from_slice(&res.resource_va.to_le_bytes());
+        params[base + 28..base + 30].copy_from_slice(&(res.resource_id as u16).to_le_bytes());
+        params[base + 30] = u8::from(res.resource_id <= 2);
+    }
+    let ctrl = api.control(client, subdevice, 0x2080_012b, &mut params);
+    locks.release()?;
+    match ctrl? {
+        s if s == status::OK => Ok(Ok(())),
+        err => Ok(Err(err)),
+    }
+}
+
+/// `rm_gpu_ops_stop_channel` -> `_nv046863rm`: stops the channel via `0xa06f0112`
+/// (`STOP_CHANNEL`), and for graphics channels (`engine_type == 1`) evicts its virtual
+/// context via `0x2080012c` (`EVICT_CTX`).
+pub fn stop_channel(
+    api: &mut impl RmApi,
+    locks: &mut impl Locks,
+    device: &Device,
+    subdevice: u32,
+    channel_handle: u32,
+    engine_type: u32,
+    immediate: bool,
+) -> Result<Result<(), NvStatus>, Unavailable> {
+    let client = device.session.handle;
+    let result = locks.acquire(LockSet::ReadAll, client)?;
+    if result != status::OK {
+        return Ok(Err(result));
+    }
+    api.interface(Interface::GpuLockInternal)?;
+    let mut stop_params = [0u8; 4];
+    stop_params[0] = u8::from(immediate);
+    let stop_res = api.control(client, channel_handle, 0xa06f_0112, &mut stop_params)?;
+    let final_res = if stop_res == status::OK && engine_type == 1 {
+        let mut evict_params = [0u8; 20];
+        evict_params[0..4].copy_from_slice(&engine_type.to_le_bytes());
+        evict_params[4..8].copy_from_slice(&client.to_le_bytes());
+        evict_params[12..16].copy_from_slice(&client.to_le_bytes());
+        evict_params[16..20].copy_from_slice(&channel_handle.to_le_bytes());
+        api.control(client, subdevice, 0x2080_012c, &mut evict_params)?
+    } else {
+        stop_res
+    };
+    locks.release()?;
+    if final_res == status::OK {
+        Ok(Ok(()))
+    } else {
+        Ok(Err(final_res))
+    }
+}

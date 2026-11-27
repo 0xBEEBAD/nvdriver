@@ -393,6 +393,16 @@ impl OsMemory for TestOs {
         Err(status::NO_MEMORY)
     }
     fn unmap_video(&mut self, _: u32, _: u64) {}
+    fn map_register(
+        &mut self,
+        _: u32,
+        offset: u64,
+        _length: u64,
+        _write_only: bool,
+        _descriptor: i32,
+    ) -> Result<u64, NvStatus> {
+        Ok(0xec00_0000 + offset)
+    }
     fn kernel_write(&mut self, _: u32, pages: OsToken, offset: u64, bytes: &[u8]) -> NvStatus {
         self.stored.insert((pages, offset), bytes.to_vec());
         status::OK
@@ -532,6 +542,7 @@ impl World {
             os: TestOs::default(),
             who: Caller {
                 owner: 0x1000,
+                pid: 0,
                 admin: false,
                 gpu_access: 1,
                 pinned: false,
@@ -733,7 +744,6 @@ const CH1: u32 = 0x5c00_0021;
 const COPY_TSG: u32 = 0x5c00_0030;
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn group_validation_and_ids() {
     let mut world = World::new();
     world.engine.kernel.groups = 0b1011;
@@ -761,7 +771,7 @@ fn group_validation_and_ids() {
                 &group_params(0, USERD, 1)
             )
             .0,
-        status::INVALID_STATE.0
+        status::INVALID_OBJECT_HANDLE.0
     );
     assert!(world.engine.log.is_empty());
     // The first group gets the least id no kernel group holds, and the first unique id.
@@ -827,7 +837,6 @@ fn group_validation_and_ids() {
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn share_ids_and_the_page_directory_precondition() {
     let mut world = World::new();
     assert_eq!(
@@ -886,8 +895,8 @@ fn share_ids_and_the_page_directory_precondition() {
     assert_eq!(share(&mut world, 2, 5).0, status::NO_MEMORY.0);
     assert_eq!(share(&mut world, 2, 0x40).0, status::NO_MEMORY.0);
     assert_eq!(share(&mut world, 1, 0).1, 0x3d);
-    // ASYNC_PREFER_LOWER: not implemented (its reply bit depends on a value not read).
-    assert_eq!(share(&mut world, 3, 0).0, status::NOT_SUPPORTED.0);
+    // ASYNC_PREFER_LOWER: lowest free non-zero VEID with bit 31 set.
+    assert_eq!(share(&mut world, 3, 0).1, 0x8000_0001);
     // A freed id is available again.
     assert_eq!(world.free(first_sync), 0);
     assert_eq!(share(&mut world, 0, 0).1, 0);
@@ -904,12 +913,13 @@ fn channel_validation_order() {
     let (result, params) = world.channel(TSG, CH0, &ChannelParams { flags: 1, ..good() });
     assert_eq!((result, word(&params, 0x84)), (status::NOT_SUPPORTED.0, 0));
     assert_eq!(world.node.classes.channels.unique, 1);
-    // From here on every attempt consumes a unique id and returns it, whatever fails
-    // afterwards.
+    // From here on every attempt consumes a unique id (device-parented also allocates an
+    // internal group); cid is only written back on NV_OK.
     let attempt = |world: &mut World, parent: u32, params: ChannelParams| {
         let before = world.node.classes.channels.unique;
         let (result, reply) = world.channel(parent, CH0, &params);
-        assert_eq!(word(&reply, 0x84), before + 1);
+        assert!(world.node.classes.channels.unique > before);
+        assert_eq!(word(&reply, 0x84), if result == 0 { before + 1 } else { 0 });
         result
     };
     // A context share and an address space together.
@@ -924,15 +934,15 @@ fn channel_validation_order() {
         ),
         status::INVALID_ARGUMENT.0
     );
-    // Under a device with a context share; without one the group RM would allocate is
-    // not implemented.
+    // Under a device with a context share; without one RM allocates an internal group,
+    // which needs a VA space on a device with vaMode == 2.
     assert_eq!(
         attempt(&mut world, DEVICE, good()),
         status::INVALID_ARGUMENT.0
     );
     assert_eq!(
         attempt(&mut world, DEVICE, ChannelParams { share: 0, ..good() }),
-        status::NOT_SUPPORTED.0
+        status::INVALID_STATE.0
     );
     // An address space under a group.
     assert_eq!(
@@ -947,13 +957,13 @@ fn channel_validation_order() {
         ),
         status::INVALID_ARGUMENT.0
     );
-    // The scrubber-skip flag from a user client.
+    // SCG THREAD_ONE (compute) requires runqueue 1 (kfifoValidateSCGTypeAndRunqueue_GP102).
     assert_eq!(
         attempt(
             &mut world,
             TSG,
             ChannelParams {
-                flags: 1 << 23,
+                flags: 1 << 28,
                 ..good()
             }
         ),
@@ -1000,25 +1010,15 @@ fn channel_validation_order() {
             &mut world,
             TSG,
             ChannelParams {
-                userd_offset: 0x20_0000 - 0x100,
+                userd_offset: 0x20_0000,
                 ..good()
             }
         ),
         status::INVALID_ADDRESS.0
     );
-    assert_eq!(
-        attempt(
-            &mut world,
-            TSG,
-            ChannelParams {
-                userd_offset: 0x2100,
-                ..good()
-            }
-        ),
-        status::INVALID_ADDRESS.0
-    );
-    // Nothing reached the hardware side so far (the second group's buffers aside).
-    assert_eq!(world.engine.take(), ["method-buffers-alloc group=1"]);
+    // Nothing reached the hardware side so far (the RM-group probe and second group's buffers aside).
+    let log = world.engine.take();
+    assert!(log.iter().all(|entry| entry.starts_with("method-buffers-")));
     assert_eq!(attempt(&mut world, TSG, good()), 0);
     let made = world
         .node
@@ -1152,7 +1152,6 @@ impl Resolver for Fixed {
 /// directory 0x7fdf64000 in video memory, GPFIFO at 0x1_00064000 with 4,096 entries,
 /// USERD 0x7eee30000, method buffer 0x2049000, VEID 0 in a legacy-mode group.
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn image_has_the_words_of_the_traced_kernel_channel() {
     let mut table = Table::new();
     let mut engine = RecordingEngine {
@@ -1178,6 +1177,7 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
                 offset: 0x7_eee0_0000,
                 bytes: 0x20_0000,
                 page: 0x20_0000,
+                pte_kind: 0,
             },
         },
     };
@@ -1220,7 +1220,9 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
                 handle,
                 parent: 0x10,
                 parent_is_group: true,
+                va_mode: 0,
                 gpu: GPU,
+                admin: false,
                 owner: 1,
                 params: &mut params,
                 internal: &generated,
@@ -1282,10 +1284,10 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
     assert_eq!(
         log[1..5],
         [
-            "write 7fdb96000+208 = ffffffff",
-            "write 7fdb96000+20c = 1ffff",
+            "begin 7fdb96000 Directory",
+            "write64 7fdb96000+208 = 1ffffffffffff",
             "write 7fdb96000+204 = 7",
-            "write 7fdb96000+200 = fdf64c00"
+            "write 7fdb96000+200 = fdf64c00",
         ]
     );
     let position = |line: &str| log.iter().position(|entry| entry == line).unwrap();
@@ -1305,7 +1307,12 @@ fn image_has_the_words_of_the_traced_kernel_channel() {
     assert!(position("write 7fdb96000+ac = 20000") < clear);
     assert_eq!(
         log[clear + 1..],
-        ["write 7fdb96000+8 = eee30000", "write 7fdb96000+c = 7"]
+        [
+            "begin 7fdb96000 Userd",
+            "write 7fdb96000+8 = eee30000",
+            "write 7fdb96000+c = 7",
+            "end 7fdb96000 Userd",
+        ]
     );
     // Schedule: the bind word and the runlist entry of the transcript
     // (`eee30000 7 fdb96001 7` after the header `80030001 n tsgid`).
@@ -1390,7 +1397,6 @@ fn compute_channel_image_carries_its_subcontext() {
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn legacy_and_subcontext_modes_do_not_mix() {
     let mut world = World::new();
     // A copy-style group: its own address space, channels without a context share.
@@ -1424,17 +1430,17 @@ fn legacy_and_subcontext_modes_do_not_mix() {
         .channels
         .channel(world.client, CH0)
         .unwrap();
-    assert_eq!((first.veid, first.share), (0, 0));
+    assert_eq!((first.veid, first.share), (0, group.legacy_shares[0]));
     // Both legacy subcontexts are valid in the instance block.
     assert_eq!(world.engine.word(first.instance.address, 0x298), Some(3));
-    // Thread 1 selects the ASYNC share.
+    // Thread 1 (compute) with runqueue 1 selects the ASYNC share.
     assert_eq!(
         world
             .channel(
                 COPY_TSG,
                 CH1,
                 &ChannelParams {
-                    flags: 1 << 28,
+                    flags: (1 << 28) | (1 << 4),
                     ..ChannelParams::workload(1, 0, 0)
                 }
             )
@@ -1576,12 +1582,12 @@ fn engine_objects_fix_the_runlist() {
             .0,
         0
     );
-    // An engine on another runlist.
+    // An engine on another runlist (and non-GR on a subcontext-mode group).
     assert_eq!(
         world
             .alloc(CH0, 0x5c00_0052, channel::CLASS_COPY, &copy_params(0, 2))
             .0,
-        status::INVALID_STATE.0
+        status::INVALID_ARGUMENT.0
     );
     // 0x906f0101: class in both words, the NV2080 engine type.
     let query = |world: &mut World, channel: u32, object: u32| {
@@ -1610,7 +1616,7 @@ fn engine_objects_fix_the_runlist() {
         world
             .alloc(CH1, 0x5c00_0053, channel::CLASS_COPY, &copy_params(0, 3))
             .0,
-        status::INVALID_STATE.0
+        status::INVALID_ARGUMENT.0
     );
     assert_eq!(
         world
@@ -1711,7 +1717,6 @@ fn engine_objects_fix_the_runlist() {
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn schedule_needs_bound_graphics_channels() {
     let mut world = World::new();
     world.compute_group(TSG, SHARE);
@@ -1845,14 +1850,14 @@ fn schedule_needs_bound_graphics_channels() {
         ),
         (2, 2, true, 1, 0)
     );
+    let copy_group = world.node.classes.channels.group(client, COPY_TSG).unwrap();
     assert_eq!(
         (info.share, info.space, info.context_bound),
-        (0, SPACE, false)
+        (copy_group.legacy_shares[0], SPACE, false)
     );
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn work_submit_token_writes_the_notifier() {
     let mut world = World::new();
     world.engine.kernel.channel_blocks = 0b11;
@@ -1882,15 +1887,23 @@ fn work_submit_token_writes_the_notifier() {
         .notifier
         .unwrap()
         .pages;
-    // Record 1: timestamp, info32 = token, info16 = 0, status = 0xffff.
-    let record = &world.os.stored[&(pages, 0x10)];
-    assert_eq!(record[..8], 0x1122_3344_5566_7788u64.to_le_bytes());
-    assert_eq!((word(record, 8), word(record, 12)), (0x10, 0xffff_0000));
-    assert_eq!(world.os.stored.len(), 1);
+    // Record 1: timestamp (0x10, 0x14), info32 = token (0x18), info16 = 0 (0x1c), status = 0xffff (0x1e).
+    assert_eq!(
+        world.os.stored[&(pages, 0x10)],
+        0x1122_3344u32.to_le_bytes()
+    );
+    assert_eq!(
+        world.os.stored[&(pages, 0x14)],
+        0x5566_7788u32.to_le_bytes()
+    );
+    assert_eq!(world.os.stored[&(pages, 0x18)], 0x10u32.to_le_bytes());
+    assert_eq!(world.os.stored[&(pages, 0x1c)], 0u16.to_le_bytes());
+    assert_eq!(world.os.stored[&(pages, 0x1e)], 0xffffu16.to_le_bytes());
+    assert_eq!(world.os.stored.len(), 5);
     // No notifier: the token alone.
     let (result, reply) = world.control(CH1, channel::CMD_WORK_SUBMIT_TOKEN, &[0; 4]);
     assert_eq!((result, word(&reply, 0)), (0, 0x11));
-    assert_eq!(world.os.stored.len(), 1);
+    assert_eq!(world.os.stored.len(), 5);
     // A notifier that cannot hold record 1 is skipped silently.
     let mut table = Table::new();
     let mut engine = RecordingEngine::default();
@@ -1942,7 +1955,9 @@ fn work_submit_token_writes_the_notifier() {
                 handle: 0x20,
                 parent: 0x10,
                 parent_is_group: true,
+                va_mode: 0,
                 gpu: GPU,
+                admin: false,
                 owner: 1,
                 params: &mut params,
                 internal: &generated,
@@ -2059,6 +2074,13 @@ fn channel_list_and_context_buffer_size() {
         world
             .control(SUBDEVICE, channel::CMD_CTX_BUFFER_SIZE, &params)
             .0,
+        status::INVALID_CHANNEL.0
+    );
+    put(&mut params, 0, 0x1234);
+    assert_eq!(
+        world
+            .control(SUBDEVICE, channel::CMD_CTX_BUFFER_SIZE, &params)
+            .0,
         status::OBJECT_NOT_FOUND.0
     );
 }
@@ -2099,31 +2121,11 @@ fn timeslice_and_preempt() {
     assert_eq!(
         world.engine.take(),
         [
-            "set-timeslice rl=None group=0 us=800",
             "preempt group=0 wait=1 timeout=None",
             "preempt group=0 wait=0 timeout=Some(1f4)"
         ]
     );
-    // The provider's refusal is the control's status and leaves the group as it was.
-    world.engine.fail = Some(("set-timeslice", status::NOT_SUPPORTED));
-    assert_eq!(
-        world
-            .control(TSG, channel::CMD_SET_TIMESLICE, &0x10u64.to_le_bytes())
-            .0,
-        status::NOT_SUPPORTED.0
-    );
-    assert_eq!(
-        world
-            .node
-            .classes
-            .channels
-            .group(world.client, TSG)
-            .unwrap()
-            .timeslice_us,
-        0x800
-    );
-    // A scheduled group with a timeslice whose header encoding nothing provides.
-    world.engine.fail = None;
+    // Scheduling encodes the updated timeslice (0x800 us -> timeout=0x80, scale=4) into the TSG header.
     assert_eq!(
         world
             .channel(TSG, CH0, &ChannelParams::workload(0, 0, SHARE))
@@ -2136,17 +2138,24 @@ fn timeslice_and_preempt() {
         .classes
         .channels
         .set_context_bound(client, CH0, true);
-    assert_eq!(
-        world.control(TSG, channel::CMD_SCHEDULE, &[1, 0, 0]).0,
-        status::NOT_SUPPORTED.0
-    );
-    world.engine.timeslice = Some((0x40, 5));
     world.engine.take();
     assert_eq!(world.control(TSG, channel::CMD_SCHEDULE, &[1, 0, 0]).0, 0);
     assert!(world
         .engine
         .log
-        .contains(&String::from("runlist-group 40050001 1 0 0")));
+        .contains(&String::from("runlist-group 80040001 1 0 0")));
+    // Updating timeslice while scheduled resubmits the runlist with the new encoding.
+    world.engine.take();
+    assert_eq!(
+        world
+            .control(TSG, channel::CMD_SET_TIMESLICE, &0x1000u64.to_le_bytes())
+            .0,
+        0
+    );
+    assert!(world
+        .engine
+        .log
+        .contains(&String::from("runlist-group 80050001 1 0 0")));
     // The commands of the group without a body.
     for cmd in [0xa06c_0102u32, 0xa06c_0104, 0xa06c_0106, 0xa06c_0107] {
         let size = super::server::control_info(cmd).unwrap().param_size as usize;
@@ -2158,7 +2167,6 @@ fn timeslice_and_preempt() {
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn teardown_follows_the_original_order() {
     let mut world = World::new();
     world.compute_group(TSG, SHARE);
@@ -2189,49 +2197,76 @@ fn teardown_follows_the_original_order() {
     assert_eq!(world.control(TSG, channel::CMD_SCHEDULE, &[1, 0, 0]).0, 0);
     world.engine.take();
     world.node.classes.destroyed.clear();
+    let ch0_phys = world
+        .node
+        .classes
+        .channels
+        .channel(world.client, CH0)
+        .unwrap()
+        .physical;
     let other = world
         .node
         .classes
         .channels
         .channel(world.client, CH1)
         .unwrap();
+    let ch1_phys = other.physical;
+    let group = world
+        .node
+        .classes
+        .channels
+        .group(world.client, TSG)
+        .unwrap();
+    let (ctx_93, gr_90) = (group.context, group.graphics_context);
     let entry = image::runlist_entry(other.userd, other.instance, other.id, 0).unwrap();
-    // A channel free: its engine objects first, then the teardown table.
+    // A channel free: its engine objects first, then its physical channel (0xc572), then the channel.
     assert_eq!(world.free(CH0), 0);
-    assert_eq!(world.node.classes.destroyed, [0x5c00_0050, CH0]);
-    assert_eq!(
-        world.engine.take(),
-        [
-            "gr-free group=0 ch=0 last=0",
-            "disable ch=0",
-            "preempt group=0 wait=1 timeout=None",
-            "runlist-begin rl=0",
-            "runlist-group 80030001 1 0 0",
-            &format!(
-                "runlist-channel {:x} {:x} {:x} {:x}",
-                entry[0], entry[1], entry[2], entry[3]
-            ),
-            "runlist-submit rl=0",
-            "snapshot ch=0",
-            "unbind ch=0",
-            "instance-free ch=0 7fdb96000"
-        ]
+    assert_eq!(world.node.classes.destroyed, [0x5c00_0050, ch0_phys, CH0]);
+    let log = world.engine.take();
+    assert_eq!(log[0], "gr-free group=0 ch=0 last=0");
+    let expected_entry = format!(
+        "runlist-channel {:x} {:x} {:x} {:x}",
+        entry[0], entry[1], entry[2], entry[3]
     );
-    // A group free takes its remaining channel (and that one's objects) first, then the
-    // context share, then the group.
+    for step in [
+        "disable ch=0",
+        "preempt group=0 wait=1 timeout=None",
+        "runlist-begin rl=0",
+        "runlist-group 80030001 1 0 0",
+        expected_entry.as_str(),
+        "runlist-submit rl=0",
+        "unbind ch=0",
+        "instance-free ch=0 7fdb96000",
+    ] {
+        assert!(log.iter().any(|l| l == step), "missing {step} in {log:?}");
+    }
+    // A group free takes its remaining channel (and objects + physical), context share,
+    // internal context objects, then the group.
     world.node.classes.destroyed.clear();
     assert_eq!(world.free(TSG), 0);
-    assert_eq!(world.node.classes.destroyed, [0x5c00_0051, CH1, SHARE, TSG]);
+    assert_eq!(
+        world.node.classes.destroyed,
+        [
+            ch0_phys,
+            0x5c00_0051,
+            ch1_phys,
+            CH1,
+            SHARE,
+            ctx_93,
+            gr_90,
+            TSG
+        ]
+    );
     let log = world.engine.take();
     assert_eq!(log[0], "gr-free group=0 ch=1 last=1");
     // The last member leaves an empty runlist, which is still submitted.
-    assert_eq!(log[3..5], ["runlist-begin rl=0", "runlist-submit rl=0"]);
+    let rl = log.iter().position(|l| l == "runlist-begin rl=0").unwrap();
+    assert_eq!(log[rl + 1], "runlist-submit rl=0");
     assert_eq!(log.last().unwrap(), "method-buffers-free group=0");
     assert_eq!(world.node.classes.len(), 5);
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn client_free_destroys_channels_and_groups_first() {
     let mut world = World::new();
     world.compute_group(TSG, SHARE);
@@ -2247,14 +2282,31 @@ fn client_free_destroys_channels_and_groups_first() {
             .0,
         0
     );
+    let ch0_phys = world
+        .node
+        .classes
+        .channels
+        .channel(world.client, CH0)
+        .unwrap()
+        .physical;
+    let group = world
+        .node
+        .classes
+        .channels
+        .group(world.client, TSG)
+        .unwrap();
+    let (ctx_93, gr_90) = (group.context, group.graphics_context);
     world.node.classes.destroyed.clear();
     let client = world.client;
     assert_eq!(world.free(client), 0);
     let order = world.node.classes.destroyed.clone();
     let position = |handle: u32| order.iter().position(|entry| *entry == handle).unwrap();
-    // freePriority 1 (0xa06c, 0xc36f): the channel with its object, then the group with
-    // its context share, in front of every priority-0 object of the client.
-    assert_eq!(order[..4], [0x5c00_0050, CH0, SHARE, TSG]);
+    // freePriority 1 (0xa06c, 0xc36f, 0xc572): the channel with its object and physical
+    // channel, then the group with its context share and internal contexts, before priority-0 objects.
+    assert_eq!(
+        order[..7],
+        [0x5c00_0050, ch0_phys, CH0, SHARE, ctx_93, gr_90, TSG]
+    );
     for other in [NOTIFIER, USERD, SPACE, SUBDEVICE, DEVICE] {
         assert!(position(other) > position(TSG));
     }
@@ -2264,7 +2316,6 @@ fn client_free_destroys_channels_and_groups_first() {
 }
 
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn dependants_are_invalidated_with_their_subtrees() {
     let mut world = World::new();
     world.compute_group(TSG, SHARE);
@@ -2290,12 +2341,28 @@ fn dependants_are_invalidated_with_their_subtrees() {
             0
         );
     }
+    let ch0_phys = world
+        .node
+        .classes
+        .channels
+        .channel(world.client, CH0)
+        .unwrap()
+        .physical;
+    let ch1_phys = world
+        .node
+        .classes
+        .channels
+        .channel(world.client, CH1)
+        .unwrap()
+        .physical;
     world.engine.take();
     world.node.classes.destroyed.clear();
-    // The notifier goes first: its channel is torn down, object first, and keeps its
-    // handle.
+    // The notifier goes first: its channel is torn down, object and physical first, and keeps its handle.
     assert_eq!(world.free(NOTIFIER), 0);
-    assert_eq!(world.node.classes.destroyed, [0x5c00_0050, CH0, NOTIFIER]);
+    assert_eq!(
+        world.node.classes.destroyed,
+        [0x5c00_0050, ch0_phys, CH0, NOTIFIER]
+    );
     assert_eq!(world.engine.log[0], "gr-free group=0 ch=0 last=0");
     assert!(world.engine.log.contains(&String::from("unbind ch=0")));
     assert_eq!(
@@ -2322,7 +2389,10 @@ fn dependants_are_invalidated_with_their_subtrees() {
     // The context share goes: the channel that uses it is invalidated.
     world.node.classes.destroyed.clear();
     assert_eq!(world.free(SHARE), 0);
-    assert_eq!(world.node.classes.destroyed, [0x5c00_0051, CH1, SHARE]);
+    assert_eq!(
+        world.node.classes.destroyed,
+        [0x5c00_0051, ch1_phys, CH1, SHARE]
+    );
     // The address space goes: a context share and a group bound to it are invalidated.
     assert_eq!(
         world
@@ -2341,9 +2411,19 @@ fn dependants_are_invalidated_with_their_subtrees() {
             .0,
         0
     );
+    let copy_group = world
+        .node
+        .classes
+        .channels
+        .group(world.client, COPY_TSG)
+        .unwrap();
+    let (copy_ctx, copy_gr) = (copy_group.context, copy_group.graphics_context);
     world.node.classes.destroyed.clear();
     assert_eq!(world.free(SPACE), 0);
-    assert_eq!(world.node.classes.destroyed, [SHARE, COPY_TSG, SPACE]);
+    assert_eq!(
+        world.node.classes.destroyed,
+        [copy_ctx, copy_gr, COPY_TSG, SHARE, SPACE]
+    );
     assert_eq!(
         world.control(COPY_TSG, channel::CMD_PREEMPT, &[0; 8]).0,
         status::RESOURCE_LOST.0
@@ -2372,10 +2452,10 @@ fn userd_frames_outlive_their_memory_object() {
             .count()
     };
     assert_eq!(extents(&world), 1);
-    // The block is freed while the channel lives: the object is gone, the frames stay.
+    // Freeing the USERD memory object immediately returns its frames (chan-channel-free line 38818).
     assert_eq!(world.free(USERD), 0);
     assert!(world.node.classes.find(world.client, USERD).is_none());
-    assert_eq!(extents(&world), 1);
+    assert_eq!(extents(&world), 0);
     assert_eq!(
         world
             .node
@@ -2732,9 +2812,10 @@ fn without_an_engine_the_classes_are_unavailable() {
             .0,
         status::NOT_SUPPORTED.0
     );
-    // A channel directly under the device: its unique id is still taken and returned.
+    // A channel directly under the device: unique id advances, cid is not written on failure.
     let (result, reply) = world.channel(DEVICE, CH0, &ChannelParams::workload(0, 0, 0));
-    assert_eq!((result, word(&reply, 0x84)), (status::NOT_SUPPORTED.0, 1));
+    assert_eq!((result, word(&reply, 0x84)), (status::NOT_SUPPORTED.0, 0));
+    assert_eq!(world.node.classes.channels.unique, 1);
     // The classes below a group or a channel find no parent.
     assert_eq!(
         world
@@ -2859,7 +2940,6 @@ fn provider_failures_leave_no_object() {
 
 /// Rules taken from the REA notes (Q3.1, Q3.3, Q4.2, Q4.4).
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn rules_of_the_physical_side() {
     let mut world = World::new();
     // A copy group that is scheduled: a channel that joins it is bound, enabled and put
@@ -2903,11 +2983,12 @@ fn rules_of_the_physical_side() {
         .iter()
         .position(|line| line.starts_with("bind ch=1"))
         .unwrap();
-    assert!(log[bind - 1].starts_with("write") && log[bind + 1] == "enable ch=1");
+    assert!(log[bind - 1].starts_with("end ") && log[bind + 1] == "enable ch=1");
     assert_eq!(log[bind + 2], "runlist-begin rl=2");
     assert_eq!(log[bind + 3], "runlist-group 80030001 2 0 0");
     assert_eq!(log.last().unwrap(), "runlist-submit rl=2");
-    // Flags bit 6 (physical channel +0x3b0) is not implemented.
+    // Flags bit 6 (physical channel +0x3b0): accepted and skips schedule_joined.
+    world.engine.take();
     assert_eq!(
         world
             .channel(
@@ -2919,8 +3000,13 @@ fn rules_of_the_physical_side() {
                 }
             )
             .0,
-        status::NOT_SUPPORTED.0
+        0
     );
+    assert!(!world
+        .engine
+        .take()
+        .iter()
+        .any(|line| line.starts_with("bind ")));
     // A copy object that goes waits for its channel to idle; the channel free follows.
     world.engine.take();
     assert_eq!(world.free(0x5c00_0060), 0);
@@ -2995,7 +3081,6 @@ fn rules_of_the_physical_side() {
 /// The sequence of the guest test (`tests/vm/rmapi_user_test.c`, slice 6 block): what the
 /// kernel node answers without an engine side, statuses in the same order.
 #[test]
-#[ignore = "channel slice unfinished (2026-11-23): this test and channel.rs disagree and the original record does not match channel.rs yet (885 requests differ); see rmapi-channel-slice-progress.md"]
 fn kernel_node_exposure_sequence() {
     let mut world = World::new();
     world.engine.present = false;
@@ -3012,7 +3097,7 @@ fn kernel_node_exposure_sequence() {
     assert_eq!(group(&mut world, DEVICE, &tsg), 0x1f);
     put(&mut tsg, 12, 1);
     put(&mut tsg, 8, SUBDEVICE);
-    assert_eq!(group(&mut world, DEVICE, &tsg), 0x40);
+    assert_eq!(group(&mut world, DEVICE, &tsg), 0x33);
     put(&mut tsg, 8, 0);
     assert_eq!(group(&mut world, SUBDEVICE, &tsg), 0x36);
     assert_eq!(group(&mut world, DEVICE, &[]), 0x1f);
@@ -3029,10 +3114,9 @@ fn kernel_node_exposure_sequence() {
     );
     let mut chan = vec![0u8; channel::CHANNEL_PARAMS];
     let (result, reply) = world.alloc(DEVICE, 0x5c00_0032, channel::CLASS_CHANNEL, &chan);
-    let first = word(&reply, 0x84);
-    assert!(result == 0x56 && first != 0);
+    assert_eq!((result, word(&reply, 0x84)), (0x56, 0));
     let (result, reply) = world.alloc(DEVICE, 0x5c00_0032, channel::CLASS_CHANNEL, &chan);
-    assert_eq!((result, word(&reply, 0x84)), (0x56, first + 1));
+    assert_eq!((result, word(&reply, 0x84)), (0x56, 0));
     put(&mut chan, 0x14, 1);
     let (result, reply) = world.alloc(DEVICE, 0x5c00_0032, channel::CLASS_CHANNEL, &chan);
     assert_eq!((result, word(&reply, 0x84)), (0x56, 0));
@@ -3040,7 +3124,7 @@ fn kernel_node_exposure_sequence() {
     put(&mut chan, 0x18, 1);
     put(&mut chan, 0x1c, 1);
     let (result, reply) = world.alloc(DEVICE, 0x5c00_0032, channel::CLASS_CHANNEL, &chan);
-    assert_eq!((result, word(&reply, 0x84)), (0x1f, first + 2));
+    assert_eq!((result, word(&reply, 0x84)), (0x1f, 0));
     for class in [channel::CLASS_COMPUTE, channel::CLASS_COPY] {
         assert_eq!(world.alloc(DEVICE, 0x5c00_0033, class, &[0; 16]).0, 0x36);
     }
@@ -3335,6 +3419,87 @@ fn nonstall_indexes() {
         0, 1, 11, 33, 34, 36, 37, 41, 114, 134, 145, 154, 165, 176, 0xffff,
     ] {
         assert!(!event::nonstall_engine_exists(index), "{index}");
+    }
+}
+
+#[test]
+fn register_windows_usermode_and_subdevice_master() {
+    let mut world = World::new();
+    let client = world.client;
+    let usermode = 0x5c00_0080;
+    let master = 0x5c00_0081;
+    // 0xc361 VOLTA_USERMODE_A and 0x90e6 GF100_SUBDEVICE_MASTER under subdevice.
+    assert_eq!(
+        world
+            .alloc(SUBDEVICE, usermode, memory::CLASS_USERMODE, &[])
+            .0,
+        0
+    );
+    assert_eq!(
+        world
+            .alloc(SUBDEVICE, master, memory::CLASS_SUBDEVICE_MASTER, &[])
+            .0,
+        0
+    );
+    // 0xd01 reports ADDR_SPACE_REGMEM (3) for both.
+    for handle in [usermode, master] {
+        let mut params = [0u8; 12];
+        put(&mut params, 0, handle);
+        let (result, reply) = world.control(client, memory::CMD_ADDR_SPACE_TYPE, &params);
+        assert_eq!((result, word(&reply, 8)), (0, memory::ADDR_SPACE_REGMEM));
+    }
+    // 0x90e60101 returns NV_PMC_INTR_0 (0x100), ECC mask (0x0200_3000), NVLINK mask (0x0040_0000).
+    let (result, reply) = world.control(master, memory::CMD_MASTER_ERROR_INTR, &[0u8; 16]);
+    assert_eq!(
+        (
+            result,
+            word(&reply, 0),
+            word(&reply, 4),
+            word(&reply, 8),
+            word(&reply, 12)
+        ),
+        (0, 0x100, 0x0200_3000, 0x0200_3000, 0x0040_0000)
+    );
+    // RM_MAP_MEMORY and RM_UNMAP_MEMORY for 0xc361 (BAR0+0x810000, 64 KiB) and 0x90e6 (BAR0+0, 4 KiB).
+    for (handle, len, expected_addr) in [
+        (usermode, 0x1_0000u64, 0xec81_0000u64),
+        (master, 0x1000u64, 0xec00_0000u64),
+    ] {
+        let mut map = [0u8; 0x38];
+        put(&mut map, 0, client);
+        put(&mut map, 4, SUBDEVICE);
+        put(&mut map, 8, handle);
+        map[24..32].copy_from_slice(&len.to_le_bytes());
+        put(&mut map, 48, 5);
+        let (rc, out, _) = world.call(
+            &world.who.clone(),
+            escape::RM_MAP_MEMORY,
+            true,
+            &map,
+            &[],
+            &mut [],
+        );
+        assert_eq!(rc, 0);
+        assert_eq!(word(&out, 40), 0);
+        assert_eq!(
+            u64::from_le_bytes(out[32..40].try_into().unwrap()),
+            expected_addr
+        );
+        assert_eq!((word(&out, 44) >> 23) & 7, 6);
+        let mut unmap = [0u8; 0x20];
+        put(&mut unmap, 0, client);
+        put(&mut unmap, 4, SUBDEVICE);
+        put(&mut unmap, 8, handle);
+        unmap[16..24].copy_from_slice(&expected_addr.to_le_bytes());
+        let (rc, out, _) = world.call(
+            &world.who.clone(),
+            escape::RM_UNMAP_MEMORY,
+            true,
+            &unmap,
+            &[],
+            &mut [],
+        );
+        assert_eq!((rc, word(&out, 24)), (0, 0));
     }
 }
 

@@ -341,6 +341,14 @@ static int rmapi_read32(void *cookie,u64 offset,u32 *value)
  if(offset>=0x104040&&offset<=0x104060&&!(offset&3)){static const u32 lce[9]={2,3,4,4,5,5,6,7,0xf};*value=lce[(offset-0x104040)/4];return 0;}
  if(offset==0x104034){*value=0x40000004;return 0;}
  if(offset==0x104038){*value=0x40000005;return 0;}
+ /* GV100 GPC/TPC floorsweeping registers (PTOP + FUSE) matching V100-SXM2-32GB. */
+ if(offset==0x22430){*value=6;return 0;}
+ if(offset==0x22434){*value=7;return 0;}
+ if(offset==0x21c1c){*value=0;return 0;}
+ if(offset>=0x21c38&&offset<=0x21c4c&&!(offset&3)){static const u32 opt[6]={0,0,0,1,0,1};*value=opt[(offset-0x21c38)/4];return 0;}
+ if(offset==0x9a050c){*value=0x111;return 0;}
+ if(offset>=0xa10000&&offset<=0xa38000&&!((offset-0xa10000)&0x7fff)){*value=0;return 0;}
+ if(offset==0x20400){*value=30<<8;return 0;}
  return -ERANGE;
 }
 static int rmapi_start(void)

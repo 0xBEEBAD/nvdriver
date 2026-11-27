@@ -1,0 +1,67 @@
+{
+  "passed": true,
+  "bdf": "0000:1a:00.0,0000:88:00.0",
+  "bdfs": [
+    "0000:1a:00.0",
+    "0000:88:00.0"
+  ],
+  "driver": "rust",
+  "elapsed_ms": 59833.5,
+  "timed_out": false,
+  "qemu_rc": 0,
+  "guest_run_rc": 0,
+  "rmmod_ok": true,
+  "clean_unload": true,
+  "suite_result": {
+    "workload": "ddp_2gpu_fp16_fp32_transformer_ffn_training",
+    "num_gpus": 2,
+    "micro_batch": 32,
+    "global_batch": 64,
+    "d_model": 256,
+    "d_ff": 512,
+    "num_classes": 32,
+    "steps": 8,
+    "p2p_enabled_0_to_1": true,
+    "p2p_enabled_1_to_0": true,
+    "losses": [
+      4.009639,
+      1.686379,
+      0.390445,
+      0.061027,
+      0.013435,
+      0.004449,
+      0.001951,
+      0.001041
+    ],
+    "gpu0_losses": [
+      3.943734,
+      1.633726,
+      0.373985,
+      0.057242,
+      0.012844,
+      0.00434,
+      0.001938,
+      0.001048
+    ],
+    "gpu1_losses": [
+      4.075544,
+      1.739031,
+      0.406905,
+      0.064813,
+      0.014026,
+      0.004557,
+      0.001965,
+      0.001033
+    ],
+    "loss_step_0": 4.009639,
+    "loss_step_7": 0.001041,
+    "strictly_decreasing": true,
+    "weights_finite": true,
+    "gpu0_weight_digest": "0xe818cf64",
+    "gpu1_weight_digest": "0xe818cf64",
+    "weight_mismatches": 0,
+    "weights_synced": true,
+    "passed": true
+  },
+  "log": "/home/geodd/.gemini/antigravity-cli/worktrees/16dc645e-6e1e-4d49-8024-ccf6f7d31d2d/subagent-2-GPU-DDP-Transformer-Training-Engineer-self-4e856a84/reports/vfio-guest-0000_1a_00_0-0000_88_00_0-rust.log"
+}

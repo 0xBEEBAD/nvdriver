@@ -318,6 +318,318 @@ pub fn image(states: &States) -> Image {
         0x4384,
         &bus.gpu_1ec0_4384.to_le_bytes(),
     );
+    put(
+        &mut image,
+        "OBJHDACODEC",
+        0x218,
+        &states.hdacodec_218.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "VirtMemAllocator",
+        0x120,
+        &states.vma_120.to_le_bytes(),
+    );
+    put(&mut image, "GCX", 0x1f8, &[states.gcx_1f8]);
+    put(&mut image, "GCX", 0x1fb, &[states.gcx_1fb]);
+    const OBJCE_NAMES: [&str; 9] = [
+        "OBJCE[0]", "OBJCE[1]", "OBJCE[2]", "OBJCE[3]", "OBJCE[4]", "OBJCE[5]", "OBJCE[6]",
+        "OBJCE[7]", "OBJCE[8]",
+    ];
+    for (i, name) in OBJCE_NAMES.iter().enumerate() {
+        put(&mut image, name, 0x485, &[states.objce_485[i]]);
+        put(&mut image, name, 0x489, &[states.objce_489[i]]);
+    }
+    put(
+        &mut image,
+        "OBJBSP[0]",
+        0x448,
+        &states.objbsp_448.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJHWPM",
+        0x82c,
+        &states.objhwpm_82c.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelMemorySystem",
+        0x290,
+        &states.kmemsys_290.to_le_bytes(),
+    );
+    put(&mut image, "GraphicsManager", 0x650, &[states.gmgr_650]);
+    put(&mut image, "Therm", 0x708e, &[states.therm_708e]);
+    put(&mut image, "MemorySystem", 0x8cb5, &[states.memsys_8cb5]);
+    put(
+        &mut image,
+        "MemorySystem",
+        0x8bfc,
+        &states.memsys_8bfc.to_le_bytes(),
+    );
+    put(&mut image, "MemorySystem", 0x8c11, &[states.memsys_8c11]);
+    put(&mut image, "MemorySystem", 0x8c15, &[states.memsys_8c15]);
+    put(
+        &mut image,
+        "MemorySystem",
+        0x13e8,
+        &states.memsys_13e8.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "MemorySystem",
+        0x3f58,
+        &states.memsys_3f58.to_le_bytes(),
+    );
+    put(&mut image, "MemorySystem", 0x8cf1, &[states.memsys_8cf1]);
+    put(&mut image, "MemorySystem", 0x8c48, &[states.memsys_8c48]);
+    put(&mut image, "Fan", 0x14c, &states.fan_14c.to_le_bytes());
+    put(&mut image, "Fan", 0x154, &states.fan_154.to_le_bytes());
+    let fan_178_bytes: Vec<u8> = states
+        .fan_178
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    put(&mut image, "Fan", 0x178, &fan_178_bytes);
+    put(&mut image, "Lpwr", 0x1208, &states.lpwr_1208.to_le_bytes());
+    put(&mut image, "OBJINFOROM", 0x1f80, &[states.inforom_1f80]);
+    put(
+        &mut image,
+        "KernelGraphics[0]",
+        0x1e0,
+        &states.kgr_1e0.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJBSP[0]",
+        0x4b8,
+        &states.objbsp_4b8.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJMSENC[0]",
+        0x308,
+        &states.objmsenc_308[0].to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJMSENC[1]",
+        0x308,
+        &states.objmsenc_308[1].to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJMSENC[2]",
+        0x308,
+        &states.objmsenc_308[2].to_le_bytes(),
+    );
+    put(&mut image, "KernelCE[0]", 0x24c, &[states.kce0_24c]);
+    put(
+        &mut image,
+        "KernelCE[0]",
+        0x238,
+        &states.kce0_238.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJUVM",
+        0x230,
+        &states.objuvm_230.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "OBJUVM",
+        0x218,
+        &states.objuvm_218.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x118,
+        &states.khwpm_118.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x11c,
+        &states.khwpm_11c.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x124,
+        &states.khwpm_124.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x130,
+        &states.khwpm_130.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x138,
+        &states.khwpm_138.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x140,
+        &states.khwpm_140.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelHwpm",
+        0x148,
+        &states.khwpm_148.to_le_bytes(),
+    );
+    for (i, ptr) in states.objhwpm_8a0.iter().enumerate() {
+        put(
+            &mut image,
+            "OBJHWPM",
+            0x8a0 + (i as u32) * 8,
+            &ptr.to_le_bytes(),
+        );
+    }
+    put(
+        &mut image,
+        "Nvlink",
+        0xc70,
+        &states.nvlink_c70.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Nvlink",
+        0xc88,
+        &states.nvlink_c88.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Nvlink",
+        0xc90,
+        &states.nvlink_c90.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Nvlink",
+        0x30700,
+        &states.nvlink_30700.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Nvlink",
+        0x30740,
+        &states.nvlink_30740.to_le_bytes(),
+    );
+    for (i, flag) in states.nvlink_link_d30.iter().enumerate() {
+        put(&mut image, "Nvlink", 0xd30 + (i as u32) * 0x14d8, &[*flag]);
+    }
+    put(&mut image, "OBJBIF", 0xa54, &states.objbif_a54);
+    put(&mut image, "OBJBIF", 0xbcb, &[states.objbif_bcb]);
+    put(
+        &mut image,
+        "KernelMemorySystem",
+        0x298,
+        &states.kmemsys_298.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "MemoryManager",
+        0x460,
+        &states.memmgr_460.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "MemoryManager",
+        0xbc0,
+        &states.memmgr_bc0.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "MemoryManager",
+        0xcfc,
+        &states.memmgr_cfc.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "KernelGmmu",
+        0x490,
+        &states.kgmmu_490.to_le_bytes(),
+    );
+    put(&mut image, "OBJLSFM", 0x194, &states.lsfm_194.to_le_bytes());
+    put(&mut image, "Perf", 0x35d, &[states.perf_35d]);
+    put(&mut image, "Perf", 0x35f, &[states.perf_35f]);
+    put(&mut image, "Perf", 0x1b64, &states.perf_1b64.to_le_bytes());
+    for (i, word) in states.perf_8e0c8.iter().enumerate() {
+        put(
+            &mut image,
+            "Perf",
+            0x8e0c8 + (i as u32) * 4,
+            &word.to_le_bytes(),
+        );
+    }
+    put(
+        &mut image,
+        "Perf",
+        0x8e0e4,
+        &states.perf_8e0e4.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Perf",
+        0x8f210,
+        &states.perf_8f210.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Perf",
+        0x881ec,
+        &states.perf_881ec.to_le_bytes(),
+    );
+    let tl = &states.therm_load;
+    put(&mut image, "Therm", 0x348, &[tl.therm_348]);
+    put(&mut image, "Therm", 0x34b, &[tl.therm_34b]);
+    put(&mut image, "Therm", 0x34c, &[tl.therm_34c]);
+    put(&mut image, "Therm", 0x648, &[tl.therm_648]);
+    put(&mut image, "Therm", 0x6eb0, &tl.therm_6eb0.to_le_bytes());
+    put(&mut image, "Therm", 0x6eb4, &tl.therm_6eb4.to_le_bytes());
+    put(&mut image, "Therm", 0x6ebc, &tl.therm_6ebc.to_le_bytes());
+    put(&mut image, "Therm", 0x6ec0, &tl.therm_6ec0.to_le_bytes());
+    put(&mut image, "Therm", 0x6ec4, &tl.therm_6ec4.to_le_bytes());
+    put(&mut image, "Therm", 0x6ecc, &tl.therm_6ecc.to_le_bytes());
+    put(&mut image, "Therm", 0x705c, &tl.therm_705c.to_le_bytes());
+    put(&mut image, "Therm", 0x7064, &tl.therm_7064.to_le_bytes());
+    put(&mut image, "Therm", 0x708c, &[tl.therm_708c]);
+    put(&mut image, "Therm", 0x708d, &[tl.therm_708d]);
+    put(&mut image, "Therm", 0x7114, &tl.therm_7114.to_le_bytes());
+    put(&mut image, "Therm", 0x7124, &tl.therm_7124.to_le_bytes());
+    put(&mut image, "Therm", 0x7180, &tl.therm_7180.to_le_bytes());
+    put(&mut image, "Therm", 0x7788, &tl.therm_7788.to_le_bytes());
+    put(
+        &mut image,
+        "Graphics[0]",
+        0x1589,
+        &states.gr_1589.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Graphics[0]",
+        0x1604,
+        &states.gr_1604.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Graphics[0]",
+        0x1620,
+        &states.gr_1620.to_le_bytes(),
+    );
+    put(
+        &mut image,
+        "Graphics[0]",
+        0x162c,
+        &states.gr_162c.to_le_bytes(),
+    );
     image
 }
 
@@ -334,6 +646,20 @@ pub fn poke(states: &mut States, object: &str, offset: u32, value: u8) -> bool {
         }
         ("Intr", 0x450..=0x1517) => {
             states.intr_services[(offset - 0x450) as usize] = value;
+            true
+        }
+        ("MemorySystem", 0x4384..=0x4387) => {
+            let mut word = states.bus.gpu_1ec0_4384.to_le_bytes();
+            word[(offset - 0x4384) as usize] = value;
+            states.bus.gpu_1ec0_4384 = u32::from_le_bytes(word);
+            true
+        }
+        ("MemorySystem", 0x8cf1) => {
+            states.memsys_8cf1 = value;
+            true
+        }
+        ("Perf", 0x337) => {
+            states.mc.gpu_2068_337 = value;
             true
         }
         _ => {

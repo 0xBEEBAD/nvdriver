@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn the_first_error_of_all_attempted_restores_is_reported() {
-        // The shape `direct_bringup` uses: every write is made, then judged.
+        // The shape first-open teardown uses: every write is made, then judged.
         let mut written = Vec::new();
         let mut write = |register: u32, fails: Option<i32>| {
             written.push(register);

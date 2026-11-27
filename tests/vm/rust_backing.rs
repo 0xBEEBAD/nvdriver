@@ -37,6 +37,8 @@ mod bar1_bringup;
 mod fifo_bringup;
 #[path = "../../src/nvidia/kernel/gr_bringup.rs"]
 mod gr_bringup;
+#[path = "../../src/nvidia/kernel/gsp_bringup.rs"]
+mod gsp_bringup;
 #[path = "../../src/nvidia/kernel/nvdec_bringup.rs"]
 mod nvdec_bringup;
 #[path = "../../src/nvidia/kernel/pmu_bringup.rs"]

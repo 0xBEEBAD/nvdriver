@@ -1,0 +1,25 @@
+{
+  "passed": false,
+  "bdf": "0000:1a:00.0",
+  "bdfs": [
+    "0000:1a:00.0"
+  ],
+  "driver": "stock",
+  "elapsed_ms": 22816.3,
+  "timed_out": false,
+  "qemu_rc": 0,
+  "guest_run_rc": 1,
+  "rmmod_ok": true,
+  "clean_unload": true,
+  "suite_result": {
+    "passed": false,
+    "rc": 0,
+    "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+    "cuda_devices": [],
+    "output_len": 324,
+    "output_digest": "8b37b2fb5d2a89a6",
+    "output_text": "- GPUs accelerate matrix multiplication because they have a faster instruction set than CPUs.\n- GPUs have a faster instruction set than CPUs because they have a faster instruction set.\n- GPUs have a faster instruction set than CPUs because they have a faster instruction set.\n\nThis is a concise way to explain the difference",
+    "stderr_tail": " ?xtc -> temp-ext -> greedy \n0.03.421.849 I generate: n_ctx = 8192, n_batch = 2048, n_predict = 64, n_keep = 0\n0.03.421.850 I \n0.03.670.552 I common_perf_print:    sampling time =       8.51 ms\n0.03.670.553 I common_perf_print:    samplers time =       2.74 ms /    74 tokens\n0.03.670.557 I common_perf_print:        load time =    1607.64 ms\n0.03.670.559 I common_perf_print: prompt eval time =      91.54 ms /    10 tokens (    9.15 ms per token,   109.25 tokens per second)\n0.03.670.561 I common_perf_print:        eval time =     147.17 ms /    63 runs   (    2.34 ms per token,   428.08 tokens per second)\n0.03.670.561 I common_perf_print:       total time =     249.74 ms /    73 tokens\n0.03.670.562 I common_perf_print: unaccounted time =       2.52 ms /   1.0 %      (total - sampling - prompt eval - eval) / (total)\n0.03.670.563 I common_perf_print:    graphs reused =         62\n0.03.670.564 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)\n"
+  },
+  "log": "/home/geodd/nvidia-driver-rs/reports/vfio-guest-0000_1a_00_0-stock.log"
+}

@@ -90,16 +90,11 @@ pub fn initialize_ramfc(
     p: RamfcParameters,
     services: &mut impl RamfcServices,
 ) -> Result<RamfcCompletion, Error> {
-    let bytes = u64::from(p.gpfifo_entries) * 8;
     if memory.len() < 0x228
         || p.channel_id >= 4096
         || p.veid >= 64
         || p.default_device >= 32
-        || p.gpfifo_va & 7 != 0
         || !p.gpfifo_entries.is_power_of_two()
-        || p.gpfifo_va
-            .checked_add(bytes)
-            .is_none_or(|end| end > 1u64 << 40)
     {
         return Err(Error::Argument);
     }

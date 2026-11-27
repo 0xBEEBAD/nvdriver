@@ -80,6 +80,8 @@ extern "C" {
     fn nv_rs_os_busy_us(microseconds: u32);
     fn nv_rs_pci_bar2_read32(pci: *mut c_void, offset: u64, value: *mut u32) -> i32;
     fn nv_rs_pci_bar2_write32(pci: *mut c_void, offset: u64, value: u32) -> i32;
+    #[cfg(not(nv_rs_edu_guest))]
+    fn nv_rs_runtime_engines() -> bool;
 }
 
 /// Note codes of this level. tools/run_hardware_first_open.py names them.
@@ -528,6 +530,7 @@ struct Parts<'a> {
     persist: NonNull<Persist>,
     fixed: &'a Fixed,
     plan: &'a bar2_setup::Plan,
+    computed: &'a placement::Placement,
     heap: &'a mut placement::InternalHeap<4>,
     dma: Option<&'a mut LinuxDma>,
     words: providers::FeatureWords,
@@ -1235,9 +1238,10 @@ impl pmu_fbq::Io for PmuIo<'_, '_> {
     /// `_nv043198rm`: the three Falcons are registered with byte +3ac clear.
     fn falcon_lookup(&mut self, falcon: u32) -> Result<Option<bool>, NvStatus> {
         Ok(match falcon {
-            pmu_fbq::FALCON_SEC2 | pmu_fbq::FALCON_FECS | pmu_fbq::FALCON_GPCCS => {
-                Some(pmu_level::GV100_FALCON_3AC)
-            }
+            pmu_fbq::FALCON_SEC2
+            | pmu_fbq::FALCON_FECS
+            | pmu_fbq::FALCON_GPCCS
+            | wpr_blob::FALCON_NVDEC => Some(pmu_level::GV100_FALCON_3AC),
             _ => None,
         })
     }
@@ -1748,7 +1752,7 @@ impl WhileLoaded for Inner<'_> {
         io: &mut AcrIo<'_>,
         prepared: &Prepared<'_>,
         composed: &wpr_blob::Composed,
-        _used: &wpr_blob::Gv100Inputs,
+        used: &wpr_blob::Gv100Inputs,
         falcon: &mut acr_unload::PmuFalcon,
     ) {
         let notes = Notes(io.registers.pci_token());
@@ -1759,6 +1763,15 @@ impl WhileLoaded for Inner<'_> {
         let Some(descriptor) = ls::sec2_boot_descriptor(prepared.region_image(), composed) else {
             return;
         };
+        #[cfg(not(nv_rs_edu_guest))]
+        let nvdec_wpr_addr = composed
+            .clients
+            .iter()
+            .flatten()
+            .find(|p| p.falcon_id == wpr_blob::FALCON_NVDEC)
+            .map(|p| used.region_base + u64::from(p.placement.image_offset));
+        #[cfg(nv_rs_edu_guest)]
+        let _ = used;
         let mut steps = 0;
         let graphics;
         let unloaded;
@@ -1768,6 +1781,7 @@ impl WhileLoaded for Inner<'_> {
                 persist,
                 fixed,
                 plan: prepared.plan,
+                computed: self.computed,
                 heap: &mut io.heap,
                 dma: io.dma.as_mut(),
                 words: io.words,
@@ -1781,6 +1795,10 @@ impl WhileLoaded for Inner<'_> {
             let mut start = Start {
                 parts: &mut parts,
                 descriptor,
+                #[cfg(not(nv_rs_edu_guest))]
+                firmware: self.firmware.as_ref().ok(),
+                #[cfg(not(nv_rs_edu_guest))]
+                nvdec_wpr_addr,
                 steps,
                 ran: false,
             };
@@ -1835,6 +1853,7 @@ impl WhileLoaded for Inner<'_> {
                 persist,
                 fixed,
                 plan: prepared.plan,
+                computed: self.computed,
                 heap: &mut io.heap,
                 dma: io.dma.as_mut(),
                 words: io.words,
@@ -1928,14 +1947,367 @@ fn init_locked(registers: &mut LockedGpuRegisters, parts: &mut Parts<'_>) -> boo
 struct Start<'a, 'b> {
     parts: &'a mut Parts<'b>,
     descriptor: &'a [u8; ls::BOOT_DESCRIPTOR_BYTES],
+    #[cfg(not(nv_rs_edu_guest))]
+    firmware: Option<&'a LoadedPack>,
+    #[cfg(not(nv_rs_edu_guest))]
+    nvdec_wpr_addr: Option<u64>,
     steps: u32,
     /// A Falcon start was attempted.
     ran: bool,
 }
 
+#[cfg(not(nv_rs_edu_guest))]
+const NVENC_UCODE_DESC: u32 = 0x114_acd0;
+#[cfg(not(nv_rs_edu_guest))]
+const NVENC_SEGMENTS_DESC: u32 = 0x114_ae08;
+#[cfg(not(nv_rs_edu_guest))]
+const NVENC_UCODE_VRAM: u64 = 0x7_fd00_0000;
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn pramin_copy_bytes(regs: &mut LockedGpuRegisters, vram_phys: u64, src: &[u8]) {
+    let saved = RegisterIo::read32(regs, 0x1700).unwrap_or(0);
+    let mut off = 0usize;
+    let mut cur_win = u32::MAX;
+    while off < src.len() {
+        let addr = vram_phys + off as u64;
+        let win = (addr >> 16) as u32;
+        if win != cur_win {
+            let _ = RegisterIo::write32(regs, 0x1700, win);
+            cur_win = win;
+        }
+        let b0 = src[off];
+        let b1 = if off + 1 < src.len() { src[off + 1] } else { 0 };
+        let b2 = if off + 2 < src.len() { src[off + 2] } else { 0 };
+        let b3 = if off + 3 < src.len() { src[off + 3] } else { 0 };
+        let w = u32::from_le_bytes([b0, b1, b2, b3]);
+        let _ = RegisterIo::write32(regs, 0x70_0000 + ((addr & 0xffff) as u32), w);
+        off += 4;
+    }
+    let _ = RegisterIo::write32(regs, 0x1700, saved);
+    let _ = RegisterIo::write32(regs, 0x7_0000, 1);
+    let _ = RegisterIo::read32(regs, 0x7_0000);
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn runtime_nvdec_boot(io: &mut PmuIo<'_, '_>, nvdec_wpr_addr: u64) {
+    let notes = Notes(io.registers.pci_token());
+    let base = flcn::NVDEC_BASE; // 0x84000
+    // Ensure NVDEC0 PMC enable bit (bit 15) is set and reset Falcon (slot_128) before LSFM.
+    if let Ok(pmc) = RegisterIo::read32(io.registers, 0x200) {
+        if pmc & (1 << 15) == 0 {
+            let _ = RegisterIo::write32(io.registers, 0x200, pmc | (1 << 15));
+            unsafe { nv_rs_os_busy_us(10) };
+        }
+    }
+    if let Ok(rst) = RegisterIo::read32(io.registers, base + ls::ENGINE_RESET) {
+        let _ = RegisterIo::write32(io.registers, base + ls::ENGINE_RESET, rst | 1);
+        let _ = RegisterIo::write32(io.registers, base + ls::ENGINE_RESET, rst & !1);
+    }
+    for _ in 0..10_000 {
+        if RegisterIo::read32(io.registers, base + flcn::DMACTL).unwrap_or(0) & 0x6 == 0 {
+            break;
+        }
+        unsafe { nv_rs_os_busy_us(1) };
+    }
+    // `_nv028391rm` -> `_nv043191rm`: PMU LSFM bootstrap request for FALCON_NVDEC (id = 4).
+    let lsfm_res = <PmuIo<'_, '_> as ls::Io>::lsfm_request(io, wpr_blob::FALCON_NVDEC, 0, 0);
+    notes.note(0x5649_0001, status_code(lsfm_res));
+    if lsfm_res != Ok(NvStatus::OK) {
+        return;
+    }
+    unsafe { nv_rs_os_busy_us(1) };
+    let _ = RegisterIo::write32(io.registers, base + ls::IRQMSET, 0xffd2);
+    let _ = RegisterIo::write32(io.registers, base + ls::IRQDEST, 0xfff2);
+    // `_nv028401rm` (LS segment-table start): wait DMATRFCMD not-full (bit 0 == 0),
+    // program DMATRFBASE/BASE1 with WPR image phys, DMATRFMOFFS=0, DMATRFFBOFFS=0, start CPU.
+    for _ in 0..10_000 {
+        if RegisterIo::read32(io.registers, base + 0x118).unwrap_or(0) & 1 == 0 {
+            break;
+        }
+        unsafe { nv_rs_os_busy_us(1) };
+    }
+    let _ = RegisterIo::write32(io.registers, base + 0x110, (nvdec_wpr_addr >> 8) as u32);
+    let _ = RegisterIo::write32(
+        io.registers,
+        base + 0x128,
+        ((nvdec_wpr_addr >> 40) & 0x1ff) as u32,
+    );
+    let _ = RegisterIo::write32(io.registers, base + 0x114, 0);
+    let _ = RegisterIo::write32(io.registers, base + 0x11c, 0);
+    let cpuctl = RegisterIo::read32(io.registers, base + flcn::CPUCTL).unwrap_or(0);
+    let start_reg = if cpuctl & flcn::CPUCTL_ALIAS_EN != 0 {
+        flcn::CPUCTL_ALIAS
+    } else {
+        flcn::CPUCTL
+    };
+    let _ = RegisterIo::write32(io.registers, base + start_reg, flcn::CPUCTL_STARTCPU);
+    if let Ok(itfen) = RegisterIo::read32(io.registers, base + flcn::ITFEN) {
+        let _ = RegisterIo::write32(io.registers, base + flcn::ITFEN, itfen | 3);
+    }
+    unsafe { nv_rs_os_busy_us(50) };
+    let after = RegisterIo::read32(io.registers, base + flcn::CPUCTL).unwrap_or(0);
+    notes.note(0x5649_0002, after);
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn runtime_nvenc_boot_one(
+    regs: &mut LockedGpuRegisters,
+    base: u32,
+    os_code_off: u32,
+    os_code_size: u32,
+    os_data_off: u32,
+) -> u32 {
+    // Pulse ENGINE_RESET (base + 0x3c0) and wait for IMEM/DMEM scrub completion (DMACTL bits 2:1).
+    if let Ok(rst) = RegisterIo::read32(regs, base + ls::ENGINE_RESET) {
+        let _ = RegisterIo::write32(regs, base + ls::ENGINE_RESET, rst | 1);
+        let _ = RegisterIo::write32(regs, base + ls::ENGINE_RESET, rst & !1);
+    }
+    for _ in 0..10_000 {
+        if RegisterIo::read32(regs, base + flcn::DMACTL).unwrap_or(0) & 0x6 == 0 {
+            break;
+        }
+        unsafe { nv_rs_os_busy_us(1) };
+    }
+    // `_nv028747rm` + `_nv046360rm`: NVENC FBIF base is `base + 0x800` (not `base + 0x600`).
+    // Set FBIF_CTL (+0x824) |= 0x80 (ALLOW_PHYS_NO_CTX), DMACTL (+0x10c) = 0, and
+    // FBIF_TRANSCFG(6) (+0x818) = LOCAL_FB (0) | PHYSICAL (4).
+    if let Ok(ctl) = RegisterIo::read32(regs, base + 0x824) {
+        let _ = RegisterIo::write32(regs, base + 0x824, ctl | 0x80);
+    }
+    let _ = RegisterIo::write32(regs, base + flcn::DMACTL, 0);
+    if let Ok(tc) = RegisterIo::read32(regs, base + 0x818) {
+        let _ = RegisterIo::write32(regs, base + 0x818, (tc & !3) | 4);
+    }
+    // `_nv028400rm`: wait DMATRFCMD not-full, set DMATRFBASE/BASE1.
+    for _ in 0..10_000 {
+        if RegisterIo::read32(regs, base + 0x118).unwrap_or(0) & 1 == 0 {
+            break;
+        }
+        unsafe { nv_rs_os_busy_us(1) };
+    }
+    let _ = RegisterIo::write32(regs, base + 0x110, (NVENC_UCODE_VRAM >> 8) as u32);
+    let _ = RegisterIo::write32(
+        regs,
+        base + 0x128,
+        ((NVENC_UCODE_VRAM >> 40) & 0x1ff) as u32,
+    );
+    // Transfer OS DMEM (256 bytes, ctx=6, DMEM -> 0x6600).
+    let _ = RegisterIo::write32(regs, base + 0x114, 0);
+    let _ = RegisterIo::write32(regs, base + 0x11c, os_data_off);
+    let _ = RegisterIo::write32(regs, base + 0x118, 0x6600);
+    for _ in 0..10_000 {
+        if RegisterIo::read32(regs, base + 0x118).unwrap_or(0) & 2 != 0 {
+            break;
+        }
+        unsafe { nv_rs_os_busy_us(1) };
+    }
+    // Transfer OS IMEM in 256-byte chunks (ctx=6, IMEM -> 0x6610).
+    let aligned_code = (os_code_size + 0xff) & !0xff;
+    let mut off = 0u32;
+    while off < aligned_code {
+        let _ = RegisterIo::write32(regs, base + 0x114, off);
+        let _ = RegisterIo::write32(regs, base + 0x11c, os_code_off.wrapping_add(off));
+        let _ = RegisterIo::write32(regs, base + 0x118, 0x6610);
+        for _ in 0..10_000 {
+            if RegisterIo::read32(regs, base + 0x118).unwrap_or(0) & 2 != 0 {
+                break;
+            }
+            unsafe { nv_rs_os_busy_us(1) };
+        }
+        off += 0x100;
+    }
+    let _ = RegisterIo::write32(regs, base + ls::IRQMSET, 0xfff2);
+    let _ = RegisterIo::write32(regs, base + ls::IRQDEST, 0xfff2);
+    let _ = RegisterIo::write32(regs, base + 0x104, 0); // BOOTVEC = 0
+    let cpuctl = RegisterIo::read32(regs, base + flcn::CPUCTL).unwrap_or(0);
+    let start_reg = if cpuctl & flcn::CPUCTL_ALIAS_EN != 0 {
+        flcn::CPUCTL_ALIAS
+    } else {
+        flcn::CPUCTL
+    };
+    let _ = RegisterIo::write32(regs, base + start_reg, flcn::CPUCTL_STARTCPU);
+    if let Ok(itfen) = RegisterIo::read32(regs, base + flcn::ITFEN) {
+        let _ = RegisterIo::write32(regs, base + flcn::ITFEN, itfen | 3);
+    }
+    unsafe { nv_rs_os_busy_us(50) };
+    RegisterIo::read32(regs, base + flcn::CPUCTL).unwrap_or(0)
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn runtime_nvenc_boot_all(regs: &mut LockedGpuRegisters, firmware: &LoadedPack) {
+    let notes = Notes(regs.pci_token());
+    let Ok(pack) = firmware.pack() else {
+        return;
+    };
+    let (Some(seg_rec), Some(img_rec)) = (
+        pack.descriptor(NVENC_SEGMENTS_DESC),
+        pack.descriptor(NVENC_UCODE_DESC),
+    ) else {
+        notes.note(0x5649_000f, 1);
+        return;
+    };
+    let Some(ws_store) =
+        Storage::zeroed(core::mem::size_of::<Workspace>()).filter(|s| s.aligned_for::<Workspace>())
+    else {
+        return;
+    };
+    let workspace = unsafe { &mut *ws_store.pointer.cast::<Workspace>().as_ptr() };
+    let seg_len = seg_rec.header.decoded_size as usize;
+    let img_len = img_rec.header.decoded_size as usize;
+    let Some(seg_store) = Storage::zeroed(seg_len.max(64)) else {
+        return;
+    };
+    let seg_buf = unsafe { core::slice::from_raw_parts_mut(seg_store.pointer.cast::<u8>().as_ptr(), seg_len) };
+    if firmware_unpack::unpack(
+        seg_rec.header,
+        seg_rec.stored,
+        seg_buf,
+        workspace,
+        firmware_unpack::Limits {
+            max_output: seg_len,
+            max_blocks: 4096,
+            max_symbols: 1 << 24,
+        },
+    )
+    .is_err()
+        || seg_len < 16
+    {
+        notes.note(0x5649_000f, 2);
+        return;
+    }
+    let word = |at: usize| {
+        u32::from_le_bytes([
+            seg_buf[at],
+            seg_buf[at + 1],
+            seg_buf[at + 2],
+            seg_buf[at + 3],
+        ])
+    };
+    let os_code_off = word(0);
+    let os_code_size = word(4);
+    let os_data_off = word(8);
+    drop(seg_store);
+
+    let Some(img_store) = Storage::zeroed(img_len.max(4096)) else {
+        return;
+    };
+    let img_buf = unsafe { core::slice::from_raw_parts_mut(img_store.pointer.cast::<u8>().as_ptr(), img_len) };
+    if firmware_unpack::unpack(
+        img_rec.header,
+        img_rec.stored,
+        img_buf,
+        workspace,
+        firmware_unpack::Limits {
+            max_output: img_len,
+            max_blocks: 4096,
+            max_symbols: 1 << 24,
+        },
+    )
+    .is_err()
+    {
+        notes.note(0x5649_000f, 3);
+        return;
+    }
+    pramin_copy_bytes(regs, NVENC_UCODE_VRAM, img_buf);
+    drop(img_store);
+    drop(ws_store);
+
+    for (idx, &base) in [0x1c_8000u32, 0x1c_c000, 0x1d_0000].iter().enumerate() {
+        let cpuctl = runtime_nvenc_boot_one(regs, base, os_code_off, os_code_size, os_data_off);
+        notes.note(0x5649_0010 + idx as u32, cpuctl);
+    }
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn runtime_video_unload(regs: &mut LockedGpuRegisters) {
+    for &base in &[0x1d_0000u32, 0x1c_c000, 0x1c_8000, flcn::NVDEC_BASE] {
+        let _ = RegisterIo::write32(regs, base + 0x14, 0xffff_ffff); // IRQMCLR
+        if let Ok(itfen) = RegisterIo::read32(regs, base + flcn::ITFEN) {
+            let _ = RegisterIo::write32(regs, base + flcn::ITFEN, itfen & !3);
+        }
+        if let Ok(rst) = RegisterIo::read32(regs, base + ls::ENGINE_RESET) {
+            let _ = RegisterIo::write32(regs, base + ls::ENGINE_RESET, rst | 1);
+            let _ = RegisterIo::write32(regs, base + ls::ENGINE_RESET, rst & !1);
+        }
+    }
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+struct RegsGoldenIo<'a>(&'a mut LockedGpuRegisters);
+
+#[cfg(not(nv_rs_edu_guest))]
+impl nv_rs_core::gpu::gr_golden::Io for RegsGoldenIo<'_> {
+    fn read32(&mut self, offset: u32) -> u32 {
+        RegisterIo::read32(self.0, offset).unwrap_or(0)
+    }
+    fn write32(&mut self, offset: u32, value: u32) {
+        let _ = RegisterIo::write32(self.0, offset, value);
+    }
+    fn delay_us(&mut self, microseconds: u32) {
+        unsafe { nv_rs_os_busy_us(microseconds) };
+    }
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+fn runtime_gr_reset_and_reload(
+    regs: &mut LockedGpuRegisters,
+    parts: &mut Parts<'_>,
+    loaded: &gr_bringup::Loaded<'_>,
+    reload: &mut gr_bringup::GrReloadState<'_>,
+) -> bool {
+    if !reload.reset_and_reload(regs) {
+        return false;
+    }
+    let mut reset_io = PmuIo {
+        registers: regs,
+        parts,
+    };
+    *field!(reset_io, fecs) = ls::LsFalcon::gv100_fecs();
+    *field!(reset_io, gpccs) = ls::LsFalcon::gv100_gpccs();
+    *field!(reset_io, sizes) = fecs::State::new(fecs::GV100_BUFFERS);
+    *field!(reset_io, budget) = Some(level_guard::Budget::start(
+        crate::clock::LinuxClock.monotonic_ns(),
+        reset_io.parts.fixed.default_us,
+    ));
+    let fecs_ok = fecs_discover(&mut reset_io, loaded);
+    *field!(reset_io, budget) = None;
+    // Clear PFIFO TRIGGER_MMU_FAULT (0x2a30) before running FECS golden init.
+    let _ = RegisterIo::write32(reset_io.registers, 0x2a30, 0);
+    if fecs_ok {
+        let mut golden_io = RegsGoldenIo(reset_io.registers);
+        if let Some((scratch_inst, global_cbs)) = crate::rmapi_engine::golden_reset_params() {
+            let out = nv_rs_core::gpu::gr_golden::create_golden_diag(
+                &mut golden_io,
+                scratch_inst,
+                &loaded.golden,
+                &global_cbs,
+            );
+            let pci = reset_io.registers.pci_token();
+            Notes(pci).note(0x474f_0011, out.status.0);
+            Notes(pci).note(0x474f_0012, out.step);
+        }
+    }
+    let _ = RegisterIo::write32(reset_io.registers, 0x40_0100, 0xffff_ffff);
+    if let Ok(ctl) = RegisterIo::read32(reset_io.registers, 0x40_0500) {
+        let _ = RegisterIo::write32(reset_io.registers, 0x40_0500, ctl | 1);
+    }
+    fecs_ok
+}
+
 impl gr_bringup::WhileLoaded for Start<'_, '_> {
     #[inline(never)]
-    fn run(&mut self, guard: &mut LockedGpuRegisters, loaded: &gr_bringup::Loaded<'_>) {
+    fn run(
+        &mut self,
+        guard: &mut LockedGpuRegisters,
+        loaded: &gr_bringup::Loaded<'_>,
+        reload: &mut gr_bringup::GrReloadState<'_>,
+    ) {
         if self.steps & STEP_FILLS == 0 {
             return;
         }
@@ -1968,6 +2340,32 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                         self.steps |= STEP_SEC2;
                         if io.budget_left(STEP_FECS) && fecs_discover(&mut io, loaded) {
                             self.steps |= STEP_FECS;
+                            #[cfg(not(nv_rs_edu_guest))]
+                            if unsafe { nv_rs_runtime_engines() } {
+                                if let Some(nvdec_wpr_addr) = self.nvdec_wpr_addr {
+                                    runtime_nvdec_boot(&mut io, nvdec_wpr_addr);
+                                }
+                                if let Some(firmware) = self.firmware {
+                                    runtime_nvenc_boot_all(io.registers, firmware);
+                                }
+                                let main_ctx_size = u64::from(field!(io, sizes).sizes[0]);
+                                let plan = io.parts.plan;
+                                let computed = io.parts.computed;
+                                let default_us = io.parts.fixed.default_us;
+                                let mut on_gr_reset = |regs: &mut LockedGpuRegisters| {
+                                    runtime_gr_reset_and_reload(regs, io.parts, loaded, reload)
+                                };
+                                crate::bar1_bringup::run_runtime_hold(
+                                    io.registers,
+                                    plan,
+                                    computed,
+                                    default_us,
+                                    main_ctx_size,
+                                    &loaded.golden,
+                                    &mut on_gr_reset,
+                                );
+                                runtime_video_unload(io.registers);
+                            }
                         }
                     }
                 }

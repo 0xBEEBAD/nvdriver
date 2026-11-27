@@ -1,0 +1,267 @@
+{
+  "passed": true,
+  "bdf": "0000:1b:00.0,0000:3d:00.0,0000:3e:00.0,0000:89:00.0,0000:b2:00.0,0000:b3:00.0",
+  "bdfs": [
+    "0000:1b:00.0",
+    "0000:3d:00.0",
+    "0000:3e:00.0",
+    "0000:89:00.0",
+    "0000:b2:00.0",
+    "0000:b3:00.0"
+  ],
+  "driver": "rust",
+  "elapsed_ms": 154763.1,
+  "timed_out": false,
+  "qemu_rc": 0,
+  "guest_run_rc": 0,
+  "rmmod_ok": true,
+  "clean_unload": true,
+  "suite_result": {
+    "passed": true,
+    "rc_init": 0,
+    "rc_count": 0,
+    "device_count": 6,
+    "uuids_distinct": true,
+    "gpus": [
+      {
+        "index": 0,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "9493c3f1-3c54-6cd7-20db-92f2ad8c5bec",
+        "bdf": "0000:03:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0x8da80d145d726109"
+      },
+      {
+        "index": 1,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "99e2da64-daf0-f0e7-683e-e4c9ca230f41",
+        "bdf": "0000:04:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0x78eac4e700f690d3"
+      },
+      {
+        "index": 2,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "e76772e1-f80e-ab5a-4c39-7cea18664845",
+        "bdf": "0000:05:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0x225cbf2ffb304560"
+      },
+      {
+        "index": 3,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "a57043b1-bd63-ffb5-c58b-9c5c6ae32e8e",
+        "bdf": "0000:06:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0xbe51f23831bd4611"
+      },
+      {
+        "index": 4,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "4c0dd756-3ac4-3c23-4230-7b769be6d8f0",
+        "bdf": "0000:07:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0xffeb83c736a36026"
+      },
+      {
+        "index": 5,
+        "name": "Tesla V100-SXM2-32GB",
+        "uuid": "e02506f1-5652-85f5-999e-65c8e8dee030",
+        "bdf": "0000:08:00.0",
+        "total_mem": 34072559616,
+        "rc_ctx": 0,
+        "rc_launch": 0,
+        "kernel_ok": true,
+        "mismatches": 0,
+        "digest": "0x1e905e036a501041"
+      }
+    ],
+    "p2p": {
+      "all_peer_enabled": true,
+      "all_ring_memcpy_ok": true,
+      "ring_links": [
+        {
+          "src": 0,
+          "dst": 1,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0x8da80d145d726109",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0x78eac4e700f690d3"
+        },
+        {
+          "src": 1,
+          "dst": 2,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0x78eac4e700f690d3",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0x225cbf2ffb304560"
+        },
+        {
+          "src": 2,
+          "dst": 3,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0x225cbf2ffb304560",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0xbe51f23831bd4611"
+        },
+        {
+          "src": 3,
+          "dst": 4,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0xbe51f23831bd4611",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0xffeb83c736a36026"
+        },
+        {
+          "src": 4,
+          "dst": 5,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0xffeb83c736a36026",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0x1e905e036a501041"
+        },
+        {
+          "src": 5,
+          "dst": 0,
+          "rc_can_fwd": 0,
+          "can_fwd": 1,
+          "rc_en_fwd": 0,
+          "rc_can_bwd": 0,
+          "can_bwd": 1,
+          "rc_en_bwd": 0,
+          "rc_memcpy_fwd": 0,
+          "ok_fwd": true,
+          "digest_fwd": "0x1e905e036a501041",
+          "rc_memcpy_bwd": 0,
+          "ok_bwd": true,
+          "digest_bwd": "0x8da80d145d726109"
+        }
+      ],
+      "expected_allreduce_digest": "0x38595f7950b5106c",
+      "memcpy_allreduce": {
+        "rc": 0,
+        "ok": true,
+        "digest": "0x38595f7950b5106c",
+        "per_gpu_digests": [
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c"
+        ],
+        "per_gpu_mismatches": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "direct_p2p_allreduce": {
+        "rc": 0,
+        "ok": true,
+        "digest": "0x38595f7950b5106c",
+        "per_gpu_digests": [
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c"
+        ],
+        "per_gpu_mismatches": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "direct_p2p_store": {
+        "rc": 0,
+        "ok": true,
+        "digest": "0x38595f7950b5106c",
+        "per_gpu_digests": [
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c",
+          "0x38595f7950b5106c"
+        ],
+        "per_gpu_mismatches": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "log": "/home/geodd/nvidia-driver-rs/reports/vfio-guest-0000_1b_00_0-0000_3d_00_0-0000_3e_00_0-0000_89_00_0-0000_b2_00_0-0000_b3_00_0-rust.log"
+}

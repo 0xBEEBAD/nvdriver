@@ -11,6 +11,8 @@ mod clock_store;
 mod codegen_audit;
 #[allow(dead_code)]
 mod device_software;
+#[cfg(not(nv_rs_edu_guest))]
+mod devinit_bringup;
 #[allow(dead_code)]
 mod dma;
 #[allow(dead_code)]
@@ -62,6 +64,8 @@ mod acr_bringup;
 mod bar1_bringup;
 mod fifo_bringup;
 mod gr_bringup;
+mod gsp_bringup;
+mod kernel_vec;
 mod nvdec_bringup;
 mod pmu_bringup;
 #[allow(dead_code)]
@@ -71,7 +75,13 @@ mod pci;
 #[allow(dead_code)]
 mod pf_software;
 mod protocol;
+mod rmapi_engine;
 mod rmapi_node;
+#[allow(dead_code)]
+mod modeset_ffi;
+#[allow(dead_code)]
+mod uvm_interface_ffi;
+mod uvm_node;
 #[allow(dead_code)]
 mod registry;
 #[allow(dead_code)]

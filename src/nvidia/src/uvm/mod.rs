@@ -14,13 +14,22 @@
 //!   touches a GPU goes through the `va_space::Backend` provider.
 //!
 //! No user pointer is dereferenced here; the OS adapter copies parameter blocks in and out.
+pub mod access_counter_packet;
 pub mod address_space;
 pub mod channel;
 pub mod device;
 pub mod external_ptes;
+pub mod fault_packet;
 pub mod gpu_ops;
+pub mod interface_abi;
+pub mod interface_dispatch;
 pub mod ioctl;
+pub mod mmu_v1;
+pub mod mmu_v2;
+pub mod mmu_v3;
 pub mod objects;
+pub mod pushbuffer;
+pub mod replayable_faults;
 pub mod status;
 pub mod va_space;
 

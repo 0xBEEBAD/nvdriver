@@ -19,6 +19,7 @@ use crate::rmapi::memory::{self, Backing, MappingContext, NoOs, OsMemory};
 use crate::rmapi::providers::class_db::{self, DisplayFuse};
 use crate::rmapi::providers::kernel_ce::{self, CeMapping};
 use crate::rmapi::server::{self, Alloc, Caller, Control, ControlPlan, NoObjects, Server};
+use crate::rmapi::slab::{DefaultAlloc, RmAlloc, Slab};
 use crate::rmapi::status;
 use crate::rmapi::system::{self, GpuTable, EINVAL};
 use nv_rs_abi::NvStatus;
@@ -26,15 +27,20 @@ use nv_rs_abi::NvStatus;
 /// Result for an escape that the dispatcher accepts but that has no body in this slice.
 pub const EOPNOTSUPP: i32 = -95;
 /// Largest parameter block the adapter is asked to copy. Every command with a table entry
-/// needs its exact size (the largest is far below this); the bound only limits commands
-/// that have none, where the original would allocate what the caller asked for.
-pub const MAX_PARAMS: usize = 0x1_0000;
+/// needs its exact size (e.g., `0x2080a0a4` `PERF_VPSTATES_GET_INFO` is 67,396 bytes);
+/// the bound only limits commands that have none, where the original would allocate what
+/// the caller asked for.
+pub const MAX_PARAMS: usize = 0x2_0000;
 
 /// BAR0 registers the kernel adapter reads, read-only, at the first open of a GV100's
 /// device node, in this order: the two words of the original's attach-time display fuse
-/// query (`class_db::REGISTERS`), then the PCE-LCE words of the copy-engine class update
-/// (`kernel_ce::REGISTERS`).
-pub const ATTACH_REGISTERS: [u32; 13] = [
+/// query (`class_db::REGISTERS`), the PCE-LCE words of the copy-engine class update
+/// (`kernel_ce::REGISTERS`), the nine GV100 GPC/TPC floorsweeping registers
+/// (`0x22430`, `0x22434`, `0x21c1c`, `0x21c38..=0x21c4c`), the FBPA ECC control register
+/// (`0x9a050c`), the six GV100 NVLink DLPL `NV_PNVL_LINK_STATE` registers
+/// (`0xa10000 + 0x8000 * i`, `i = 0..6`), and the thermal sensor `NV_THERM_I2CS_SENSOR_00`
+/// (`0x20400`).
+pub const ATTACH_REGISTERS: [u32; 30] = [
     class_db::REGISTERS[0],
     class_db::REGISTERS[1],
     kernel_ce::REGISTERS[0],
@@ -48,6 +54,23 @@ pub const ATTACH_REGISTERS: [u32; 13] = [
     kernel_ce::REGISTERS[8],
     kernel_ce::REGISTERS[9],
     kernel_ce::REGISTERS[10],
+    0x22430,
+    0x22434,
+    0x21c1c,
+    0x21c38,
+    0x21c3c,
+    0x21c40,
+    0x21c44,
+    0x21c48,
+    0x21c4c,
+    0x9a_050c,
+    0xa1_0000,
+    0xa1_8000,
+    0xa2_0000,
+    0xa2_8000,
+    0xa3_0000,
+    0xa3_8000,
+    0x2_0400,
 ];
 
 /// One ioctl: who issued it, the escape number and the kind of node it arrived on.
@@ -112,15 +135,90 @@ impl SystemView for NoSystem {
     }
 }
 
-pub struct ControlNode<const C: usize, const R: usize> {
-    pub server: Server<C, R>,
+const CMD_OS_UNIX_EXPORT_OBJECT_TO_FD: u32 = 0x0000_3d05;
+const CMD_OS_UNIX_IMPORT_OBJECT_FROM_FD: u32 = 0x0000_3d06;
+const CMD_OS_UNIX_GET_EXPORT_OBJECT_INFO: u32 = 0x0000_3d08;
+const CMD_OS_UNIX_CREATE_EXPORT_OBJECT_FD: u32 = 0x0000_3d0a;
+const CMD_OS_UNIX_EXPORT_OBJECTS_TO_FD: u32 = 0x0000_3d0b;
+const CMD_OS_UNIX_IMPORT_OBJECTS_FROM_FD: u32 = 0x0000_3d0c;
+
+#[derive(Clone, Copy)]
+struct ExportFd {
+    owner: u64,
+    device_instance: u32,
+    gpu_instance_id: u32,
+    max_objects: u16,
+    metadata: [u8; 64],
+}
+
+#[derive(Clone, Copy)]
+struct ExportedObject {
+    fd_owner: u64,
+    index: u16,
+    class: u32,
+    internal_class: u32,
+    high_priority: bool,
+    entry: crate::rmapi::gpu::Entry,
+    mem: Option<memory::Object>,
+}
+
+struct ExportFdTable<A: RmAlloc = DefaultAlloc> {
+    attached_owners: Slab<u64, 0, A>,
+    fds: Slab<ExportFd, 0, A>,
+    slots: Slab<ExportedObject, 0, A>,
+}
+
+impl<A: RmAlloc> ExportFdTable<A> {
+    const fn new() -> Self {
+        Self {
+            attached_owners: Slab::new(),
+            fds: Slab::new(),
+            slots: Slab::new(),
+        }
+    }
+
+    fn find_fd(&self, owner: u64) -> Option<usize> {
+        self.fds
+            .iter()
+            .position(|e| e.is_some_and(|f| f.owner == owner))
+    }
+
+    fn find_slot(&self, fd_owner: u64, index: u16) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|e| e.is_some_and(|s| s.fd_owner == fd_owner && s.index == index))
+    }
+
+    fn purge_owner(&mut self, owner: u64) {
+        for slot in self.attached_owners.iter_mut() {
+            if *slot == Some(owner) {
+                *slot = None;
+            }
+        }
+        for fd in self.fds.iter_mut() {
+            if fd.is_some_and(|f| f.owner == owner) {
+                *fd = None;
+            }
+        }
+        for obj in self.slots.iter_mut() {
+            if obj.is_some_and(|s| s.fd_owner == owner) {
+                *obj = None;
+            }
+        }
+    }
+}
+
+pub struct ControlNode<const C: usize, const R: usize, A: RmAlloc = DefaultAlloc> {
+    pub server: Server<C, R, A>,
     pub gpus: GpuTable,
     /// State of the GPU-bound objects (every one of them is a resource of `server`).
-    pub classes: GpuClasses<R>,
+    pub classes: GpuClasses<R, A>,
     /// The control cache (`rmapi::cache`).
     pub cache: ControlCache,
     /// `numa_memblock_size` of the control device (`NV_ESC_SYS_PARAMS`).
     memblock_size: u64,
+    /// POSIX FD export/import state (`NV_ESC_ATTACH_GPUS_TO_FD`, `0x3d05..0x3d0c`).
+    exports: ExportFdTable<A>,
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -140,9 +238,13 @@ pub fn status_offset(escape: u32, size: usize) -> Option<usize> {
         (escape::RM_CONTROL, 0x20) => Some(28),
         (escape::RM_ALLOC, 0x20) => Some(28),
         (escape::RM_ALLOC, 0x30) => Some(40),
+        (escape::RM_DUP_OBJECT, 0x1c) => Some(24),
+        (escape::RM_SHARE, 0x18) => Some(20),
         (escape::RM_ALLOC_MEMORY, 0x38) => Some(40),
         (escape::RM_MAP_MEMORY, 0x38) => Some(40),
         (escape::RM_UNMAP_MEMORY, 0x20) => Some(24),
+        (0x57, 0x40) => Some(0x38),
+        (0x58, 0x30) => Some(0x28),
         (escape::RM_UPDATE_DEVICE_MAPPING_INFO, 0x28) => Some(32),
         _ => None,
     }
@@ -172,13 +274,13 @@ fn control_request(top: &[u8]) -> Control {
     }
 }
 
-impl<const C: usize, const R: usize> Default for ControlNode<C, R> {
+impl<const C: usize, const R: usize, A: RmAlloc> Default for ControlNode<C, R, A> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const C: usize, const R: usize> ControlNode<C, R> {
+impl<const C: usize, const R: usize, A: RmAlloc> ControlNode<C, R, A> {
     pub const fn new() -> Self {
         Self {
             server: Server::new(),
@@ -186,6 +288,7 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             classes: GpuClasses::new(),
             cache: ControlCache::new(),
             memblock_size: 0,
+            exports: ExportFdTable::new(),
         }
     }
 
@@ -227,7 +330,12 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
         let none = Step::Copy { address: 0, len: 0 };
         if matches!(
             escape,
-            system::ESC_CARD_INFO | system::ESC_SYS_PARAMS | system::ESC_CHECK_VERSION_STR
+            system::ESC_CARD_INFO
+                | system::ESC_ATTACH_GPUS_TO_FD
+                | system::ESC_SYS_PARAMS
+                | system::ESC_CHECK_VERSION_STR
+                | system::ESC_NUMA_INFO
+                | system::ESC_WAIT_OPEN_COMPLETE
         ) {
             return none;
         }
@@ -303,15 +411,73 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
     /// (`embedded_param_copy.c`). The adapter copies `len` bytes in, passes them to
     /// [`Self::execute_full`] and copies them out when the status is OK.
     pub fn nested_plan(top: &[u8], params: &[u8]) -> Option<Nested> {
-        if top.len() != 0x20 || word(top, 8) != channel::CMD_CHANNEL_LIST || params.len() != 24 {
+        if top.len() != 0x20 {
             return None;
         }
-        let count = word(params, 0);
-        (count != 0 && count <= CHANNEL_LIST_MAX).then(|| Nested {
-            input: quad(params, 8),
-            output: quad(params, 16),
-            len: 4 * count as usize,
-        })
+        let cmd = word(top, 8);
+        if cmd == channel::CMD_CHANNEL_LIST && params.len() == 24 {
+            let count = word(params, 0);
+            return (count != 0 && count <= CHANNEL_LIST_MAX).then(|| Nested {
+                input: quad(params, 8),
+                output: quad(params, 16),
+                len: 4 * count as usize,
+            });
+        }
+        if cmd == crate::rmapi::gpu::CMD_GR_INFO && params.len() == 32 {
+            let count = word(params, 0);
+            let list_ptr = quad(params, 8);
+            return (count != 0 && count <= 0x3a && list_ptr != 0).then(|| Nested {
+                input: list_ptr,
+                output: list_ptr,
+                len: 8 * count as usize,
+            });
+        }
+        if cmd == crate::rmapi::gpu::CMD_BUS_INFO && params.len() == 16 {
+            let count = word(params, 0);
+            let list_ptr = quad(params, 8);
+            return (count != 0 && count <= 0x33 && list_ptr != 0).then(|| Nested {
+                input: list_ptr,
+                output: list_ptr,
+                len: 8 * count as usize,
+            });
+        }
+        if cmd == crate::rmapi::gpu::CMD_BIOS_INFO && params.len() == 16 {
+            let count = word(params, 0);
+            let list_ptr = quad(params, 8);
+            return (count != 0 && count <= 32 && list_ptr != 0).then(|| Nested {
+                input: list_ptr,
+                output: list_ptr,
+                len: 8 * count as usize,
+            });
+        }
+        if cmd == memory::CMD_MEM_SURFACE_INFO && params.len() == 16 {
+            let count = word(params, 0);
+            let list_ptr = quad(params, 8);
+            return (count != 0 && count <= 64 && list_ptr != 0).then(|| Nested {
+                input: list_ptr,
+                output: list_ptr,
+                len: 8 * count as usize,
+            });
+        }
+        if cmd == 0x80_0201 && params.len() == 16 {
+            let count = word(params, 0);
+            let list_ptr = quad(params, 8);
+            return (count != 0 && count <= 200 && list_ptr != 0).then(|| Nested {
+                input: list_ptr,
+                output: list_ptr,
+                len: 4 * count as usize,
+            });
+        }
+        if cmd == 0x80_1b01 && params.len() == 16 {
+            let len = word(params, 0);
+            let ptr = quad(params, 8);
+            return (len != 0 && len <= 64 && ptr != 0).then_some(Nested {
+                input: ptr,
+                output: ptr,
+                len: len as usize,
+            });
+        }
+        None
     }
 
     /// Runs the escape without an operating-system side for memory objects: system
@@ -324,6 +490,65 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
         writes: &mut UserWrites,
     ) -> i32 {
         self.execute_with(&mut NoOs, call, top, params, writes)
+    }
+
+    /// `NV_ESC_RM_DUP_OBJECT` (`_nv000655rm`, NVOS55_PARAMETERS): duplicates a resource
+    /// (including `Kind::Memory` VRAM/sysmem objects for CUDA IPC) into another client.
+    fn dup_object(&mut self, caller: &Caller, top: &mut [u8]) -> NvStatus {
+        let dst_client = word(top, 0);
+        let dst_parent = word(top, 4);
+        let mut dst_handle = word(top, 8);
+        let src_client = word(top, 12);
+        let src_handle = word(top, 16);
+        let Some(src_entry) = self.classes.find(src_client, src_handle) else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let src_mem = if src_entry.kind == Kind::Memory {
+            self.classes.memory.find(src_client, src_handle)
+        } else {
+            None
+        };
+        let obj = match self.server.dup_resource(
+            caller,
+            dst_client,
+            dst_parent,
+            &mut dst_handle,
+            src_client,
+            src_handle,
+        ) {
+            Ok(obj) => obj,
+            Err(st) => return st,
+        };
+        set_word(top, 8, dst_handle);
+        if let Some(mut mem) = src_mem {
+            mem.client = obj.client;
+            mem.handle = obj.handle;
+            mem.duped = true;
+            if self.classes.memory.insert(mem).is_err() {
+                return status::INSUFFICIENT_RESOURCES;
+            }
+        }
+        let mut dup_entry = src_entry;
+        dup_entry.client = obj.client;
+        dup_entry.handle = obj.handle;
+        dup_entry.parent = obj.parent;
+        if self.classes.insert_entry(dup_entry).is_err() {
+            return status::INSUFFICIENT_RESOURCES;
+        }
+        status::OK
+    }
+
+    /// `NV_ESC_RM_SHARE` (`_nv000663rm`, NVOS57_PARAMETERS): records/validates share policy.
+    fn share_object(&self, caller: &Caller, top: &[u8]) -> NvStatus {
+        let client = word(top, 0);
+        let handle = word(top, 4);
+        if self.server.client_owner(client) != Some(caller.owner) {
+            return status::INVALID_CLIENT;
+        }
+        if self.server.object(client, handle).is_none() {
+            return status::OBJECT_NOT_FOUND;
+        }
+        status::OK
     }
 
     /// `NV_ESC_RM_MAP_MEMORY` (NVOS33 and a descriptor): `_nv000661rm`, then
@@ -442,6 +667,33 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
                 });
                 status::OK
             }
+            Backing::Register {
+                offset: base,
+                write_only,
+                ..
+            } => {
+                let address = match os.map_register(
+                    object.gpu,
+                    base + offset,
+                    length,
+                    write_only,
+                    descriptor,
+                ) {
+                    Ok(address) => address,
+                    Err(status) => return status,
+                };
+                top[32..40].copy_from_slice(&address.to_le_bytes());
+                // Register mappings return caching type 6 (default/uncached; observed on
+                // 0xc361 and 0x90e6 in rmapi-userspace.md).
+                set_word(top, 44, flags & !(7 << 23) | (6 << 23));
+                let _ = self.classes.memory.add_mapping(memory::Mapping {
+                    client,
+                    memory: handle,
+                    address,
+                    video: false,
+                });
+                status::OK
+            }
             _ => status::NOT_SUPPORTED,
         }
     }
@@ -464,6 +716,7 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
         {
             Some((_, Backing::System { pages, .. })) => os.user_unmap(pages, mapping.address),
             Some((gpu, Backing::Video { .. })) => os.unmap_video(gpu, mapping.address),
+            Some((gpu, Backing::Register { .. })) => os.unmap_register(gpu, mapping.address),
             _ => {}
         }
         status::OK
@@ -489,6 +742,226 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             }
             None => status::OBJECT_NOT_FOUND,
         }
+    }
+
+    /// `NV_ESC_RM_MAP_MEMORY_DMA` (`_nv000659rm`, NVOS46_PARAMETERS, 64 bytes).
+    /// `dmaOffset` is at `+0x30`, `status` is at `+0x38`.
+    fn map_memory_dma(
+        &mut self,
+        engine: &mut dyn Engine,
+        caller: &Caller,
+        top: &mut [u8],
+    ) -> NvStatus {
+        let client = word(top, 0);
+        let dma = word(top, 8);
+        let handle = word(top, 12);
+        if self.server.client_owner(client) != Some(caller.owner) {
+            return status::INVALID_CLIENT;
+        }
+        if self.server.object(client, handle).is_none() {
+            return status::OBJECT_NOT_FOUND;
+        }
+        let mem_offset = quad(top, 0x10);
+        let req_len = quad(top, 0x18);
+        let in_va = quad(top, 0x30);
+        let va = if let Some(Backing::Virtual {
+            range: Some(range), ..
+        }) = self.classes.memory.find(client, dma).map(|m| m.backing)
+        {
+            if in_va >= range.base && in_va <= range.last {
+                in_va
+            } else {
+                range.base.wrapping_add(in_va)
+            }
+        } else if in_va != 0 {
+            in_va
+        } else {
+            0x2_0000_0000u64 | (u64::from(handle & 0xffff) << 20)
+        };
+        top[0x30..0x38].copy_from_slice(&va.to_le_bytes());
+        if let Some(mem) = self.classes.memory.find(client, handle) {
+            let (gpu, size, backing) = (mem.gpu, mem.size, mem.backing);
+            let avail = size.saturating_sub(mem_offset);
+            let map_len = if req_len != 0 {
+                req_len.min(avail)
+            } else {
+                avail
+            };
+            match backing {
+                Backing::System { pages, .. } | Backing::UserPages { pages, .. } => {
+                    return engine.map_default_sysmem(
+                        gpu,
+                        va,
+                        pages,
+                        mem_offset / 0x1000,
+                        map_len.div_ceil(0x1000),
+                    );
+                }
+                Backing::Video {
+                    offset, pte_kind, ..
+                } => {
+                    return engine.map_default_vram(
+                        gpu,
+                        va,
+                        offset.saturating_add(mem_offset),
+                        map_len,
+                        pte_kind,
+                    );
+                }
+                _ => {}
+            }
+        }
+        status::OK
+    }
+
+    /// `NV_ESC_RM_UNMAP_MEMORY_DMA` (`_nv000665rm`, NVOS47_PARAMETERS, 48 bytes).
+    fn unmap_memory_dma(&self, caller: &Caller, top: &[u8]) -> NvStatus {
+        let client = word(top, 0);
+        if self.server.client_owner(client) != Some(caller.owner) {
+            return status::INVALID_CLIENT;
+        }
+        status::OK
+    }
+
+    /// `NV_ESC_RM_ALLOC_MEMORY` (`_nv000636rm` -> `_nv000736rm` -> `_nv015905rm` +
+    /// `_nv054155rm`, NVOS02_PARAMETERS_WITH_FD, 56 bytes) for `0x3e` (system) or `0x40`
+    /// (video) memory: converts NVOS02 into `NV_MEMORY_ALLOCATION_PARAMS`, allocates, and
+    /// when `class == 0x3e` and mapping is requested (`flags >> 30 == 0`), maps and attaches
+    /// the mmap context on `fd` (`top[48..52]`).
+    #[inline(never)]
+    fn alloc_legacy_memory(
+        &mut self,
+        os: &mut dyn OsMemory,
+        engine: &mut dyn Engine,
+        caller: &Caller,
+        top: &mut [u8],
+    ) -> NvStatus {
+        let (root, parent, new, class, flags) = (
+            word(top, 0),
+            word(top, 4),
+            word(top, 8),
+            word(top, 12),
+            word(top, 16),
+        );
+        if (flags & 0xf00) != 0 || ((flags >> 16) & 3) == 1 {
+            return status::INVALID_FLAGS;
+        }
+        let limit = quad(top, 32);
+        let size = limit.saturating_add(1);
+        let mut block = [0u8; memory::PARAMS];
+        set_word(&mut block, 0, 0x7368_696d);
+        if (flags & 0x80000) != 0 {
+            set_word(&mut block, 4, 0xd);
+        }
+        let location = if class == memory::CLASS_SYSTEM {
+            1u32 << 25
+        } else {
+            0u32
+        };
+        let physicality = if (flags >> 4) & 0xf == 0 {
+            2u32 << 27
+        } else {
+            1u32 << 27
+        };
+        let coherency = match (flags >> 12) & 0xf {
+            0 => 0u32,
+            1 => 1u32 << 29,
+            2 => 2u32 << 29,
+            3 => 3u32 << 29,
+            4 => 4u32 << 29,
+            5 => 5u32 << 29,
+            _ => return status::INVALID_FLAGS,
+        };
+        set_word(&mut block, 24, location | physicality | coherency);
+        let mut attr2 = if (flags & 0x40000) == 0 { 8u32 } else { 4u32 };
+        if (flags & 0x100000) != 0 {
+            attr2 |= 0x10000;
+        }
+        if (flags & 0x200000) != 0 {
+            attr2 |= 0x400000;
+        }
+        if (flags & 0x400000) != 0 {
+            attr2 |= 0x800000;
+        }
+        if (flags & 0x8000000) != 0 {
+            attr2 |= 0x80000000;
+        }
+        match (flags >> 25) & 3 {
+            1 => attr2 |= 0x2000000,
+            2 => attr2 |= 0x4000000,
+            _ => {}
+        }
+        set_word(&mut block, 28, attr2);
+        if (flags & 0x80000) != 0 {
+            set_word(&mut block, 8, 0x2000000);
+        }
+        block[64..72].copy_from_slice(&size.to_le_bytes());
+        block[88..96].copy_from_slice(&limit.to_le_bytes());
+        top[24..32].fill(0);
+        let mut alloc = Alloc {
+            root,
+            parent,
+            new,
+            class,
+            flags: 0,
+        };
+        let mut bound = Bound {
+            classes: &mut self.classes,
+            gpus: &mut self.gpus,
+            os,
+            engine,
+            nested: &mut [],
+        };
+        let result = self
+            .server
+            .alloc(caller, &mut alloc, true, &mut block, &mut bound);
+        if result != status::OK {
+            return result;
+        }
+        top[32..40].copy_from_slice(&block[88..96]);
+        if class != memory::CLASS_SYSTEM || (flags >> 30) != 0 {
+            return status::OK;
+        }
+        let Some(object) = self.classes.memory.find(root, new) else {
+            return status::INVALID_STATE;
+        };
+        let Backing::System { pages, .. } = object.backing else {
+            return status::OK;
+        };
+        let address = match os.user_map(pages, 0, 0, size, 3) {
+            Ok(address) => address,
+            Err(status) => return status,
+        };
+        top[24..32].copy_from_slice(&address.to_le_bytes());
+        let base = address & !0xfff;
+        let Some(page_index) = os.match_offset(pages, base) else {
+            os.user_unmap(pages, address);
+            return status::OBJECT_NOT_FOUND;
+        };
+        let descriptor = word(top, 48) as i32;
+        let ctx_status = os.add_context(&MappingContext {
+            descriptor,
+            protection: 3,
+            pages,
+            page_index,
+            address,
+            size,
+            offset: 0,
+            area_base: base,
+            area_size: ((address & 0xfff) + size).div_ceil(0x1000) * 0x1000,
+            caching: 6,
+        });
+        if ctx_status != status::OK {
+            os.user_unmap(pages, address);
+            return ctx_status;
+        }
+        let _ = self.classes.memory.add_mapping(memory::Mapping {
+            client: root,
+            memory: new,
+            address,
+            video: false,
+        });
+        status::OK
     }
 
     /// `NV_ESC_RM_ALLOC_MEMORY` with class 0x71 (`RmAllocOsDescriptor`): user pages are
@@ -609,10 +1082,24 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             system::ESC_CARD_INFO if control_node => {
                 return inventory::card_info(top, &self.gpus);
             }
+            system::ESC_ATTACH_GPUS_TO_FD if control_node => {
+                return self.attach_gpus_to_fd(caller.owner, top);
+            }
             system::ESC_SYS_PARAMS if control_node => {
                 return system::sys_params(&mut self.memblock_size, top);
             }
-            system::ESC_CARD_INFO | system::ESC_SYS_PARAMS => return EINVAL,
+            system::ESC_NUMA_INFO if !control_node => {
+                return system::numa_info(self.memblock_size, top);
+            }
+            system::ESC_WAIT_OPEN_COMPLETE => {
+                return system::wait_open_complete(top);
+            }
+            system::ESC_CARD_INFO
+            | system::ESC_ATTACH_GPUS_TO_FD
+            | system::ESC_SYS_PARAMS
+            | system::ESC_NUMA_INFO => {
+                return EINVAL;
+            }
             // rm_ioctl handles the OS event escapes itself, on either node kind; the
             // record remembers the calling file.
             event::ESC_ALLOC_OS_EVENT => {
@@ -725,12 +1212,20 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
                 }
                 result
             }
+            escape::RM_DUP_OBJECT => self.dup_object(caller, top),
+            escape::RM_SHARE => self.share_object(caller, top),
             escape::RM_MAP_MEMORY => self.map_memory(os, caller, top),
             escape::RM_UNMAP_MEMORY => self.unmap_memory(os, caller, top),
+            0x57 => self.map_memory_dma(engine, caller, top),
+            0x58 => self.unmap_memory_dma(caller, top),
             escape::RM_UPDATE_DEVICE_MAPPING_INFO => self.update_mapping(caller, top),
-            // Any other class takes the legacy NVOS02 path, which has no body here.
             escape::RM_ALLOC_MEMORY if word(top, 12) == memory::CLASS_OS_DESCRIPTOR => {
                 self.alloc_os_descriptor(os, engine, caller, top)
+            }
+            escape::RM_ALLOC_MEMORY
+                if matches!(word(top, 12), memory::CLASS_SYSTEM | memory::CLASS_VIDEO) =>
+            {
+                self.alloc_legacy_memory(os, engine, caller, top)
             }
             _ => return EOPNOTSUPP,
         };
@@ -751,7 +1246,21 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
         nested: &mut [u8],
         writes: &mut UserWrites,
     ) -> NvStatus {
-        if request.object == request.client && request.cmd != memory::CMD_ADDR_SPACE_TYPE {
+        if request.object == request.client
+            && request.cmd != memory::CMD_ADDR_SPACE_TYPE
+            && request.cmd != 0x275
+        {
+            if matches!(
+                request.cmd,
+                CMD_OS_UNIX_EXPORT_OBJECT_TO_FD
+                    | CMD_OS_UNIX_IMPORT_OBJECT_FROM_FD
+                    | CMD_OS_UNIX_GET_EXPORT_OBJECT_INFO
+                    | CMD_OS_UNIX_CREATE_EXPORT_OBJECT_FD
+                    | CMD_OS_UNIX_EXPORT_OBJECTS_TO_FD
+                    | CMD_OS_UNIX_IMPORT_OBJECTS_FROM_FD
+            ) {
+                return self.handle_os_unix_fd_control(os, caller, request, params);
+            }
             // Commands of the client object read the GPU table and no object state.
             self.server
                 .control(caller, request, params, &self.gpus, &mut NoObjects, writes)
@@ -765,6 +1274,392 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             };
             self.server
                 .control(caller, request, params, &NoSystem, &mut bound, writes)
+        }
+    }
+
+    /// `NV_ESC_ATTACH_GPUS_TO_FD` (`nv.c:2525`): validates and attaches GPU IDs to a
+    /// `/dev/nvidiactl` file descriptor (once per file).
+    #[inline(never)]
+    fn attach_gpus_to_fd(&mut self, owner: u64, top: &[u8]) -> i32 {
+        if top.is_empty() || !top.len().is_multiple_of(4) || owner == 0 {
+            return EINVAL;
+        }
+        if self
+            .exports
+            .attached_owners
+            .iter()
+            .flatten()
+            .any(|&o| o == owner)
+        {
+            return EINVAL;
+        }
+        let mut offset = 0;
+        while offset < top.len() {
+            let gpu_id = word(top, offset);
+            if gpu_id != 0 && self.gpus.instance_of(gpu_id).is_none() {
+                return EINVAL;
+            }
+            offset += 4;
+        }
+        let _ = self.exports.attached_owners.insert(owner);
+        0
+    }
+
+    /// Resolves `h_device` to a GPU `device_instance` for OS_UNIX export controls
+    /// (`_nv013833rm`): `h_device == 0` yields `0x20` (`NV0080_MAX_DEVICES`).
+    fn export_device_instance(&self, client: u32, h_device: u32) -> Result<u32, NvStatus> {
+        if h_device == 0 {
+            return Ok(0x20);
+        }
+        let Some(entry) = self.classes.find(client, h_device) else {
+            return Err(status::OBJECT_NOT_FOUND);
+        };
+        if entry.kind != Kind::Device {
+            return Err(status::INVALID_PARAMETER);
+        }
+        Ok(self
+            .gpus
+            .instance_of(entry.gpu_id)
+            .unwrap_or(entry.instance))
+    }
+
+    /// Initializes an `ExportFd` record on `fd_owner` (`_nv013833rm`).
+    #[inline(never)]
+    fn init_export_fd(
+        &mut self,
+        fd_owner: u64,
+        client: u32,
+        h_device: u32,
+        max_objects: u16,
+        metadata: Option<&[u8]>,
+    ) -> NvStatus {
+        if self.exports.find_fd(fd_owner).is_some() {
+            return status::STATE_IN_USE;
+        }
+        let device_instance = match self.export_device_instance(client, h_device) {
+            Ok(inst) => inst,
+            Err(st) => return st,
+        };
+        let Some(slot_idx) = self.exports.fds.alloc_slot() else {
+            return status::INSUFFICIENT_RESOURCES;
+        };
+        self.exports.fds[slot_idx] = Some(ExportFd {
+            owner: fd_owner,
+            device_instance,
+            gpu_instance_id: u32::MAX,
+            max_objects,
+            metadata: [0; 64],
+        });
+        if let (Some(src), Some(fd_rec)) = (metadata, self.exports.fds[slot_idx].as_mut()) {
+            let mut i = 0;
+            while i < 64 && i < src.len() {
+                fd_rec.metadata[i] = src[i];
+                i += 1;
+            }
+        }
+        status::OK
+    }
+
+    /// Snapshots `(client, h_object)` into export slot `(fd_owner, index)` (`_nv000759rm`).
+    #[inline(never)]
+    fn export_slot(&mut self, fd_owner: u64, index: u16, client: u32, h_object: u32) -> NvStatus {
+        let Some((class, internal_class, high_priority)) =
+            self.server.resource_meta(client, h_object)
+        else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let Some(entry) = self.classes.find(client, h_object) else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let mem = if entry.kind == Kind::Memory {
+            self.classes.memory.find(client, h_object)
+        } else {
+            None
+        };
+        let slot_idx = if let Some(existing) = self.exports.find_slot(fd_owner, index) {
+            existing
+        } else if let Some(free) = self.exports.slots.alloc_slot() {
+            free
+        } else {
+            return status::INSUFFICIENT_RESOURCES;
+        };
+        self.exports.slots[slot_idx] = Some(ExportedObject {
+            fd_owner,
+            index,
+            class,
+            internal_class,
+            high_priority,
+            entry,
+            mem,
+        });
+        status::OK
+    }
+
+    /// Imports exported slot `(fd_owner, index)` into `(client, h_parent, h_object)` (`_nv000783rm`).
+    #[inline(never)]
+    fn import_slot(
+        &mut self,
+        caller: &Caller,
+        fd_owner: u64,
+        index: u16,
+        dst_client: u32,
+        dst_parent: u32,
+        dst_handle: &mut u32,
+    ) -> Result<u8, NvStatus> {
+        let Some(slot_idx) = self.exports.find_slot(fd_owner, index) else {
+            return Err(status::INVALID_PARAMETER);
+        };
+        let Some(exp) = self.exports.slots[slot_idx] else {
+            return Err(status::INVALID_PARAMETER);
+        };
+        let obj = self.server.import_resource(
+            caller,
+            dst_client,
+            dst_parent,
+            dst_handle,
+            exp.class,
+            exp.internal_class,
+            exp.high_priority,
+        )?;
+        let mut obj_type = 1u8;
+        if let Some(mut mem) = exp.mem {
+            obj_type = match mem.backing {
+                Backing::Video { .. } => 1,
+                Backing::System { .. } | Backing::UserPages { .. } => 2,
+                _ => 1,
+            };
+            mem.client = obj.client;
+            mem.handle = obj.handle;
+            mem.duped = true;
+            if self.classes.memory.insert(mem).is_err() {
+                return Err(status::INSUFFICIENT_RESOURCES);
+            }
+        }
+        let mut dup_entry = exp.entry;
+        dup_entry.client = obj.client;
+        dup_entry.handle = obj.handle;
+        dup_entry.parent = obj.parent;
+        if self.classes.insert_entry(dup_entry).is_err() {
+            return Err(status::INSUFFICIENT_RESOURCES);
+        }
+        Ok(obj_type)
+    }
+
+    /// `NV0000_CTRL_CMD_OS_UNIX_*_FD` controls (`0x3d05`, `0x3d06`, `0x3d08`, `0x3d0a`, `0x3d0b`, `0x3d0c`).
+    #[inline(never)]
+    fn handle_os_unix_fd_control(
+        &mut self,
+        os: &dyn OsMemory,
+        caller: &Caller,
+        request: &Control,
+        params: &mut [u8],
+    ) -> NvStatus {
+        if self.server.client_owner(request.client) != Some(caller.owner) {
+            return status::INVALID_CLIENT;
+        }
+        match request.cmd {
+            CMD_OS_UNIX_EXPORT_OBJECT_TO_FD => {
+                if params.len() != 24 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let obj_type = word(params, 0);
+                let h_device = word(params, 4);
+                let h_object = word(params, 12);
+                let fd = word(params, 16) as i32;
+                let flags = word(params, 20);
+                if (flags & 1) != 0 || obj_type != 1 || fd == -1 {
+                    return status::INVALID_PARAMETER;
+                }
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let st = self.init_export_fd(fd_owner, request.client, h_device, 1, None);
+                if st != status::OK {
+                    return st;
+                }
+                let st = self.export_slot(fd_owner, 0, request.client, h_object);
+                if st != status::OK {
+                    self.exports.purge_owner(fd_owner);
+                }
+                st
+            }
+            CMD_OS_UNIX_IMPORT_OBJECT_FROM_FD => {
+                if params.len() != 20 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let fd = word(params, 0) as i32;
+                let obj_type = word(params, 4);
+                let h_parent = word(params, 12);
+                let mut h_object = word(params, 16);
+                if obj_type != 1 || fd == -1 {
+                    return status::INVALID_PARAMETER;
+                }
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let Some(fd_idx) = self.exports.find_fd(fd_owner) else {
+                    return status::INVALID_PARAMETER;
+                };
+                if self.exports.fds[fd_idx].is_none_or(|f| f.max_objects == 0) {
+                    return status::INVALID_PARAMETER;
+                }
+                match self.import_slot(caller, fd_owner, 0, request.client, h_parent, &mut h_object)
+                {
+                    Ok(_) => {
+                        set_word(params, 16, h_object);
+                        status::OK
+                    }
+                    Err(st) => st,
+                }
+            }
+            CMD_OS_UNIX_GET_EXPORT_OBJECT_INFO => {
+                if params.len() != 80 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let fd = word(params, 0) as i32;
+                if fd < 0 {
+                    return status::INVALID_PARAMETER;
+                }
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let Some(fd_idx) = self.exports.find_fd(fd_owner) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let Some(info) = self.exports.fds[fd_idx] else {
+                    return status::INVALID_PARAMETER;
+                };
+                set_word(params, 4, info.device_instance);
+                set_word(params, 8, info.gpu_instance_id);
+                let max_bytes = info.max_objects.to_le_bytes();
+                params[12] = max_bytes[0];
+                params[13] = max_bytes[1];
+                let mut i = 0;
+                while i < 64 {
+                    params[14 + i] = info.metadata[i];
+                    i += 1;
+                }
+                status::OK
+            }
+            CMD_OS_UNIX_CREATE_EXPORT_OBJECT_FD => {
+                if params.len() != 76 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let h_device = word(params, 0);
+                let max_objects = u16::from_le_bytes([params[4], params[5]]);
+                let fd = word(params, 72) as i32;
+                if max_objects == 0 {
+                    return status::INVALID_PARAMETER;
+                }
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                self.init_export_fd(
+                    fd_owner,
+                    request.client,
+                    h_device,
+                    max_objects,
+                    Some(&params[6..70]),
+                )
+            }
+            CMD_OS_UNIX_EXPORT_OBJECTS_TO_FD => {
+                if params.len() != 2128 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let fd = word(params, 0) as i32;
+                let h_device = word(params, 4);
+                let max_objects = u16::from_le_bytes([params[8], params[9]]);
+                let num_objects = u16::from_le_bytes([params[0x84c], params[0x84d]]);
+                let index = u16::from_le_bytes([params[0x84e], params[0x84f]]);
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                if self.exports.find_fd(fd_owner).is_none() {
+                    if max_objects == 0 {
+                        return status::INVALID_PARAMETER;
+                    }
+                    let st = self.init_export_fd(
+                        fd_owner,
+                        request.client,
+                        h_device,
+                        max_objects,
+                        Some(&params[10..74]),
+                    );
+                    if st != status::OK {
+                        return st;
+                    }
+                }
+                if num_objects > 512 {
+                    return status::INVALID_PARAMETER;
+                }
+                let Some(fd_idx) = self.exports.find_fd(fd_owner) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let fd_max = self.exports.fds[fd_idx].map_or(0, |f| f.max_objects);
+                if u32::from(index) + u32::from(num_objects) > u32::from(fd_max) {
+                    return status::OUT_OF_RANGE;
+                }
+                let mut i = 0u16;
+                while i < num_objects {
+                    let h_obj = word(params, 0x4c + 4 * usize::from(i));
+                    if h_obj != 0 {
+                        let st = self.export_slot(fd_owner, index + i, request.client, h_obj);
+                        if st != status::OK {
+                            return st;
+                        }
+                    }
+                    i += 1;
+                }
+                status::OK
+            }
+            CMD_OS_UNIX_IMPORT_OBJECTS_FROM_FD => {
+                if params.len() != 652 {
+                    return status::INVALID_PARAM_STRUCT;
+                }
+                let fd = word(params, 0) as i32;
+                let h_parent = word(params, 4);
+                let num_objects = u16::from_le_bytes([params[0x288], params[0x289]]);
+                let index = u16::from_le_bytes([params[0x28a], params[0x28b]]);
+                let Some(fd_owner) = os.ctl_fd_owner(fd) else {
+                    return status::INVALID_PARAMETER;
+                };
+                let Some(fd_idx) = self.exports.find_fd(fd_owner) else {
+                    return status::INVALID_PARAMETER;
+                };
+                if num_objects > 128 {
+                    return status::INVALID_PARAMETER;
+                }
+                let fd_max = self.exports.fds[fd_idx].map_or(0, |f| f.max_objects);
+                if u32::from(index) + u32::from(num_objects) > u32::from(fd_max) {
+                    return status::OUT_OF_RANGE;
+                }
+                let mut i = 0u16;
+                while i < num_objects {
+                    let slot_idx = index + i;
+                    if self.exports.find_slot(fd_owner, slot_idx).is_none() {
+                        params[0x208 + usize::from(i)] = 0;
+                    } else {
+                        let mut h_obj = word(params, 8 + 4 * usize::from(i));
+                        match self.import_slot(
+                            caller,
+                            fd_owner,
+                            slot_idx,
+                            request.client,
+                            h_parent,
+                            &mut h_obj,
+                        ) {
+                            Ok(obj_type) => {
+                                set_word(params, 8 + 4 * usize::from(i), h_obj);
+                                params[0x208 + usize::from(i)] = obj_type;
+                            }
+                            Err(st) => return st,
+                        }
+                    }
+                    i += 1;
+                }
+                status::OK
+            }
+            _ => status::NOT_SUPPORTED,
         }
     }
 
@@ -787,7 +1682,7 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
         engine: &mut dyn Engine,
         owner: u64,
     ) -> usize {
-        for index in 0..event::OS_EVENTS {
+        for index in 0..self.classes.events.os.len() {
             if self.classes.events.os[index]
                 .is_some_and(|record| self.server.client_owner(record.client) == Some(owner))
             {
@@ -795,6 +1690,7 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             }
         }
         self.classes.events.purge_file(owner);
+        self.exports.purge_owner(owner);
         let mut bound = Bound {
             classes: &mut self.classes,
             gpus: &mut self.gpus,
@@ -850,11 +1746,32 @@ impl<const C: usize, const R: usize> ControlNode<C, R> {
             fuse: values[1],
         });
         let mut words = [0u32; kernel_ce::REGISTERS.len()];
-        words.copy_from_slice(&values[2..]);
+        words.copy_from_slice(&values[2..2 + kernel_ce::REGISTERS.len()]);
         facts.ce = match CeMapping::from_registers(&words) {
             Some(mapping) => CeState::Loaded(mapping),
             None => CeState::Unknown,
         };
+        let mut fs_words = [0u32; 9];
+        fs_words.copy_from_slice(&values[13..22]);
+        facts.gr_fs = Some(crate::rmapi::gpu::GrFloorsweeping::from_registers(
+            &fs_words,
+        ));
+        facts.ecc_enabled = (values[22] & 1) != 0;
+        let mut active_nvlink_mask = 0u32;
+        for (link, &val) in values[23..29].iter().enumerate() {
+            if (val >> 20) != 0xbad && (val & 0xff) == 3 {
+                active_nvlink_mask |= 1u32 << link;
+            }
+        }
+        facts.active_nvlink_mask = active_nvlink_mask;
+        let tsense = values[29];
+        if (tsense >> 20) != 0xbad {
+            let c = crate::gpu::thermal_power::NvTemp::from_tsense_raw(tsense).whole_celsius();
+            if (1..=125).contains(&c) {
+                facts.temp_celsius = c;
+            }
+        }
+        facts.gpu_initialized = true;
         Ok(())
     }
 

@@ -860,4 +860,20 @@ fn the_space_fits_kernel_storage() {
     };
     assert_eq!(space.init(&mut io, &plan), Ok(NvStatus::OK));
     assert_eq!(space.set_inputs(inputs), Err(NvStatus::INVALID_ARGUMENT));
+    let res = space.map(
+        &mut io,
+        &plan,
+        Mapping {
+            address: 0,
+            bytes: 0x8000_0000,
+            page: PageSize::Huge,
+            downward: false,
+            read_only: false,
+        },
+    );
+    assert_eq!(
+        res,
+        Ok(Ok(0x20_0000)),
+        "2 GiB huge-page BAR1 identity map: {res:?}"
+    );
 }

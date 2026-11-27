@@ -58,6 +58,7 @@ impl PciIdentity {
 pub struct KernelGpu {
     // One base reference belongs to the PCI driver until removal's last action.
     lifetime: AtomicU32,
+    pm: PmState,
     cleanup: Option<Cleanup>,
     pci: NonNull<c_void>,
     dma: Option<LinuxDma>,
@@ -69,6 +70,203 @@ pub struct KernelGpu {
     // Only the actual operation mutex grants mutable access while leases live.
     // The opaque CPU graph contains no GpuLease back to its own containing GPU.
     software: UnsafeCell<Option<SoftwareOwner>>,
+}
+
+/// Exact `nv_pm_action_t` values from 580.178.04 `rm_power_management` (`0x6ee4bd0`)
+/// and `_nv000816rm`: `0 = HIBERNATE`, `1 = STANDBY`, `2 = RESUME`.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PmAction {
+    Hibernate = 0,
+    Standby = 1,
+    Resume = 2,
+}
+
+impl PmAction {
+    pub const fn from_u32(raw: u32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Hibernate),
+            1 => Some(Self::Standby),
+            2 => Some(Self::Resume),
+            _ => None,
+        }
+    }
+}
+
+/// Bitflags in `PmState::flags`, matching 580.178.04 `NV_FLAG_SUSPENDED`,
+/// `_nv000816rm` hibernate flag (`lVar8 + 0x1e0`), and `_nv000768rm` RTD3
+/// runtime-suspended flag (`OBJGPU + 0x95b`).
+pub const PM_FLAG_SUSPENDED: u32 = 1 << 0;
+pub const PM_FLAG_HIBERNATED: u32 = 1 << 1;
+pub const PM_FLAG_RUNTIME_SUSPENDED: u32 = 1 << 2;
+pub const PM_FLAG_RUNTIME_ENGINES_SAVED: u32 = 1 << 3;
+
+/// Resume output flag bits returned to the Linux PCI PM adapter.
+pub const PM_RESUME_FLAG_FROM_HIBERNATE: u32 = 1 << 0;
+pub const PM_RESUME_FLAG_RESTART_RUNTIME: u32 = 1 << 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuspendDecision {
+    /// Device is already suspended; `suspend_count` was incremented (nested S3/S4).
+    Nested,
+    /// Caller must notify modeset suspend, quiesce engines, and save PCI state.
+    Perform,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResumeDecision {
+    /// Device is not suspended; no-op.
+    AlreadyRunning,
+    /// Nested suspend depth decremented but still > 0; stay suspended.
+    NestedRemaining,
+    /// Caller must restore PCI state, restart engines if requested, finish resume, and notify modeset.
+    Perform {
+        from_hibernate: bool,
+        restart_runtime: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeSuspendDecision {
+    Noop,
+    Perform,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeResumeDecision {
+    Noop,
+    Perform { restart_runtime: bool },
+}
+
+/// Per-GPU S3/S4 + RTD3 dynamic power management state machine.
+pub struct PmState {
+    flags: AtomicU32,
+    suspend_count: AtomicU32,
+    transitions: AtomicU32,
+}
+
+impl PmState {
+    pub const fn new() -> Self {
+        Self {
+            flags: AtomicU32::new(0),
+            suspend_count: AtomicU32::new(0),
+            transitions: AtomicU32::new(0),
+        }
+    }
+
+    pub fn flags(&self) -> u32 {
+        self.flags.load(Ordering::Acquire)
+    }
+
+    pub fn is_suspended(&self) -> bool {
+        self.flags() & PM_FLAG_SUSPENDED != 0
+    }
+
+    pub fn is_runtime_suspended(&self) -> bool {
+        self.flags() & PM_FLAG_RUNTIME_SUSPENDED != 0
+    }
+
+    pub fn suspend_count(&self) -> u32 {
+        self.suspend_count.load(Ordering::Acquire)
+    }
+
+    pub fn transitions(&self) -> u32 {
+        self.transitions.load(Ordering::Acquire)
+    }
+
+    /// Mirrors 580.178.04 `nvidia_suspend` (`nv.c:4499-4545`) and `_nv000816rm`.
+    pub fn begin_suspend(
+        &self,
+        action: PmAction,
+        runtime_was_active: bool,
+    ) -> Result<SuspendDecision, i32> {
+        if matches!(action, PmAction::Resume) {
+            return Err(-22);
+        }
+        let cur = self.flags.load(Ordering::Acquire);
+        if cur & PM_FLAG_SUSPENDED != 0 {
+            let incremented = self
+                .suspend_count
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_add(1));
+            return match incremented {
+                Ok(_) => Ok(SuspendDecision::Nested),
+                Err(_) => Err(-75),
+            };
+        }
+        let mut next = PM_FLAG_SUSPENDED;
+        if matches!(action, PmAction::Hibernate) {
+            next |= PM_FLAG_HIBERNATED;
+        }
+        if runtime_was_active || (cur & PM_FLAG_RUNTIME_ENGINES_SAVED != 0) {
+            next |= PM_FLAG_RUNTIME_ENGINES_SAVED;
+        }
+        self.flags.store(next, Ordering::Release);
+        Ok(SuspendDecision::Perform)
+    }
+
+    /// Rolls back a failed `begin_suspend`, matching `nv_pmops_suspend`/`nv_pmops_freeze`.
+    pub fn rollback_suspend(&self) {
+        self.flags.store(0, Ordering::Release);
+        self.suspend_count.store(0, Ordering::Release);
+    }
+
+    /// Mirrors 580.178.04 `nvidia_resume` (`nv.c:4575-4594`) and `_nv000816rm`.
+    pub fn begin_resume(&self) -> ResumeDecision {
+        let cur = self.flags.load(Ordering::Acquire);
+        if cur & PM_FLAG_SUSPENDED == 0 {
+            return ResumeDecision::AlreadyRunning;
+        }
+        if self
+            .suspend_count
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return ResumeDecision::NestedRemaining;
+        }
+        ResumeDecision::Perform {
+            from_hibernate: cur & PM_FLAG_HIBERNATED != 0,
+            restart_runtime: cur & PM_FLAG_RUNTIME_ENGINES_SAVED != 0,
+        }
+    }
+
+    pub fn finish_resume(&self) {
+        self.flags.store(0, Ordering::Release);
+        self.transitions.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Mirrors 580.178.04 `rm_transition_dynamic_power(enter=true)` (`0x6ee4ee0`)
+    /// and `_nv000768rm`: returns `-EAGAIN` (`-11`) when active leases hold the GPU.
+    pub fn runtime_suspend(
+        &self,
+        active_refs: u32,
+        runtime_was_active: bool,
+    ) -> Result<RuntimeSuspendDecision, i32> {
+        let cur = self.flags.load(Ordering::Acquire);
+        if cur & (PM_FLAG_SUSPENDED | PM_FLAG_RUNTIME_SUSPENDED) != 0 {
+            return Ok(RuntimeSuspendDecision::Noop);
+        }
+        if active_refs > 1 {
+            return Err(-11);
+        }
+        let mut next = cur | PM_FLAG_RUNTIME_SUSPENDED;
+        if runtime_was_active {
+            next |= PM_FLAG_RUNTIME_ENGINES_SAVED;
+        }
+        self.flags.store(next, Ordering::Release);
+        Ok(RuntimeSuspendDecision::Perform)
+    }
+
+    /// Mirrors 580.178.04 `rm_transition_dynamic_power(enter=false)` (`0x6ee4ee0`).
+    pub fn runtime_resume(&self) -> RuntimeResumeDecision {
+        let cur = self.flags.load(Ordering::Acquire);
+        if cur & PM_FLAG_SUSPENDED != 0 || cur & PM_FLAG_RUNTIME_SUSPENDED == 0 {
+            return RuntimeResumeDecision::Noop;
+        }
+        let restart_runtime = cur & PM_FLAG_RUNTIME_ENGINES_SAVED != 0;
+        self.flags.store(0, Ordering::Release);
+        self.transitions.fetch_add(1, Ordering::AcqRel);
+        RuntimeResumeDecision::Perform { restart_runtime }
+    }
 }
 /// Linear private per-device CPU graph. Finish releases the instance only AFTER
 /// graph children and DMA have closed; failed phases retain the exact owner.
@@ -523,6 +721,7 @@ impl KernelGpu {
         let dma = LinuxDma::from_owned_pci(pci, 32).map_err(|e| e.0)?;
         Ok(Self {
             lifetime: AtomicU32::new(1),
+            pm: PmState::new(),
             cleanup: None,
             pci: NonNull::new_unchecked(pci),
             dma: Some(dma),
@@ -775,4 +974,313 @@ pub unsafe extern "C" fn nv_rs_gpu_release_driver(storage: *mut KernelGpu) {
 pub unsafe extern "C" fn nv_rs_gpu_retry_cleanup(storage: *mut KernelGpu) {
     release(storage);
 }
+
+/// Begin S3 (`action = 1`, Standby) or S4 (`action = 0`, Hibernate) suspend.
+/// Returns `1` when caller must perform hardware/modeset suspend, `0` when
+/// already suspended (nested refcount incremented), or negative errno.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_suspend_begin(
+    storage: *mut KernelGpu,
+    action: u32,
+    runtime_was_active: bool,
+    out_gpu_id: *mut u32,
+) -> i32 {
+    if !valid(storage) {
+        return -22;
+    }
+    let Some(pm_action) = PmAction::from_u32(action) else {
+        return -22;
+    };
+    let state = (&*ptr::addr_of!((*storage).lifetime)).load(Ordering::Acquire);
+    if state & (REMOVED | CLOSED) != 0 {
+        return -19;
+    }
+    if !out_gpu_id.is_null() {
+        let gpu_id = (*storage).pci_identity.map_or(0, PciIdentity::gpu_id);
+        ptr::write(out_gpu_id, gpu_id);
+    }
+    match (&*ptr::addr_of!((*storage).pm)).begin_suspend(pm_action, runtime_was_active) {
+        Ok(SuspendDecision::Nested) => 0,
+        Ok(SuspendDecision::Perform) => 1,
+        Err(errno) => errno,
+    }
+}
+
+/// Roll back a failed suspend transition.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_suspend_rollback(storage: *mut KernelGpu) {
+    if !valid(storage) {
+        return;
+    }
+    (&*ptr::addr_of!((*storage).pm)).rollback_suspend();
+}
+
+/// Begin S3/S4 resume. Returns `1` when caller must restore PCI/hardware and
+/// call `nv_rs_gpu_pm_resume_finish`, `0` for no-op / nested remaining, or `< 0`.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_resume_begin(
+    storage: *mut KernelGpu,
+    out_flags: *mut u32,
+    out_gpu_id: *mut u32,
+) -> i32 {
+    if !valid(storage) {
+        return -22;
+    }
+    let state = (&*ptr::addr_of!((*storage).lifetime)).load(Ordering::Acquire);
+    if state & (REMOVED | CLOSED) != 0 {
+        return -19;
+    }
+    if !out_gpu_id.is_null() {
+        let gpu_id = (*storage).pci_identity.map_or(0, PciIdentity::gpu_id);
+        ptr::write(out_gpu_id, gpu_id);
+    }
+    match (&*ptr::addr_of!((*storage).pm)).begin_resume() {
+        ResumeDecision::AlreadyRunning | ResumeDecision::NestedRemaining => {
+            if !out_flags.is_null() {
+                ptr::write(out_flags, 0);
+            }
+            0
+        }
+        ResumeDecision::Perform {
+            from_hibernate,
+            restart_runtime,
+        } => {
+            if !out_flags.is_null() {
+                let mut flags = 0u32;
+                if from_hibernate {
+                    flags |= PM_RESUME_FLAG_FROM_HIBERNATE;
+                }
+                if restart_runtime {
+                    flags |= PM_RESUME_FLAG_RESTART_RUNTIME;
+                }
+                ptr::write(out_flags, flags);
+            }
+            1
+        }
+    }
+}
+
+/// Complete S3/S4 resume after hardware & runtime engines are back online.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_resume_finish(storage: *mut KernelGpu) {
+    if !valid(storage) {
+        return;
+    }
+    (&*ptr::addr_of!((*storage).pm)).finish_resume();
+}
+
+/// RTD3 dynamic runtime suspend (`nv_pmops_runtime_suspend` -> `rm_transition_dynamic_power`).
+/// Returns `1` to perform D3hot transition, `0` for no-op, `-11` (`-EAGAIN`) if
+/// active leases hold the GPU, or negative errno.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_runtime_suspend(
+    storage: *mut KernelGpu,
+    runtime_was_active: bool,
+) -> i32 {
+    if !valid(storage) {
+        return -22;
+    }
+    let state = (&*ptr::addr_of!((*storage).lifetime)).load(Ordering::Acquire);
+    if state & (REMOVED | CLOSED) != 0 {
+        return -19;
+    }
+    let refs = state & REFERENCES;
+    match (&*ptr::addr_of!((*storage).pm)).runtime_suspend(refs, runtime_was_active) {
+        Ok(RuntimeSuspendDecision::Noop) => 0,
+        Ok(RuntimeSuspendDecision::Perform) => 1,
+        Err(errno) => errno,
+    }
+}
+
+/// RTD3 dynamic runtime resume (`nv_pmops_runtime_resume`).
+/// Returns `1` when caller must restore D0 and restart runtime engines if
+/// `out_flags & PM_RESUME_FLAG_RESTART_RUNTIME`, `0` for no-op, or `< 0`.
+/// # Safety
+/// `storage` is a live `KernelGpu` owned by the PCI driver.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_runtime_resume(
+    storage: *mut KernelGpu,
+    out_flags: *mut u32,
+) -> i32 {
+    if !valid(storage) {
+        return -22;
+    }
+    let state = (&*ptr::addr_of!((*storage).lifetime)).load(Ordering::Acquire);
+    if state & (REMOVED | CLOSED) != 0 {
+        return -19;
+    }
+    match (&*ptr::addr_of!((*storage).pm)).runtime_resume() {
+        RuntimeResumeDecision::Noop => {
+            if !out_flags.is_null() {
+                ptr::write(out_flags, 0);
+            }
+            0
+        }
+        RuntimeResumeDecision::Perform { restart_runtime } => {
+            if !out_flags.is_null() {
+                let flags = if restart_runtime {
+                    PM_RESUME_FLAG_RESTART_RUNTIME
+                } else {
+                    0
+                };
+                ptr::write(out_flags, flags);
+            }
+            1
+        }
+    }
+}
+
+/// Query whether the GPU is currently in system S3/S4 suspend.
+/// # Safety
+/// `storage` is a live `KernelGpu` or null.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_gpu_pm_is_suspended(storage: *const KernelGpu) -> bool {
+    if !valid(storage) {
+        return false;
+    }
+    (&*ptr::addr_of!((*storage).pm)).is_suspended()
+}
+
 const _: () = assert!(mem::size_of::<ProbeInfo>() == 20);
+
+#[cfg(test)]
+mod pm_tests {
+    use super::*;
+
+    #[test]
+    fn s3_standby_resume_and_nested_count() {
+        let pm = PmState::new();
+        assert!(!pm.is_suspended());
+        assert_eq!(pm.begin_resume(), ResumeDecision::AlreadyRunning);
+        assert_eq!(pm.begin_suspend(PmAction::Resume, false), Err(-22));
+
+        assert_eq!(
+            pm.begin_suspend(PmAction::Standby, true),
+            Ok(SuspendDecision::Perform)
+        );
+        assert!(pm.is_suspended());
+        assert_eq!(pm.suspend_count(), 0);
+
+        // Nested suspend increments suspend_count without repeating hardware teardown.
+        assert_eq!(
+            pm.begin_suspend(PmAction::Standby, false),
+            Ok(SuspendDecision::Nested)
+        );
+        assert_eq!(pm.suspend_count(), 1);
+
+        // First resume decrements nested depth and stays suspended.
+        assert_eq!(pm.begin_resume(), ResumeDecision::NestedRemaining);
+        assert!(pm.is_suspended());
+        assert_eq!(pm.suspend_count(), 0);
+
+        // Final resume performs hardware restore with saved runtime flag.
+        assert_eq!(
+            pm.begin_resume(),
+            ResumeDecision::Perform {
+                from_hibernate: false,
+                restart_runtime: true,
+            }
+        );
+        pm.finish_resume();
+        assert!(!pm.is_suspended());
+        assert_eq!(pm.transitions(), 1);
+    }
+
+    #[test]
+    fn s4_hibernate_restore_and_rollback() {
+        let pm = PmState::new();
+        assert_eq!(
+            pm.begin_suspend(PmAction::Hibernate, false),
+            Ok(SuspendDecision::Perform)
+        );
+        assert_eq!(
+            pm.begin_resume(),
+            ResumeDecision::Perform {
+                from_hibernate: true,
+                restart_runtime: false,
+            }
+        );
+        pm.finish_resume();
+        assert!(!pm.is_suspended());
+        assert_eq!(pm.transitions(), 1);
+
+        // Rollback clears suspended state cleanly.
+        assert_eq!(
+            pm.begin_suspend(PmAction::Standby, true),
+            Ok(SuspendDecision::Perform)
+        );
+        pm.rollback_suspend();
+        assert!(!pm.is_suspended());
+        assert_eq!(pm.begin_resume(), ResumeDecision::AlreadyRunning);
+    }
+
+    #[test]
+    fn rtd3_runtime_suspend_busy_eagain_and_resume() {
+        let pm = PmState::new();
+        // Active lease (refs > 1) returns -EAGAIN (-11), matching rm_transition_dynamic_power bTryAgain.
+        assert_eq!(pm.runtime_suspend(2, true), Err(-11));
+        assert!(!pm.is_runtime_suspended());
+
+        // Idle (refs == 1) enters runtime suspend.
+        assert_eq!(
+            pm.runtime_suspend(1, true),
+            Ok(RuntimeSuspendDecision::Perform)
+        );
+        assert!(pm.is_runtime_suspended());
+        assert_eq!(
+            pm.runtime_suspend(1, true),
+            Ok(RuntimeSuspendDecision::Noop)
+        );
+
+        // Runtime resume returns saved runtime_engines state.
+        assert_eq!(
+            pm.runtime_resume(),
+            RuntimeResumeDecision::Perform {
+                restart_runtime: true
+            }
+        );
+        assert!(!pm.is_runtime_suspended());
+        assert_eq!(pm.runtime_resume(), RuntimeResumeDecision::Noop);
+        assert_eq!(pm.transitions(), 1);
+    }
+
+    #[test]
+    fn system_suspend_overrides_rtd3_runtime_suspend() {
+        let pm = PmState::new();
+        assert_eq!(
+            pm.runtime_suspend(1, true),
+            Ok(RuntimeSuspendDecision::Perform)
+        );
+        // Entering S3 while runtime-suspended preserves saved runtime_engines flag.
+        assert_eq!(
+            pm.begin_suspend(PmAction::Standby, false),
+            Ok(SuspendDecision::Perform)
+        );
+        // While system-suspended, runtime PM is a no-op (matches rm_transition_dynamic_power flag check).
+        assert_eq!(
+            pm.runtime_suspend(1, false),
+            Ok(RuntimeSuspendDecision::Noop)
+        );
+        assert_eq!(pm.runtime_resume(), RuntimeResumeDecision::Noop);
+        assert_eq!(
+            pm.begin_resume(),
+            ResumeDecision::Perform {
+                from_hibernate: false,
+                restart_runtime: true,
+            }
+        );
+        pm.finish_resume();
+        assert!(!pm.is_suspended());
+        assert!(!pm.is_runtime_suspended());
+    }
+}

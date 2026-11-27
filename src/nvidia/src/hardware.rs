@@ -243,6 +243,26 @@ mod tests {
         assert!(!pci_admitted(3, 1, 0x10de, 0x1db5, 0, 0));
         assert!(!pci_admitted(3, 2, 1, 0x1db5, 0, 0));
         assert!(pci_admitted(3, 2, 0x10de, 0x1db5, 0x10de, 0x1249));
+        // Representative Maxwell (GM200), Pascal (GP100), Volta (GV100), Turing (TU102),
+        // Ampere (GA100/GA102), Ada (AD102), Hopper (GH100), Blackwell (GB100/GB202) IDs
+        // are cleanly admitted for both VGA (subclass 0) and 3D controller (subclass 2).
+        for (subclass, device) in [
+            (0u32, 0x17c8u16), // GM200
+            (2, 0x15f8),       // GP100
+            (2, 0x1db5),       // GV100
+            (0, 0x1e04),       // TU102
+            (2, 0x20b0),       // GA100
+            (0, 0x2204),       // GA102
+            (0, 0x2684),       // AD102
+            (2, 0x2330),       // GH100
+            (2, 0x2900),       // GB100
+            (0, 0x2b85),       // GB202
+        ] {
+            assert!(
+                pci_admitted(3, subclass, 0x10de, device, 0x10de, 0),
+                "expected Maxwell-Blackwell device {device:#x} (subclass {subclass}) to be admitted"
+            );
+        }
     }
     #[test]
     fn tuples_require_factory() {

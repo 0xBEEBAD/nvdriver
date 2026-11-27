@@ -31,6 +31,7 @@ use crate::fifo::{self, RamfcParameters, RamfcServices};
 use crate::mmu::ramin::Aperture;
 use crate::rmapi::channel_image::{self as image, Op, PdbWords};
 use crate::rmapi::memory::{Backing, OsMemory, OsToken};
+use crate::rmapi::slab::{DefaultAlloc, RmAlloc, Slab};
 use crate::rmapi::status;
 use crate::rmapi::vaspace::VaSpace;
 use nv_rs_abi::NvStatus;
@@ -40,6 +41,8 @@ pub const CLASS_SHARE: u32 = 0x9067;
 pub const CLASS_CHANNEL: u32 = 0xc36f;
 pub const CLASS_COMPUTE: u32 = 0xc3c0;
 pub const CLASS_COPY: u32 = 0xc3b5;
+pub const CLASS_NVDEC: u32 = 0xc3b0;
+pub const CLASS_NVENC: u32 = 0xc3b7;
 /// Internal classes the constructors allocate themselves: the two graphics context
 /// objects of a group and the physical channel (`PHYSICAL_CHANNEL_GPFIFO`).
 pub const CLASS_GROUP_CONTEXT: u32 = 0x93;
@@ -51,8 +54,28 @@ pub const CMD_SET_TIMESLICE: u32 = 0xa06c_0103;
 pub const CMD_PREEMPT: u32 = 0xa06c_0105;
 pub const CMD_CHANNEL_LIST: u32 = 0x80_170d;
 pub const CMD_CLASS_ENGINE_ID: u32 = 0x906f_0101;
+pub const CMD_CHANNEL_SCHEDULE: u32 = 0xa06f_0103;
+pub const CMD_CHANNEL_BIND: u32 = 0xa06f_0104;
 pub const CMD_WORK_SUBMIT_TOKEN: u32 = 0xc36f_0108;
+pub const CMD_SET_WORK_SUBMIT_TOKEN_NOTIF: u32 = 0xc36f_010a;
 pub const CMD_CTX_BUFFER_SIZE: u32 = 0x2080_1218;
+pub const CMD_PROMOTE_CTX: u32 = 0x2080_012b;
+pub const CMD_EVICT_CTX: u32 = 0x2080_012c;
+
+/// `NV2080_CTRL_GPU_PROMOTE_CONTEXT_MAX_ENTRIES`.
+pub const PROMOTE_MAX_ENTRIES: usize = 16;
+
+/// One entry of `NV2080_CTRL_GPU_PROMOTE_CTX_PARAMS::promoteEntry` (32 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PromoteEntry {
+    pub gpu_phys_addr: u64,
+    pub gpu_virt_addr: u64,
+    pub size: u64,
+    pub phys_attr: u32,
+    pub buffer_id: u16,
+    pub initialize: bool,
+    pub nonmapped: bool,
+}
 
 pub const GROUP_PARAMS: usize = 20;
 pub const SHARE_PARAMS: usize = 12;
@@ -84,26 +107,30 @@ pub const CHID_BLOCK: u32 = 8;
 pub const ENGINE_GR0: u32 = 1;
 pub const ENGINE_GR7: u32 = 8;
 pub const ENGINE_COPY0: u32 = 9;
+pub const ENGINE_NVDEC0: u32 = 0x13;
+pub const ENGINE_NVENC0: u32 = 0x1b;
 /// Engine descriptors (`MKENGDESC(class id, instance)`).
 pub const ENGDESC_GR0: u32 = 0xd334_df00;
 pub const ENGDESC_COPY: u32 = 0x793c_eb00;
+pub const ENGDESC_NVDEC: u32 = 0x8f99_e100;
+pub const ENGDESC_NVENC: u32 = 0xe97b_6c00;
 /// `NV_CHANNELGPFIFO_NOTIFICATION_TYPE_WORK_SUBMIT_TOKEN`: the default of
 /// `KernelChannel+0x38c`.
 pub const NOTIFY_WORK_SUBMIT_TOKEN: u32 = 1;
 /// Bytes of one `NvNotification`.
 pub const NOTIFICATION_BYTES: u64 = 16;
 
-pub const GROUPS: usize = 64;
-pub const SHARES: usize = 128;
-pub const CHANNELS: usize = 256;
-pub const OBJECTS: usize = 512;
+pub const GROUPS: usize = 128;
+pub const SHARES: usize = 256;
+pub const CHANNELS: usize = 640;
+pub const OBJECTS: usize = 1536;
 /// Context buffers one `gr_context_buffers` call can describe.
 pub const CONTEXT_BUFFERS: usize = 16;
 
 const CHANNEL_FLAG_TYPE: u32 = 3;
 const CHANNEL_FLAG_RUNQUEUE_SHIFT: u32 = 4;
 const CHANNEL_FLAG_3B0: u32 = 1 << 6;
-const CHANNEL_FLAG_SKIP_SCRUBBER: u32 = 1 << 23;
+const CHANNEL_FLAG_ACQUIRE_TIMEOUT: u32 = 1 << 27;
 const CHANNEL_FLAG_THREAD_SHIFT: u32 = 28;
 
 /// Channel and group ids the kernel side of the driver holds on a GPU (RM's own channels
@@ -400,7 +427,41 @@ pub trait Engine {
     /// With `external_space` the call needs no register access once the FECS sizes are
     /// known (path A); the first object on the GPU needs a running FECS (path A').
     ///
+    /// Temporary BAR2 CPU mapping for a video-memory error notifier
+    /// (`kbusMapCpuInvisibleBar2Aperture`).
+    fn video_notify_begin(&mut self, _gpu: u32, _address: u64, _size: u64) -> NvStatus {
+        status::NOT_SUPPORTED
+    }
+    fn video_notify_write(
+        &mut self,
+        _gpu: u32,
+        _address: u64,
+        _offset: u64,
+        _bytes: &[u8],
+    ) -> NvStatus {
+        status::NOT_SUPPORTED
+    }
+    fn video_notify_end(&mut self, _gpu: u32, _address: u64) {}
+
+    /// `_nv019334rm` on a remaining sibling of a graphics-runlist group during teardown
+    /// of another member: clears the sibling's GR engine context words (`0x210`/`0x214`
+    /// and `0xac`) under a `0x2630`/preempt bracket.
+    fn gr_clear_sibling(&mut self, _gpu: u32, _group: u32, _instance: Instance) {}
+
     /// Precondition: FECS and GPCCS running (does not exist yet; needs levels 7 to 9).
+    /// Called when allocating a video engine object (`CLASS_NVDEC` / `CLASS_NVENC`) on a channel
+    /// (`_nv028382rm` -> `_nv019334rm`): allocates and commits the 4 KiB Falcon engine context
+    /// buffer into the channel's instance block (`0x210`/`0x214` and `0xac` bit 16).
+    fn video_object_alloc(
+        &mut self,
+        _gpu: u32,
+        _channel: u32,
+        _runlist: u32,
+        _instance: Instance,
+        _class: u32,
+    ) -> NvStatus {
+        status::OK
+    }
     fn gr_object_alloc(&mut self, gpu: u32, object: &GrObject) -> NvStatus;
 
     /// `kgrobjDestruct`: object count and, for the last object of the group, the context
@@ -416,6 +477,86 @@ pub trait Engine {
         group: u32,
         buffers: &mut [ContextBuffer; CONTEXT_BUFFERS],
     ) -> Result<usize, NvStatus>;
+
+    /// `0x2080012b` (`_nv057863rm` -> `_nv033820rm`): promote virtual context buffers
+    /// (MAIN, PATCH, PM, global buffers) for a channel or channel group and, when MAIN
+    /// is promoted for an externally owned VA space, commit the engine context block
+    /// (`_nv019334rm`) and initialize the golden context image (`_nv031604rm`).
+    fn promote_ctx(
+        &mut self,
+        _gpu: u32,
+        _group: u32,
+        _channel: u32,
+        _instance: Instance,
+        _entries: &[PromoteEntry],
+    ) -> NvStatus {
+        status::NOT_SUPPORTED
+    }
+
+    /// `0x2080012c` (`_nv057781rm` -> `_nv033786rm`): evict virtual context buffers and
+    /// clear engine context words (`_nv040021rm(..., 0)` / `_nv019334rm`).
+    fn evict_ctx(
+        &mut self,
+        _gpu: u32,
+        _group: u32,
+        _channel: u32,
+        _instance: Instance,
+    ) -> NvStatus {
+        status::NOT_SUPPORTED
+    }
+
+    /// Programs the GV100 hardware PCIe P2P Mailbox (`NV50_P2P` `_nv049876rm` ->
+    /// `kbusCreateP2PMappingForMailbox` `_nv039348rm` -> `_nv039581rm` ->
+    /// `_nv018646rm` / `_nv018649rm` / `_nv039666rm`) between `gpu_a` and `gpu_b`.
+    /// Returns `Some((peer_id_a, peer_id_b))` when hardware mailbox setup succeeded.
+    fn p2p_mailbox_setup(
+        &mut self,
+        _gpu_a: u32,
+        _bar0_a: u64,
+        _bar1_a: u64,
+        _gpu_b: u32,
+        _bar0_b: u64,
+        _bar1_b: u64,
+    ) -> Option<(u8, u8)> {
+        None
+    }
+
+    /// Releases one reference on the GV100 hardware PCIe P2P Mailbox between `gpu_a`
+    /// and `gpu_b`, clearing `0x139048..0x13905c`, `0x1392fc..0x139300`, and writing
+    /// `0x139064 = 0x7ffff` (`_nv018452rm`) when the refcount reaches 0.
+    fn p2p_mailbox_teardown(&mut self, _gpu_a: u32, _gpu_b: u32) {}
+
+    /// Returns (lazily allocating) the GV100 MMU v2 root page directory (`PDE3`) for the
+    /// GPU's RM-managed default VA space. Defaults to `self.dummy_page(gpu)` for offline mocks.
+    fn default_page_dir(&mut self, gpu: u32) -> Option<u64> {
+        self.dummy_page(gpu)
+    }
+
+    /// Maps a `0x3e` system-memory allocation (`os_token`, `page_count` 4 KiB pages) at GPU
+    /// virtual address `va` in the GPU's RM-managed default VA space and flushes the MMU TLB.
+    fn map_default_sysmem(
+        &mut self,
+        _gpu: u32,
+        _va: u64,
+        _os_token: u64,
+        _start_page: u64,
+        _page_count: u64,
+    ) -> NvStatus {
+        status::OK
+    }
+
+    /// Maps a `0x40` VRAM allocation (`vram_phys`, `size` bytes) at GPU virtual address `va`
+    /// in the GPU's RM-managed default VA space and flushes the MMU TLB.
+    fn map_default_vram(
+        &mut self,
+        _gpu: u32,
+        _va: u64,
+        _vram_phys: u64,
+        _size: u64,
+        _pte_kind: u8,
+    ) -> NvStatus {
+        status::OK
+    }
 }
 
 /// No FIFO side: what the kernel node passes. Every channel-class constructor answers
@@ -567,6 +708,11 @@ pub trait Resolver {
     fn space(&self, client: u32, handle: u32) -> Result<SpaceInfo, NvStatus>;
     /// A `Memory`-class object of the client.
     fn memory(&self, client: u32, handle: u32) -> Option<MemoryInfo>;
+    /// Whether `handle` names any live object of `client` (used to distinguish
+    /// `OBJECT_NOT_FOUND` from `INVALID_OBJECT_HANDLE` / `INVALID_CHANNEL`).
+    fn exists(&self, _client: u32, _handle: u32) -> bool {
+        false
+    }
 }
 
 /// One channel group. Its constructor allocates two internal children with generated
@@ -623,6 +769,7 @@ pub struct Share {
 pub struct Notifier {
     pub memory: u32,
     pub pages: OsToken,
+    pub video: Option<u64>,
     pub size: u64,
     pub kernel_mapped: bool,
 }
@@ -648,6 +795,9 @@ pub struct Channel {
     /// The address space object (0: default space of the device).
     pub space: u32,
     pub notifier: Option<Notifier>,
+    /// Notifier index written by `0xc36f0108` (`GET_WORK_SUBMIT_TOKEN`), configured by
+    /// `0xc36f010a` (`SET_WORK_SUBMIT_TOKEN_NOTIF_INDEX`; default `NOTIFY_WORK_SUBMIT_TOKEN` = 1).
+    pub token_notif_index: u32,
     /// Client memory object that holds USERD (0 once that object was freed: the channel
     /// keeps the frames, as the original's descriptor reference does), the framebuffer
     /// offset of that allocation, and the framebuffer address of the 512 bytes.
@@ -668,6 +818,12 @@ pub struct Channel {
     pub bound: bool,
     pub enabled: bool,
     pub on_runlist: bool,
+    /// Physical channel +0x3b0 (allocation flags bit 6): skips schedule-at-allocation
+    /// and skips the `_nv028267rm` teardown ops on channel stop.
+    pub flag_3b0: bool,
+    /// Handle of the RM-allocated 0xa06c group when the channel's parent was a Device
+    /// (`bAllocatedByRm`); 0 when the caller supplied a group.
+    pub rm_group: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -698,19 +854,19 @@ pub struct ChannelInfo {
     pub context_bound: bool,
 }
 
-pub struct Table {
-    pub groups: [Option<Group>; GROUPS],
-    pub shares: [Option<Share>; SHARES],
-    pub channels: [Option<Channel>; CHANNELS],
-    pub objects: [Option<Object>; OBJECTS],
+pub struct Table<A: RmAlloc = DefaultAlloc> {
+    pub groups: Slab<Group, 0, A>,
+    pub shares: Slab<Share, 0, A>,
+    pub channels: Slab<Channel, 0, A>,
+    pub objects: Slab<Object, 0, A>,
     /// OBJSYS+0x180 `currentChannelUniqueId`: pre-incremented for every channel (`cid`)
     /// and every group (`tsgUniqueId`).
     pub unique: u32,
 }
 
-impl Default for Table {
+impl<A: RmAlloc> Default for Table<A> {
     fn default() -> Self {
-        Self::new()
+        Self::new_in()
     }
 }
 
@@ -722,10 +878,6 @@ fn quad(params: &[u8], offset: usize) -> u64 {
 }
 fn put(params: &mut [u8], offset: usize, value: u32) {
     params[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-fn free_slot<T>(table: &mut [Option<T>]) -> Option<&mut Option<T>> {
-    table.iter_mut().find(|slot| slot.is_none())
 }
 
 /// The RAMFC services of `fifo::initialize_ramfc` for a channel that is being built: the
@@ -769,7 +921,11 @@ pub struct ChannelRequest<'a> {
     pub parent: u32,
     /// The parent is a 0xa06c object (else a device).
     pub parent_is_group: bool,
+    /// `vaMode` of the device (used when RM allocates a group for a device-parented channel).
+    pub va_mode: u32,
     pub gpu: u32,
+    /// Caller has admin / kernel privilege (`NVOS04_FLAGS_PRIVILEGED_CHANNEL`).
+    pub admin: bool,
     /// Isolation id of the caller's channel ids. The original uses (domain, process id,
     /// subprocess id) of the client; here the file the client was allocated through.
     pub owner: u64,
@@ -789,13 +945,19 @@ pub struct ObjectRequest<'a> {
     pub class_on: &'a dyn Fn(u32, u32) -> bool,
 }
 
-impl Table {
+impl Table<DefaultAlloc> {
     pub const fn new() -> Self {
+        Self::new_in()
+    }
+}
+
+impl<A: RmAlloc> Table<A> {
+    pub const fn new_in() -> Self {
         Self {
-            groups: [None; GROUPS],
-            shares: [None; SHARES],
-            channels: [None; CHANNELS],
-            objects: [None; OBJECTS],
+            groups: Slab::new(),
+            shares: Slab::new(),
+            channels: Slab::new(),
+            objects: Slab::new(),
             unique: 0,
         }
     }
@@ -820,6 +982,7 @@ impl Table {
             .find(|share| share.client == client && share.handle == handle)
             .copied()
     }
+    #[inline]
     pub fn channel(&self, client: u32, handle: u32) -> Option<Channel> {
         self.channels
             .iter()
@@ -944,9 +1107,9 @@ impl Table {
             // `_nv040225rm` with a full bitmap.
             return status::NO_FREE_FIFOS;
         };
-        if self.groups.iter().all(Option::is_some) {
+        let Some(slot_idx) = self.groups.alloc_slot() else {
             return status::INSUFFICIENT_RESOURCES;
-        }
+        };
         let method_buffers = match engine.method_buffers_alloc(request.gpu, id) {
             Ok(buffers) => buffers,
             Err(status) => return status,
@@ -964,8 +1127,7 @@ impl Table {
             return status::INSUFFICIENT_RESOURCES;
         };
         let unique_id = self.next_unique();
-        let slot = free_slot(&mut self.groups).expect("room was checked");
-        *slot = Some(Group {
+        self.groups[slot_idx] = Some(Group {
             client: request.client,
             handle: request.handle,
             gpu: request.gpu,
@@ -1067,9 +1229,9 @@ impl Table {
         if !engine.present(group.gpu) {
             return status::NOT_SUPPORTED;
         }
-        if self.shares.iter().all(Option::is_some) {
+        let Some(slot_idx) = self.shares.alloc_slot() else {
             return status::INSUFFICIENT_RESOURCES;
-        }
+        };
         let veid = {
             let group = self
                 .group_mut(request.client, request.parent)
@@ -1089,8 +1251,7 @@ impl Table {
             }
             return status::NOT_SUPPORTED;
         }
-        let slot = free_slot(&mut self.shares).expect("room was checked");
-        *slot = Some(Share {
+        self.shares[slot_idx] = Some(Share {
             client: request.client,
             handle: request.handle,
             group: request.parent,
@@ -1139,11 +1300,18 @@ impl Table {
             } => Some(Notifier {
                 memory: handle,
                 pages,
+                video: None,
                 size: memory.size,
                 kernel_mapped,
             }),
-            // Video memory notifiers and virtual memory with a kernel-mapped DMA
-            // mapping are not established here.
+            Backing::Video { offset, .. } => Some(Notifier {
+                memory: handle,
+                pages: 0,
+                video: Some(offset),
+                size: memory.size,
+                kernel_mapped: false,
+            }),
+            // Virtual memory with a kernel-mapped DMA mapping is not established here.
             _ => None,
         }
     }
@@ -1165,14 +1333,9 @@ impl Table {
         if flags & CHANNEL_FLAG_TYPE != 0 {
             return status::NOT_SUPPORTED;
         }
-        // The unique id is taken and written back before anything else can fail.
+        // The unique id is taken before anything else can fail; it is written back only
+        // when construction succeeds (RM only copies out params on NV_OK).
         let cid = self.next_unique();
-        put(request.params, 0x84, cid);
-        // Reserved output fields: hPhysChannelGroup, internalFlags, the two notifier
-        // descriptors, ProcessID, SubProcessID and the confidential-compute words.
-        for byte in request.params[0xf0..0x168].iter_mut() {
-            *byte = core::hint::black_box(0);
-        }
         let (error, share_handle, space_handle) = (
             word(request.params, 0),
             word(request.params, 0x18),
@@ -1181,29 +1344,65 @@ impl Table {
         if share_handle != 0 && space_handle != 0 {
             return status::INVALID_ARGUMENT;
         }
-        if !request.parent_is_group {
-            if share_handle != 0 {
-                return status::INVALID_ARGUMENT;
-            }
-            // The original allocates a group of its own (bAllocatedByRm) with the
-            // channel's hVASpace and engineType; that path is not implemented.
-            return status::NOT_SUPPORTED;
-        }
-        if space_handle != 0 {
+        if !request.parent_is_group && share_handle != 0 {
             return status::INVALID_ARGUMENT;
         }
-        let Some(group) = self.group(request.client, request.parent) else {
+        if request.parent_is_group && space_handle != 0 {
+            return status::INVALID_ARGUMENT;
+        }
+        let scg_type = flags >> CHANNEL_FLAG_THREAD_SHIFT & 3;
+        let runqueue = (flags >> CHANNEL_FLAG_RUNQUEUE_SHIFT & 1) as u8;
+        // kfifoValidateSCGTypeAndRunqueue_GP102: THREAD_ONE (compute) requires runqueue 1.
+        if scg_type == 1 && runqueue != 1 {
+            return status::INVALID_ARGUMENT;
+        }
+        let flag_3b0 = flags & CHANNEL_FLAG_3B0 != 0;
+        let (group_handle, rm_group) = if request.parent_is_group {
+            (request.parent, 0)
+        } else {
+            if !engine.present(request.gpu) {
+                return status::NOT_SUPPORTED;
+            }
+            let Some(rm_group) = (request.internal)(request.parent, CLASS_GROUP) else {
+                return status::INSUFFICIENT_RESOURCES;
+            };
+            let mut group_params = [0u8; GROUP_PARAMS];
+            put(&mut group_params, 0, error);
+            put(&mut group_params, 8, space_handle);
+            put(&mut group_params, 12, word(request.params, 0x16c));
+            let result = self.group_alloc(
+                engine,
+                resolver,
+                &GroupRequest {
+                    client: request.client,
+                    handle: rm_group,
+                    gpu: request.gpu,
+                    va_mode: request.va_mode,
+                    params: &group_params,
+                    internal: request.internal,
+                },
+            );
+            if result != status::OK {
+                return result;
+            }
+            (rm_group, rm_group)
+        };
+        let cleanup_rm_group = |table: &mut Self, engine: &mut dyn Engine| {
+            if rm_group != 0 {
+                if let Some(g) = table.group(request.client, rm_group) {
+                    for s in g.legacy_shares {
+                        if s != 0 {
+                            table.share_free(request.client, s);
+                        }
+                    }
+                }
+                table.group_free(engine, request.client, rm_group);
+            }
+        };
+        let Some(group) = self.group(request.client, group_handle) else {
+            cleanup_rm_group(self, engine);
             return status::INVALID_STATE;
         };
-        // Only a kernel client may ask to skip the scrubber.
-        if flags & CHANNEL_FLAG_SKIP_SCRUBBER != 0 {
-            return status::INVALID_ARGUMENT;
-        }
-        // Flags bit 6 becomes physical channel +0x3b0, which changes the schedule and
-        // teardown bookkeeping of `_nv028267rm` in ways that were not followed.
-        if flags & CHANNEL_FLAG_3B0 != 0 {
-            return status::NOT_SUPPORTED;
-        }
         let notifier = Self::notifier(
             resolver,
             request.client,
@@ -1214,19 +1413,27 @@ impl Table {
             },
         );
         // A group that has channels keeps its subcontext mode.
-        let members = self.member_count(request.client, request.parent);
+        let members = self.member_count(request.client, group_handle);
         if members != 0 && group.legacy != (share_handle == 0) {
+            cleanup_rm_group(self, engine);
             return status::INVALID_ARGUMENT;
         }
         if !engine.present(request.gpu) {
+            cleanup_rm_group(self, engine);
             return status::NOT_SUPPORTED;
         }
         let (veid, space, share_handle) = if share_handle != 0 {
             // clientGetResourceRefByType, then the parent test.
             let Some(share) = self.share(request.client, share_handle) else {
-                return status::OBJECT_NOT_FOUND;
+                cleanup_rm_group(self, engine);
+                return if resolver.exists(request.client, share_handle) {
+                    status::INVALID_OBJECT_HANDLE
+                } else {
+                    status::OBJECT_NOT_FOUND
+                };
             };
-            if share.group != request.parent {
+            if share.group != group_handle {
+                cleanup_rm_group(self, engine);
                 return status::INVALID_OBJECT_PARENT;
             }
             (
@@ -1246,36 +1453,48 @@ impl Table {
                 // of the group, and the group stays in legacy mode whatever happens to
                 // this channel afterwards.
                 if group.subcontexts != 0 {
+                    cleanup_rm_group(self, engine);
                     return status::INVALID_STATE;
                 }
                 let Some(space) = space else {
+                    // kchangrpapiSetLegacyMode calls pRmApi->Alloc(0x9067) for the sync
+                    // share before kctxshareapiConstruct discovers there is no space.
+                    let _ = (request.internal)(group_handle, CLASS_SHARE);
+                    cleanup_rm_group(self, engine);
                     return status::INVALID_STATE;
                 };
                 if space.space.externally_owned && space.directory.is_none() {
+                    let _ = (request.internal)(group_handle, CLASS_SHARE);
+                    cleanup_rm_group(self, engine);
                     return status::INVALID_STATE;
                 }
-                if self.shares.iter().filter(|slot| slot.is_none()).count() < 2 {
-                    return status::INSUFFICIENT_RESOURCES;
-                }
                 let (Some(sync), Some(asynchronous)) = (
-                    (request.internal)(request.parent, CLASS_SHARE),
-                    (request.internal)(request.parent, CLASS_SHARE),
+                    (request.internal)(group_handle, CLASS_SHARE),
+                    (request.internal)(group_handle, CLASS_SHARE),
                 ) else {
+                    cleanup_rm_group(self, engine);
                     return status::INSUFFICIENT_RESOURCES;
                 };
                 for (handle, veid) in [(sync, 0), (asynchronous, 1)] {
-                    let slot = free_slot(&mut self.shares).expect("room was checked");
-                    *slot = Some(Share {
-                        client: request.client,
-                        handle,
-                        group: request.parent,
-                        space: space.handle,
-                        veid,
-                        flags: veid,
-                    });
+                    if self
+                        .shares
+                        .insert(Share {
+                            client: request.client,
+                            handle,
+                            group: group_handle,
+                            space: space.handle,
+                            veid,
+                            flags: veid,
+                        })
+                        .is_none()
+                    {
+                        self.share_free(request.client, sync);
+                        cleanup_rm_group(self, engine);
+                        return status::INSUFFICIENT_RESOURCES;
+                    }
                 }
                 let group = self
-                    .group_mut(request.client, request.parent)
+                    .group_mut(request.client, group_handle)
                     .expect("found above");
                 group.legacy = true;
                 group.subcontexts = (1 << LEGACY_SUBCONTEXTS) - 1;
@@ -1286,69 +1505,105 @@ impl Table {
             (thread as u32, space, legacy_shares[thread])
         };
         let legacy = self
-            .group(request.client, request.parent)
+            .group(request.client, group_handle)
             .is_some_and(|group| group.legacy);
         // pVAS of the share.
         let Some(space) = space else {
+            cleanup_rm_group(self, engine);
             return status::INVALID_OBJECT;
         };
-        let Some(directory) = space.directory.filter(|_| space.space.externally_owned) else {
-            // An address space whose page tables RM builds: this driver has no such
-            // page-table writer, so there is no directory to put in the instance block.
+        let directory = if let Some(dir) = space.directory {
+            dir
+        } else if !space.space.externally_owned {
+            let Some(pdb) = engine.default_page_dir(request.gpu) else {
+                cleanup_rm_group(self, engine);
+                return status::NOT_SUPPORTED;
+            };
+            PageDir {
+                address: pdb,
+                entries: 0,
+                sysmem: false,
+            }
+        } else {
+            cleanup_rm_group(self, engine);
             return status::NOT_SUPPORTED;
         };
         // kchannelAllocHwID.
         let kernel = engine.kernel_ids(request.gpu);
         let Some(id) = self.allocate_channel_id(request.gpu, request.owner, &kernel, owner_of)
         else {
+            cleanup_rm_group(self, engine);
             return status::NO_MEMORY;
         };
         // kchannelCreateUserdMemDesc_GV100.
         let userd_memory = word(request.params, 0x20);
         let userd_offset = quad(request.params, 0x40);
         if userd_memory == 0 {
+            cleanup_rm_group(self, engine);
             // The preallocated USERD of the BAR1 block; not implemented.
             return status::NOT_SUPPORTED;
         }
         let Some(memory) = resolver.memory(request.client, userd_memory) else {
+            cleanup_rm_group(self, engine);
             return status::OBJECT_NOT_FOUND;
         };
         let Backing::Video { offset: base, .. } = memory.backing else {
+            cleanup_rm_group(self, engine);
             // USERD in system memory is not established.
             return status::NOT_SUPPORTED;
         };
         let Some(userd) = base.checked_add(userd_offset).filter(|_| {
-            userd_offset
+            (userd_offset & !0x1ff)
                 .checked_add(fifo::USERD_BYTES as u64)
                 .is_some_and(|end| end <= memory.size)
         }) else {
+            cleanup_rm_group(self, engine);
             return status::INVALID_ADDRESS;
         };
-        let Ok(userd_words) = fifo::userd_words(userd, Aperture::Video) else {
+        let Ok(userd_words) = fifo::userd_words(userd & !0x1ff, Aperture::Video) else {
+            cleanup_rm_group(self, engine);
             return status::INVALID_ADDRESS;
         };
-        if self.channels.iter().all(Option::is_some) {
+        let Some(slot_idx) = self.channels.alloc_slot() else {
+            cleanup_rm_group(self, engine);
             return status::INSUFFICIENT_RESOURCES;
-        }
+        };
         // kchangrpAddChannel.
         if members == MAX_GROUP_CHANNELS {
+            cleanup_rm_group(self, engine);
             return status::INSUFFICIENT_RESOURCES;
         }
         let instance = match engine.instance_alloc(request.gpu, id) {
             Ok(instance) => instance,
-            Err(status) => return status,
+            Err(status) => {
+                cleanup_rm_group(self, engine);
+                return status;
+            }
         };
-        let runqueue = (flags >> CHANNEL_FLAG_RUNQUEUE_SHIFT & 1) as u8;
         let gpfifo = quad(request.params, 8);
         let entries = word(request.params, 0x10);
         // The physical channel (class 0xc572, `_nv019338rm` -> `_nv019368rm`): an internal
-        // child of the group with a generated handle, and a dependant of this channel.
+        // child of the channel's parent (the group or device) with a generated handle,
+        // and a dependant of this channel.
         let Some(physical) = (request.internal)(request.parent, CLASS_PHYSICAL_CHANNEL) else {
             engine.instance_free(request.gpu, id, instance);
+            cleanup_rm_group(self, engine);
             return status::INSUFFICIENT_RESOURCES;
         };
+        // subDeviceId (+0x88): single-GPU device accepts 0 (broadcast) or 1 (subdevice 0).
+        if word(request.params, 0x88) > 1 {
+            engine.instance_free(request.gpu, id, instance);
+            cleanup_rm_group(self, engine);
+            return status::INVALID_ARGUMENT;
+        }
+        if !entries.is_power_of_two() {
+            engine.channel_status(request.gpu, id);
+            engine.instance_free(request.gpu, id, instance);
+            cleanup_rm_group(self, engine);
+            return status::INVALID_ARGUMENT;
+        }
         let subcontexts = self
-            .group(request.client, request.parent)
+            .group(request.client, group_handle)
             .map_or(0, |group| group.subcontexts);
         let built = self.build_channel(
             engine,
@@ -1369,18 +1624,20 @@ impl Table {
                 legacy,
                 userd,
                 userd_words,
+                acquire_timeout: flags & CHANNEL_FLAG_ACQUIRE_TIMEOUT != 0,
+                privileged: request.admin,
             },
         );
         if built != status::OK {
             engine.instance_free(request.gpu, id, instance);
+            cleanup_rm_group(self, engine);
             return built;
         }
         // A group that already has its runlist passes it on (kfifoRunlistSetId).
-        let slot = free_slot(&mut self.channels).expect("room was checked");
-        *slot = Some(Channel {
+        self.channels[slot_idx] = Some(Channel {
             client: request.client,
             handle: request.handle,
-            group: request.parent,
+            group: group_handle,
             gpu: request.gpu,
             id,
             cid,
@@ -1391,6 +1648,7 @@ impl Table {
             share: share_handle,
             space: space.handle,
             notifier,
+            token_notif_index: NOTIFY_WORK_SUBMIT_TOKEN,
             userd_memory,
             userd_base: base,
             userd,
@@ -1403,15 +1661,27 @@ impl Table {
             bound: false,
             enabled: false,
             on_runlist: false,
+            flag_3b0,
+            rm_group,
         });
-        if group.in_use {
+        if group.in_use && !flag_3b0 {
             // `_nv019338rm` step 5: a channel that joins a group in use is scheduled by
-            // `_nv019368rm` itself (`_nv028267rm(.., 1, 1, 0, 0, 0)`).
+            // `_nv019368rm` itself (`_nv028267rm(.., 1, 1, 0, 0, 0)`), unless phys+0x3b0.
             let result = self.schedule_joined(engine, request.client, request.handle);
             if result != status::OK {
                 self.channel_free(engine, request.client, request.handle);
                 return result;
             }
+        }
+        if request.admin {
+            // kernel_channel.c:291: NVOS04_FLAGS_PRIVILEGED_CHANNEL_TRUE (bit 5).
+            put(request.params, 0x14, flags | (1 << 5));
+        }
+        put(request.params, 0x84, cid);
+        // Reserved output fields: hPhysChannelGroup, internalFlags, the two notifier
+        // descriptors, ProcessID, SubProcessID and the confidential-compute words.
+        for byte in request.params[0xf0..0x168].iter_mut() {
+            *byte = core::hint::black_box(0);
         }
         status::OK
     }
@@ -1509,9 +1779,9 @@ impl Table {
             device_mask: 0,
             default_device: policy.subdevice,
             acquire_timeout_ms: 0,
-            acquire_timeout_enabled: false,
-            privileged: false,
-            flag_3f9: policy.flag_3f9,
+            acquire_timeout_enabled: physical.acquire_timeout,
+            privileged: physical.privileged,
+            flag_3f9: policy.flag_3f9 || physical.privileged,
             engine_mode_84c: policy.engine_mode_84c,
             method_buffer: Some(group.method_buffers[usize::from(physical.runqueue)]),
         };
@@ -1582,13 +1852,20 @@ impl Table {
     }
 
     /// 0xc3c0 and 0xc3b5: `chandesConstruct_IMPL`, then the class constructor.
+    #[inline(never)]
     pub fn object_alloc(
         &mut self,
         engine: &mut dyn Engine,
         resolver: &dyn Resolver,
         request: &ObjectRequest,
     ) -> NvStatus {
-        let Some(channel) = self.channel(request.client, request.parent) else {
+        let Some((ch_gpu, ch_group, ch_id, ch_veid, ch_instance, ch_space)) = self
+            .channels
+            .iter()
+            .flatten()
+            .find(|c| c.client == request.client && c.handle == request.parent)
+            .map(|c| (c.gpu, c.group, c.id, c.veid, c.instance, c.space))
+        else {
             return status::INVALID_OBJECT_PARENT;
         };
         // The class descriptor: 0xc3b5 is chosen by its parameters
@@ -1599,61 +1876,100 @@ impl Table {
                 let index = match version {
                     // The field is the copy-engine index.
                     0 => value,
-                    // The field is an NV2080 engine type; anything that is not a copy
-                    // engine leaves index 0.
-                    1 => value
-                        .checked_sub(ENGINE_COPY0)
-                        .filter(|index| *index < 20)
-                        .unwrap_or(0),
-                    // Any other version is not established.
-                    _ => return status::NOT_SUPPORTED,
+                    // The field is an NV2080 engine type: COPY0..COPY19 (9..=28) or
+                    // COMP_DECOMP_COPY0..19 (0x40..=0x53); anything else is ENG_INVALID.
+                    1 => {
+                        if (ENGINE_COPY0..ENGINE_COPY0 + 20).contains(&value) {
+                            value - ENGINE_COPY0
+                        } else if (0x40..0x40 + 20).contains(&value) {
+                            value - 0x40
+                        } else {
+                            return status::INVALID_CLASS;
+                        }
+                    }
+                    _ => return status::INVALID_CLASS,
                 };
                 if index > 0xff {
                     return status::INVALID_CLASS;
                 }
                 (ENGDESC_COPY | index, ENGINE_COPY0 + index)
             }
-            // Without parameters the class is looked up by its id alone
-            // (gpuGetClassByClassId), whose choice among the copy engines was not read.
-            CLASS_COPY => return status::NOT_SUPPORTED,
+            // Without full parameters the class is looked up by its id alone
+            // (gpuGetClassByClassId), which selects CE0.
+            CLASS_COPY => (ENGDESC_COPY, ENGINE_COPY0),
             CLASS_COMPUTE => (ENGDESC_GR0, ENGINE_GR0),
+            CLASS_NVDEC => {
+                let instance = if request.params.len() >= 12 {
+                    word(request.params, 8)
+                } else {
+                    0
+                };
+                if instance > 0xff {
+                    return status::INVALID_CLASS;
+                }
+                (ENGDESC_NVDEC | instance, ENGINE_NVDEC0 + instance)
+            }
+            CLASS_NVENC => {
+                let instance = if request.params.len() >= 12 {
+                    word(request.params, 8)
+                } else {
+                    0
+                };
+                if instance > 0xff {
+                    return status::INVALID_CLASS;
+                }
+                (ENGDESC_NVENC | instance, ENGINE_NVENC0 + instance)
+            }
             _ => return status::INVALID_CLASS,
         };
         if !(request.class_on)(request.class, descriptor) {
             return status::INVALID_CLASS;
         }
         // kfifoRunlistSetIdByEngine.
-        let Some(runlist) = engine.engine_runlist(channel.gpu, engine_type) else {
+        let Some(runlist) = engine.engine_runlist(ch_gpu, engine_type) else {
             return status::INVALID_ARGUMENT;
         };
-        if self.objects.iter().all(Option::is_some) {
-            return status::INSUFFICIENT_RESOURCES;
+        // A group in subcontext mode (!legacy) only accepts engines on the graphics runlist.
+        if self
+            .group(request.client, ch_group)
+            .is_some_and(|group| !group.legacy)
+            && engine.engine_runlist(ch_gpu, ENGINE_GR0) != Some(runlist)
+        {
+            return status::INVALID_ARGUMENT;
         }
+        let Some(slot_idx) = self.objects.alloc_slot() else {
+            return status::INSUFFICIENT_RESOURCES;
+        };
         let result = self.set_runlist(request.client, request.parent, runlist);
         if result != status::OK {
             return result;
         }
         if request.class == CLASS_COMPUTE {
-            let Some(group) = self.group(request.client, channel.group) else {
+            let Some(group) = self.group(request.client, ch_group) else {
                 return status::INVALID_STATE;
             };
             let first_in_group = !self.objects.iter().flatten().any(|object| {
                 object.client == request.client
                     && object.class == CLASS_COMPUTE
                     && self
-                        .channel(request.client, object.channel)
-                        .is_some_and(|other| other.group == channel.group)
+                        .channels
+                        .iter()
+                        .flatten()
+                        .find(|other| {
+                            other.client == request.client && other.handle == object.channel
+                        })
+                        .is_some_and(|other| other.group == ch_group)
             });
             let external_space = resolver
-                .space(request.client, channel.space)
+                .space(request.client, ch_space)
                 .is_ok_and(|space| space.space.externally_owned);
             let result = engine.gr_object_alloc(
-                channel.gpu,
+                ch_gpu,
                 &GrObject {
                     group: group.id,
-                    channel: channel.id,
-                    veid: channel.veid,
-                    instance: channel.instance,
+                    channel: ch_id,
+                    veid: ch_veid,
+                    instance: ch_instance,
                     external_space,
                     first_in_group,
                 },
@@ -1661,9 +1977,14 @@ impl Table {
             if result != status::OK {
                 return result;
             }
+        } else if request.class == CLASS_NVDEC || request.class == CLASS_NVENC {
+            let result =
+                engine.video_object_alloc(ch_gpu, ch_id, runlist, ch_instance, request.class);
+            if result != status::OK {
+                return result;
+            }
         }
-        let slot = free_slot(&mut self.objects).expect("room was checked");
-        *slot = Some(Object {
+        self.objects[slot_idx] = Some(Object {
             client: request.client,
             handle: request.handle,
             channel: request.parent,
@@ -1720,33 +2041,49 @@ impl Table {
         );
     }
 
-    /// Writes the entries of every scheduled group of this table on `runlist` and
-    /// submits it.
+    /// Encodes a TSG timeslice in microseconds into `(timeout, scale)` for the RAMRL
+    /// TSG header (`kfifoChannelGroupSetTimeslice` / `_nv028183rm`).
+    fn encode_timeslice(microseconds: u64) -> (u8, u8) {
+        let mut timeout = microseconds;
+        let mut scale = 0u8;
+        while timeout > 0xff && scale < 15 {
+            timeout >>= 1;
+            scale += 1;
+        }
+        (timeout.min(0xff) as u8, scale)
+    }
+
+    /// Writes the entries of every scheduled group of this table on `runlist` (in
+    /// ascending group id, channels in ascending ChID) and submits it.
     fn submit_runlist(&self, engine: &mut dyn Engine, gpu: u32, runlist: u32) -> NvStatus {
         let result = engine.runlist_begin(gpu, runlist);
         if result != status::OK {
             return result;
         }
-        for group in self.groups.iter().flatten() {
-            if group.gpu != gpu {
-                continue;
-            }
+        let mut prev_group: Option<u32> = None;
+        loop {
+            let next_group = self
+                .groups
+                .iter()
+                .flatten()
+                .filter(|group| {
+                    group.gpu == gpu
+                        && prev_group.is_none_or(|prev| group.id > prev)
+                        && self
+                            .members(group.client, group.handle)
+                            .any(|ch| ch.on_runlist && ch.runlist == runlist)
+                })
+                .min_by_key(|group| group.id);
+            let Some(group) = next_group else {
+                break;
+            };
+            prev_group = Some(group.id);
             let listed = |channel: &&Channel| channel.on_runlist && channel.runlist == runlist;
             let count = self
                 .members(group.client, group.handle)
                 .filter(listed)
                 .count();
-            if count == 0 {
-                continue;
-            }
-            let (timeout, scale) = if group.timeslice_us == DEFAULT_TIMESLICE_US {
-                (DEFAULT_TIMESLICE_TIMEOUT, DEFAULT_TIMESLICE_SCALE)
-            } else {
-                match engine.timeslice_fields(gpu, group.timeslice_us) {
-                    Ok(fields) => fields,
-                    Err(status) => return status,
-                }
-            };
+            let (timeout, scale) = Self::encode_timeslice(group.timeslice_us);
             let result = engine.runlist_group(
                 gpu,
                 image::runlist_header(timeout, scale, count as u32, group.id),
@@ -1754,7 +2091,20 @@ impl Table {
             if result != status::OK {
                 return result;
             }
-            for channel in self.members(group.client, group.handle).filter(listed) {
+            let mut prev_ch: Option<u32> = None;
+            loop {
+                let next_ch = self
+                    .members(group.client, group.handle)
+                    .filter(|ch| {
+                        ch.on_runlist
+                            && ch.runlist == runlist
+                            && prev_ch.is_none_or(|prev| ch.id > prev)
+                    })
+                    .min_by_key(|ch| ch.id);
+                let Some(channel) = next_ch else {
+                    break;
+                };
+                prev_ch = Some(channel.id);
                 let Some(entry) = image::runlist_entry(
                     channel.userd,
                     channel.instance,
@@ -1815,7 +2165,7 @@ impl Table {
         if let Some(group) = self.group_mut(client, handle) {
             group.runlist = runlist;
         }
-        for index in 0..CHANNELS {
+        for index in 0..self.channels.len() {
             let Some(channel) = self.channels[index] else {
                 continue;
             };
@@ -1827,6 +2177,9 @@ impl Table {
         // `_nv028267rm` entry: both skips with an enable are refused.
         if enable && skip_submit && skip_enable {
             return status::INVALID_ARGUMENT;
+        }
+        if self.member_count(client, handle) == 0 || group.in_use {
+            return status::OK;
         }
         if !enable || skip_submit {
             // The disable direction of 0xa06c0201 and the effect of bSkipSubmit on the
@@ -1882,18 +2235,13 @@ impl Table {
             return status::INVALID_OBJECT;
         };
         let microseconds = quad(params, 0);
-        let result = engine.set_timeslice(
-            group.gpu,
-            group.runlist_assigned.then_some(group.runlist),
-            group.id,
-            microseconds,
-        );
-        if result == status::OK {
-            if let Some(group) = self.group_mut(client, handle) {
-                group.timeslice_us = microseconds;
-            }
+        if let Some(group) = self.group_mut(client, handle) {
+            group.timeslice_us = microseconds;
         }
-        result
+        if !group.in_use {
+            return status::OK;
+        }
+        self.submit_runlist(engine, group.gpu, group.runlist)
     }
 
     /// 0xa06c0105 `NVA06C_CTRL_CMD_PREEMPT` (8 bytes: bWait, bManualTimeout, timeoutUs).
@@ -1912,7 +2260,77 @@ impl Table {
         if manual && timeout > 1_000_000 {
             return status::INVALID_ARGUMENT;
         }
-        engine.preempt_group(group.gpu, group.id, wait, manual.then_some(timeout))
+        if !wait {
+            return engine.preempt_group(group.gpu, group.id, false, manual.then_some(timeout));
+        }
+        let count = self
+            .members(client, handle)
+            .take(MAX_GROUP_CHANNELS)
+            .count();
+        for member in self.members(client, handle).take(count) {
+            let _ = engine.disable(group.gpu, member.id);
+        }
+        let result = engine.preempt_group(group.gpu, group.id, true, manual.then_some(timeout));
+        for member in self.members(client, handle).take(count) {
+            if member.enabled {
+                let _ = engine.enable(group.gpu, member.id);
+            }
+        }
+        result
+    }
+
+    /// 0xa06f0103 `NVA06F_CTRL_CMD_GPFIFO_SCHEDULE` (`_nv039940rm`, 3 bytes) on a channel.
+    pub fn channel_schedule(
+        &mut self,
+        engine: &mut dyn Engine,
+        resolver: &dyn Resolver,
+        client: u32,
+        handle: u32,
+        params: &[u8],
+    ) -> NvStatus {
+        let Some(group) = self.channel(client, handle).map(|c| c.group) else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        self.schedule(engine, resolver, client, group, params)
+    }
+
+    /// 0xa06f0104 `NVA06F_CTRL_CMD_BIND` (`_nv039927rm`, 4 bytes) on a channel:
+    /// binds the channel and its group to `engine_type`'s runlist.
+    pub fn channel_bind(
+        &mut self,
+        engine: &mut dyn Engine,
+        client: u32,
+        handle: u32,
+        params: &[u8],
+    ) -> NvStatus {
+        if params.len() < 4 {
+            return status::INVALID_ARGUMENT;
+        }
+        let engine_type = word(params, 0);
+        let Some(gpu) = self.channel(client, handle).map(|c| c.gpu) else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let Some(runlist) = engine.engine_runlist(gpu, engine_type) else {
+            return status::INVALID_ARGUMENT;
+        };
+        self.set_runlist(client, handle, runlist)
+    }
+
+    /// 0xc36f010a `NVC36F_CTRL_CMD_GPFIFO_SET_WORK_SUBMIT_TOKEN_NOTIF_INDEX` (`_nv039942rm`, 4 bytes).
+    pub fn set_work_submit_token_notif(
+        &mut self,
+        client: u32,
+        handle: u32,
+        params: &[u8],
+    ) -> NvStatus {
+        if params.len() < 4 {
+            return status::INVALID_ARGUMENT;
+        }
+        let Some(channel) = self.channel_mut(client, handle) else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        channel.token_notif_index = word(params, 0);
+        status::OK
     }
 
     /// 0x906f0101 `NV906F_CTRL_GET_CLASS_ENGINEID` (16 bytes: hObject, classEngineID,
@@ -1962,29 +2380,184 @@ impl Table {
         let Some(notifier) = channel.notifier else {
             return status::OK;
         };
-        let index = u64::from(NOTIFY_WORK_SUBMIT_TOKEN);
+        let index = u64::from(channel.token_notif_index);
         if (index + 1) * NOTIFICATION_BYTES > notifier.size {
             return status::OK;
         }
+        if let Some(address) = notifier.video {
+            if engine.video_notify_begin(channel.gpu, address, notifier.size) != status::OK {
+                return status::INVALID_STATE;
+            }
+            let time = engine.timestamp(channel.gpu);
+            let mut result = status::OK;
+            for (offset, value, bytes) in
+                image::notification(index * NOTIFICATION_BYTES, time, token, 0, 0xffff)
+            {
+                let value = value.to_le_bytes();
+                if engine.video_notify_write(channel.gpu, address, offset, &value[..bytes])
+                    != status::OK
+                {
+                    result = status::INVALID_STATE;
+                    break;
+                }
+            }
+            engine.video_notify_end(channel.gpu, address);
+            return result;
+        }
+        let temp_map = !notifier.kernel_mapped;
+        if temp_map
+            && os
+                .kernel_map(channel.gpu, notifier.pages, notifier.size)
+                .is_err()
+        {
+            return status::INVALID_STATE;
+        }
         let time = engine.timestamp(channel.gpu);
+        let mut result = status::OK;
         for (offset, value, bytes) in
             image::notification(index * NOTIFICATION_BYTES, time, token, 0, 0xffff)
         {
             let value = value.to_le_bytes();
             if os.kernel_write(channel.gpu, notifier.pages, offset, &value[..bytes]) != status::OK {
-                return status::INVALID_STATE;
+                result = status::INVALID_STATE;
+                break;
             }
         }
-        status::OK
+        if temp_map {
+            os.kernel_unmap(channel.gpu, notifier.pages);
+        }
+        result
+    }
+
+    /// Robust Channel (RC) fault recovery matching 580.178.04
+    /// (`_nv028158rm` -> `_nv053789rm` -> `_nv042146rm` -> `_nv042148rm` -> `_nv046736rm`):
+    ///
+    /// 1. Locate the faulting channel by `(gpu, instance_address)`.
+    /// 2. Disable every channel in the faulting TSG (`CCSR |= 0x800`), mark disabled and
+    ///    remove from the active runlist.
+    /// 3. Preempt the faulting TSG (`TSG_PREEMPT_REG`).
+    /// 4. Rebuild and submit the runlist without the faulted TSG.
+    /// 5. Write `NvNotification` record 0 (`NV_CHANNELGPFIFO_NOTIFICATION_TYPE_ERROR`) with
+    ///    `info32 = xid_code`, `info16 = engine_type`, `status = 0xffff` into every channel
+    ///    of the faulting TSG so `libcuda` observes `CUDA_ERROR_ILLEGAL_ADDRESS` (700)
+    ///    without hanging.
+    ///
+    /// Returns `Some((fault_chid, group_id, runlist, notified_channels))`.
+    pub fn rc_recover_by_instance(
+        &mut self,
+        engine: &mut dyn Engine,
+        os: &mut dyn OsMemory,
+        gpu: u32,
+        instance_address: u64,
+        xid_code: u32,
+        engine_type: u16,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let mut found: Option<(u32, u32, u32, u32)> = None;
+        for ch in self.channels.iter().flatten() {
+            if ch.gpu == gpu && ch.instance.address == instance_address {
+                found = Some((ch.client, ch.group, ch.id, ch.runlist));
+                break;
+            }
+        }
+        let (client, group_handle, fault_chid, runlist) = found?;
+        let group_id = self.group(client, group_handle).map_or(0, |g| g.id);
+
+        // 1. Disable all channels in the faulting TSG and remove them from the runlist.
+        for idx in 0..self.channels.len() {
+            if let Some(ch) = self.channels[idx].as_mut() {
+                if ch.client == client && ch.group == group_handle {
+                    let chid = ch.id;
+                    ch.enabled = false;
+                    ch.on_runlist = false;
+                    ch.disables = ch.disables.saturating_add(1);
+                    let _ = engine.disable(gpu, chid);
+                }
+            }
+        }
+
+        // 2. Preempt the faulting TSG, unbind its channels (`_nv028131rm` -> `_nv027719rm`),
+        //    and rebuild the runlist excluding it.
+        let _ = engine.preempt_group(gpu, group_id, true, None);
+        for idx in 0..self.channels.len() {
+            if let Some(ch) = self.channels[idx].as_mut() {
+                if ch.client == client && ch.group == group_handle {
+                    let chid = ch.id;
+                    ch.bound = false;
+                    let _ = engine.unbind(gpu, chid);
+                }
+            }
+        }
+        let _ = self.submit_runlist(engine, gpu, runlist);
+
+        // 3. Write Xid error notifier (index 0) on every channel in the faulting TSG.
+        let time = engine.timestamp(gpu);
+        let mut notified = 0u32;
+        for ch in self.channels.iter().flatten() {
+            if ch.client != client || ch.group != group_handle {
+                continue;
+            }
+            let Some(notifier) = ch.notifier else {
+                continue;
+            };
+            if NOTIFICATION_BYTES > notifier.size {
+                continue;
+            }
+            let writes = image::notification(0, time, xid_code, engine_type, 0xffff);
+            if let Some(address) = notifier.video {
+                if engine.video_notify_begin(gpu, address, notifier.size) == status::OK {
+                    let mut ok = true;
+                    for (offset, value, bytes) in writes {
+                        let bytes_arr = value.to_le_bytes();
+                        if engine.video_notify_write(gpu, address, offset, &bytes_arr[..bytes])
+                            != status::OK
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    engine.video_notify_end(gpu, address);
+                    if ok {
+                        notified = notified.saturating_add(1);
+                    }
+                }
+            } else {
+                let temp_map = !notifier.kernel_mapped;
+                let mapped = !temp_map || os.kernel_map(gpu, notifier.pages, notifier.size).is_ok();
+                if mapped {
+                    let mut ok = true;
+                    for (offset, value, bytes) in writes {
+                        let bytes_arr = value.to_le_bytes();
+                        if os.kernel_write(gpu, notifier.pages, offset, &bytes_arr[..bytes])
+                            != status::OK
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if temp_map {
+                        os.kernel_unmap(gpu, notifier.pages);
+                    }
+                    if ok {
+                        notified = notified.saturating_add(1);
+                    }
+                }
+            }
+        }
+        Some((fault_chid, group_id, runlist, notified))
     }
 
     /// 0x80170d `NV0080_CTRL_CMD_FIFO_GET_CHANNELLIST` (24 bytes: numChannels and two
     /// user pointers). `nested` holds the `numChannels` handles the adapter copied in
     /// from `pChannelHandleList`; on return it holds the channel ids to copy out to
     /// `pChannelList`.
-    pub fn channel_list(&self, client: u32, params: &[u8], nested: &mut [u8]) -> NvStatus {
+    pub fn channel_list(&self, client: u32, params: &mut [u8], nested: &mut [u8]) -> NvStatus {
         let count = word(params, 0) as usize;
         if count == 0 {
+            // embedded_param_copy.c: rmapiParamsAcquire on paramCopies[0]
+            // (pChannelHandleList) zeroes the pointer before returning INVALID_ARGUMENT.
+            if params.len() >= 16 {
+                params[8..16].copy_from_slice(&[0; 8]);
+            }
             return status::INVALID_ARGUMENT;
         }
         if count
@@ -2008,12 +2581,18 @@ impl Table {
     pub fn context_buffer_size(
         &self,
         engine: &mut dyn Engine,
+        resolver: &dyn Resolver,
         client: u32,
         params: &mut [u8],
     ) -> NvStatus {
         // CliGetKernelChannel.
-        let Some(channel) = self.channel(client, word(params, 0)) else {
-            return status::OBJECT_NOT_FOUND;
+        let handle = word(params, 0);
+        let Some(channel) = self.channel(client, handle) else {
+            return if resolver.exists(client, handle) {
+                status::INVALID_CHANNEL
+            } else {
+                status::OBJECT_NOT_FOUND
+            };
         };
         let Some(group) = self.group(client, channel.group) else {
             return status::INVALID_STATE;
@@ -2034,6 +2613,142 @@ impl Table {
         status::OK
     }
 
+    /// 0x2080012b `NV2080_CTRL_CMD_GPU_PROMOTE_CTX` (`_nv057863rm` -> `_nv033820rm`, 560 bytes).
+    #[inline(never)]
+    pub fn promote_ctx(&mut self, engine: &mut dyn Engine, client: u32, params: &[u8]) -> NvStatus {
+        if params.len() < 560 {
+            return status::INVALID_ARGUMENT;
+        }
+        let chan_client = word(params, 12);
+        let target_client = if chan_client != 0 {
+            chan_client
+        } else {
+            client
+        };
+        let handle = word(params, 16);
+        let entry_count = word(params, 40) as usize;
+        if entry_count == 0 || entry_count > PROMOTE_MAX_ENTRIES {
+            return status::INVALID_ARGUMENT;
+        }
+        let zero64 = core::hint::black_box(0u64);
+        let mut entries = [PromoteEntry {
+            gpu_phys_addr: zero64,
+            gpu_virt_addr: zero64,
+            size: zero64,
+            phys_attr: 0,
+            buffer_id: 0,
+            initialize: false,
+            nonmapped: false,
+        }; PROMOTE_MAX_ENTRIES];
+        let mut has_main = false;
+        for (i, slot) in entries.iter_mut().take(entry_count).enumerate() {
+            let base = 48 + 32 * i;
+            let buffer_id = u16::from_le_bytes([params[base + 28], params[base + 29]]);
+            let initialize = params[base + 30] != 0;
+            let nonmapped = params[base + 31] != 0;
+            if nonmapped && !initialize {
+                return status::INVALID_ARGUMENT;
+            }
+            if buffer_id == 0 {
+                has_main = true;
+            }
+            slot.gpu_phys_addr = quad(params, base);
+            slot.gpu_virt_addr = quad(params, base + 8);
+            slot.size = quad(params, base + 16);
+            slot.phys_attr = word(params, base + 24);
+            slot.buffer_id = buffer_id;
+            slot.initialize = initialize;
+            slot.nonmapped = nonmapped;
+        }
+        let ch_index = if let Some(idx) = self
+            .channels
+            .iter()
+            .position(|c| c.is_some_and(|ch| ch.client == target_client && ch.handle == handle))
+        {
+            idx
+        } else if let Some(group_handle) = self
+            .groups
+            .iter()
+            .flatten()
+            .find(|g| g.client == target_client && g.handle == handle)
+            .map(|g| g.handle)
+        {
+            let Some(idx) = self.channels.iter().position(|c| {
+                c.is_some_and(|ch| ch.client == target_client && ch.group == group_handle)
+            }) else {
+                return status::INVALID_STATE;
+            };
+            idx
+        } else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let (gpu_id, group_handle, ch_id, ch_inst) = {
+            let ch = self.channels[ch_index].as_ref().unwrap();
+            (ch.gpu, ch.group, ch.id, ch.instance)
+        };
+        let group_id = self.group(target_client, group_handle).map_or(0, |g| g.id);
+        let result = engine.promote_ctx(gpu_id, group_id, ch_id, ch_inst, &entries[..entry_count]);
+        if result == status::OK && has_main {
+            for slot in self.channels.iter_mut().flatten() {
+                if slot.gpu == gpu_id && slot.group == group_handle {
+                    slot.bound = true;
+                }
+            }
+        }
+        result
+    }
+
+    /// 0x2080012c `NV2080_CTRL_CMD_GPU_EVICT_CTX` (`_nv057781rm` -> `_nv033786rm`, 20 bytes).
+    #[inline(never)]
+    pub fn evict_ctx(&mut self, engine: &mut dyn Engine, client: u32, params: &[u8]) -> NvStatus {
+        if params.len() < 20 {
+            return status::INVALID_ARGUMENT;
+        }
+        let chan_client = word(params, 12);
+        let target_client = if chan_client != 0 {
+            chan_client
+        } else {
+            client
+        };
+        let handle = word(params, 16);
+        let ch_index = if let Some(idx) = self
+            .channels
+            .iter()
+            .position(|c| c.is_some_and(|ch| ch.client == target_client && ch.handle == handle))
+        {
+            idx
+        } else if let Some(group_handle) = self
+            .groups
+            .iter()
+            .flatten()
+            .find(|g| g.client == target_client && g.handle == handle)
+            .map(|g| g.handle)
+        {
+            let Some(idx) = self.channels.iter().position(|c| {
+                c.is_some_and(|ch| ch.client == target_client && ch.group == group_handle)
+            }) else {
+                return status::INVALID_STATE;
+            };
+            idx
+        } else {
+            return status::OBJECT_NOT_FOUND;
+        };
+        let (gpu_id, group_handle, ch_id, ch_inst) = {
+            let ch = self.channels[ch_index].as_ref().unwrap();
+            (ch.gpu, ch.group, ch.id, ch.instance)
+        };
+        let group_id = self.group(target_client, group_handle).map_or(0, |g| g.id);
+        let result = engine.evict_ctx(gpu_id, group_id, ch_id, ch_inst);
+        if result == status::OK {
+            for slot in self.channels.iter_mut().flatten() {
+                if slot.gpu == gpu_id && slot.group == group_handle {
+                    slot.bound = false;
+                }
+            }
+        }
+        result
+    }
+
     /// The physical channel of `handle` goes (`_nv019356rm` -> `_nv019370rm`, the stop,
     /// then the destructor `_nv019343rm`): the register sequence of a channel free, as
     /// the executed original issues it for a channel that was never scheduled. For a
@@ -2043,10 +2758,33 @@ impl Table {
     /// Not established: what the visits of the siblings write when the group is
     /// scheduled (the record has no scheduled group yet); an enabled sibling is enabled
     /// again here.
+    /// Visits every member of `group` in creation order (ascending `cid`, matching
+    /// `pChanGrp->pChanList` without allocating a stack buffer).
+    fn for_each_member_in_order(
+        &self,
+        client: u32,
+        group: u32,
+        limit: usize,
+        mut f: impl FnMut(&Channel),
+    ) {
+        let mut prev: Option<u32> = None;
+        for _ in 0..limit {
+            let next = self
+                .members(client, group)
+                .filter(|ch| prev.is_none_or(|p| ch.cid > p))
+                .min_by_key(|ch| ch.cid);
+            let Some(member) = next else {
+                break;
+            };
+            prev = Some(member.cid);
+            f(member);
+        }
+    }
+
     fn stop_channel(&mut self, engine: &mut dyn Engine, index: usize) {
         // Only scalars are taken out: a copy of the whole record made this frame larger
         // than the kernel build allows.
-        let Some((gpu, id, client, group_handle, runlist, on_runlist)) =
+        let Some((gpu, id, client, group_handle, runlist, on_runlist, flag_3b0)) =
             self.channels[index].as_ref().map(|channel| {
                 (
                     channel.gpu,
@@ -2055,6 +2793,7 @@ impl Table {
                     channel.group,
                     channel.runlist,
                     channel.on_runlist,
+                    channel.flag_3b0,
                 )
             })
         else {
@@ -2072,50 +2811,62 @@ impl Table {
         let several = count > 1;
         // OBJFIFO+0x600: is the channel loaded?
         engine.channel_status(gpu, id);
-        if several {
-            for member in self.members(client, group_handle).take(count) {
-                let _ = engine.disable(gpu, member.id);
+        if !flag_3b0 {
+            if several {
+                self.for_each_member_in_order(client, group_handle, count, |member| {
+                    let _ = engine.disable(gpu, member.id);
+                });
+                if let Some(group_id) = group_id {
+                    let _ = engine.preempt_group(gpu, group_id, true, None);
+                    engine.bus_flush(gpu);
+                }
+                engine.channel_status(gpu, id);
+            }
+            // The teardown table of `_nv028267rm` (`.rodata+0x4c5a930`), in its order:
+            // disable, group preempt with its wait, runlist removal, the flush, the status
+            // snapshot, the unbind; then the bus flush at its exit.
+            let _ = engine.disable(gpu, id);
+            if let Some(channel) = self.channels[index].as_mut() {
+                channel.enabled = false;
             }
             if let Some(group_id) = group_id {
                 let _ = engine.preempt_group(gpu, group_id, true, None);
+                engine.bus_flush(gpu);
             }
+            if on_runlist {
+                if let Some(channel) = self.channels[index].as_mut() {
+                    channel.on_runlist = false;
+                }
+                let _ = self.submit_runlist(engine, gpu, runlist);
+            }
+            engine.runlist_flush(gpu);
             engine.channel_status(gpu, id);
-        }
-        // The teardown table of `_nv028267rm` (`.rodata+0x4c5a930`), in its order:
-        // disable, group preempt with its wait, runlist removal, the flush, the status
-        // snapshot, the unbind; then the bus flush at its exit.
-        let _ = engine.disable(gpu, id);
-        if let Some(channel) = self.channels[index].as_mut() {
-            channel.enabled = false;
-        }
-        if let Some(group_id) = group_id {
-            let _ = engine.preempt_group(gpu, group_id, true, None);
-        }
-        if on_runlist {
+            let _ = engine.unbind(gpu, id);
             if let Some(channel) = self.channels[index].as_mut() {
-                channel.on_runlist = false;
+                channel.bound = false;
             }
-            let _ = self.submit_runlist(engine, gpu, runlist);
-        }
-        engine.runlist_flush(gpu);
-        engine.channel_status(gpu, id);
-        let _ = engine.unbind(gpu, id);
-        if let Some(channel) = self.channels[index].as_mut() {
-            channel.bound = false;
         }
         engine.bus_flush(gpu);
-        if several {
-            for member in self.members(client, group_handle).take(count) {
+        if several && !flag_3b0 {
+            self.for_each_member_in_order(client, group_handle, count, |member| {
                 engine.channel_status(gpu, member.id);
-            }
+                if member.enabled && member.id != id {
+                    let _ = engine.enable(gpu, member.id);
+                }
+            });
             if let Some(group_id) = group_id {
                 let _ = engine.preempt_group(gpu, group_id, false, None);
             }
-            for member in self.members(client, group_handle).take(count) {
-                if member.enabled && member.id != id {
-                    let _ = engine.enable(gpu, member.id);
-                } else {
-                    engine.channel_status(gpu, member.id);
+            self.for_each_member_in_order(client, group_handle, count, |member| {
+                engine.channel_status(gpu, member.id);
+            });
+            if engine.engine_runlist(gpu, ENGINE_GR0) == Some(runlist) {
+                if let Some(group_id) = group_id {
+                    self.for_each_member_in_order(client, group_handle, count, |member| {
+                        if member.id != id && member.enabled {
+                            engine.gr_clear_sibling(gpu, group_id, member.instance);
+                        }
+                    });
                 }
             }
         }
@@ -2331,6 +3082,8 @@ struct Physical<'a> {
     legacy: bool,
     userd: u64,
     userd_words: [u32; 2],
+    acquire_timeout: bool,
+    privileged: bool,
 }
 
 /// The RAMFC of a new channel as the write sequence of `_nv028300rm`; the values are

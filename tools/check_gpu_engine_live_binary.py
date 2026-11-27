@@ -63,7 +63,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_gpu_engine_dispatch_binary as D  # noqa: E402
-from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE  # noqa: E402
+from unicorn import UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_MEM_WRITE  # noqa: E402
 from unicorn.x86_const import UC_X86_REG_RIP, UC_X86_REG_RSI, UC_X86_REG_RSP  # noqa: E402
 from rmapi_binary_emulator import ARGS, BASES, CONTINUE, EXT, STACK  # noqa: E402
 
@@ -73,7 +73,25 @@ OUT = ROOT / "target/gpu-stage"
 SPINE = json.loads((ROOT / "analysis/closed-driver-580/first-open-spine.json").read_text())
 CHILDREN = {child["class_id"]: child for child in SPINE["children"]}
 LIVE_STUBS = 0x09200000
+BAR0_PHYS, BAR0_SIZE = 0xa9000000, 0x1000000
+BAR2_PHYS, BAR2_SIZE = 0x387400000000, 0x2000000
+BAR2_VA = 0x50000000
 E.cpu.mem_map(LIVE_STUBS, 0x100000)
+E.cpu.mem_map(R.BAR0 + 0x1000, BAR0_SIZE - 0x1000)
+E.cpu.mem_map(BAR2_VA, BAR2_SIZE)
+BAR2_VRAM = {}
+BAR0_WIN = [0x7fff0 << 16]
+
+
+def _bar2_mem_write(uc, access, addr, size, val, user):
+    off = addr - BAR2_VA
+    if 0xfa9000 <= off < 0xfaa000:
+        BAR2_VRAM[0x7fff0e000 + (off - 0xfa9000)] = val & 0xffffffff
+    elif 0 <= off < 0x1000:
+        BAR2_VRAM[0x7fff0e000 + off] = val & 0xffffffff
+
+
+E.cpu.hook_add(UC_HOOK_MEM_WRITE, _bar2_mem_write, begin=BAR2_VA, end=BAR2_VA + BAR2_SIZE - 1)
 
 OBJMC, KERNEL_MC, INTR, OBJTMR, OBJBUS = 0x9aad0e, 0x3827ff, 0xc06e44, 0x9ddede, 0xcc4c31
 KERNEL_FIFO, OBJDPAUX = 0xf3e155, 0xfd2ab9
@@ -131,9 +149,163 @@ TRANSPARENT = {
     59666: (),
     59664: (),
     35792: (),
+    42134: (),
     26119: (),
     55934: (),
+    41689: (),
+    34705: (),
+    26118: ("_nv026109rm", "_nv039138rm"),
+    43154: (),
+    42120: (),
+    42121: (),
+    29564: (),
+    17796: (),
+    51784: (),
+    44121: (),
+    46909: (),
+    47700: (),
+    60193: (),
+    41692: (),
+    52516: (),
+    43151: (),
+    60810: (),
+    27312: (),
+    26428: (),
+    39254: (),
+    46207: (),
+    39252: (),
+    27165: (),
+    39600: (),
+    41881: (),
+    41067: (),
+    39835: (),
+    19107: (),
+    19420: (),
+    35860: (),
+    45883: (),
+    27308: (),
+    46438: (),
+    55926: (),
+    29252: (),
+    35861: (),
+    39596: (),
+    46443: (),
+    45894: (),
+    44122: (),
+    29251: (),
+    34083: (),
+    47702: (),
+    27306: (),
+    18407: (),
+    19113: (),
+    34708: (),
+    43238: (),
+    51861: (),
+    39599: (),
+    43239: (),
+    16955: (),
+    40424: (),
+    29563: (),
+    18410: (),
+    36574: (),
+    43152: (),
+    33667: (),
+    21153: (),
+    21152: (),
+    51782: (),
+    59396: (),
+    45897: (),
+    45895: (),
+    19109: (),
+    34082: (),
+    27162: (),
+    37346: (),
+    43155: (),
+    50988: (),
+    41066: (),
+    46437: (),
+    18405: (),
+    41551: (),
+    59806: (),
+    39837: (),
+    44123: (),
+    45882: (),
+    36573: (),
+    21154: (),
+    51783: (),
+    47699: (),
+    40959: (),
+    37348: (),
+    28310: (),
+    16961: (),
+    17792: (),
+    41688: (),
+    44120: (),
+    29562: (),
+    40957: (),
+    43236: (),
+    39251: (),
+    41690: (),
+    50986: (),
+    28307: (),
+    39595: (),
+    51858: (),
+    17793: (),
+    59397: (),
+    40958: (),
+    27311: (),
+    50987: (),
+    17795: (),
+    39597: (),
+    40427: (),
+    33663: (),
+    33665: (),
+    55933: (),
+    28309: (),
 }
+CLOCK_MANAGER = 0xbcadd3
+FAN = 0xadd018
+GCX = 0x4507c4
+GRAPHICS = 0xd334df
+GRAPHICS_MANAGER = 0x2f465a
+HSHUB = 0x5b3331
+KERNEL_BIF = 0xdbe523
+KERNEL_BUS = 0xd2ac57
+KERNEL_CE = 0x242aca
+KERNEL_GMMU = 0x29362f
+KERNEL_GRAPHICS = 0xea3fa9
+KERNEL_HWPM = 0xc8c00f
+KERNEL_MEMORY_SYSTEM = 0x7faff1
+KERNEL_MIG_MANAGER = 0x1c1bf
+KERNEL_NVLINK = 0xce6818
+KERNEL_PERF = 0xc53a57
+KERNEL_PMU = 0xab9d7d
+LPWR = 0x112230
+MEMORY_MANAGER = 0x22ad47
+MEMORY_SYSTEM = 0x174e21
+MIG_MANAGER = 0xfd75d0
+NV_DEBUG_DUMP = 0x7e80a2
+NVLINK = 0x790a3c
+OBJACR = 0xdb32a1
+OBJBIF = 0xd1c956
+OBJBSP = 0x8f99e1
+OBJCE = 0x793ceb
+OBJCIPHER = 0x8dd911
+OBJFBFLCN = 0x8a20bf
+OBJFIFO = 0xb02365
+OBJGMMU = 0xd7a41d
+OBJHDACODEC = 0xa576e2
+OBJHWPM = 0x97e43b
+OBJINFOROM = 0xe1639
+OBJLSFM = 0x9a25e4
+OBJMSENC = 0xe97b6c
+OBJUVM = 0xf9a17d
+OBJVBIOS = 0x5dc772
+OBJVOLT = 0xa68120
+PERF = 0xed0b65
+PMGR = 0x894574
+PMU = 0xf3d722
+THERM = 0x6c1e56
 # The callbacks that run as original code: (class id, slot) -> body symbol number.
 LIVE = {
     (OBJMC, "PreInitUnlocked"): 43631, (OBJMC, "InitUnlocked"): 43629,
@@ -144,10 +316,108 @@ LIVE = {
     (OBJTMR, "InitLocked"): 59663, (OBJTMR, "Load"): 59665,
     (OBJBUS, "PreInitLocked"): 18656, (OBJBUS, "InitLocked"): 18653,
     (OBJBUS, "Load"): 18654, (OBJBUS, "PostLoad"): 18655,
-    (KERNEL_FIFO, "Load"): 40425, (OBJDPAUX, "Load"): 26431,
+    (KERNEL_FIFO, "Load"): 40425, (KERNEL_MEMORY_SYSTEM, "Load"): 41689,
+    (OBJDPAUX, "Load"): 26431,
     (OBJTMR, "PreInitLocked"): 59666, (OBJTMR, "InitUnlocked"): 59664,
-    (HSHUB_MANAGER, "InitLocked"): 35792, (VIRT_MEM_ALLOCATOR, "PostLoad"): 26119,
+    (LPWR, "PreInitLocked"): 43154,
+    (OBJHDACODEC, "InitLocked"): 34705,
+    (HSHUB_MANAGER, "InitLocked"): 35792, (KERNEL_PMU, "InitLocked"): 42134,
+    (KERNEL_PERF, "InitLocked"): 42120, (KERNEL_PERF, "Load"): 42121,
+    (OBJGMMU, "PostLoad"): 29564,
+    (OBJBIF, "PreInitLocked"): 17796, (PMGR, "PreInitLocked"): 51784,
+    (MEMORY_MANAGER, "Load"): 44121, (NV_DEBUG_DUMP, "InitLocked"): 46909,
+    (NVLINK, "PostLoad"): 47700,
+    (OBJVBIOS, "PreInitLocked"): 60193, (KERNEL_MEMORY_SYSTEM, "PreLoad"): 41692,
+    (PMU, "PreInitLocked"): 52516, (LPWR, "Load"): 43151,
+    (OBJVOLT, "Load"): 60810, (OBJFBFLCN, "PostLoad"): 27312,
+    (OBJDPAUX, "InitLocked"): 26428, (KERNEL_BIF, "PostLoad"): 39254,
+    (MIG_MANAGER, "InitLocked"): 46207, (KERNEL_BIF, "Load"): 39252,
+    (FAN, "Load"): 27165,
+    (KERNEL_BUS, "PreLoad"): 39600, (KERNEL_MIG_MANAGER, "InitLocked"): 41881,
+    (KERNEL_GRAPHICS, "Load"): 41067, (KERNEL_CE, "InitLocked"): 39835,
+    (OBJCE, "InitUnlocked"): 19107,
+    (OBJCIPHER, "PreInitUnlocked"): 19420,
+    (HSHUB, "InitLocked"): 35860, (HSHUB, "Load"): 35861,
+    (MEMORY_SYSTEM, "InitUnlocked"): 45883, (MEMORY_SYSTEM, "PostLoad"): 45894,
+    (OBJFBFLCN, "InitUnlocked"): 27308,
+    (OBJMSENC, "InitUnlocked"): 46438, (OBJMSENC, "Load"): 46443,
+    (OBJSEC2, "InitUnlocked"): 55926,
+    (GCX, "PreLoad"): 29252, (GCX, "PostLoad"): 29251,
+    (KERNEL_BUS, "Load"): 39596,
+    (MEMORY_MANAGER, "PostLoad"): 44122,
+    (GRAPHICS_MANAGER, "PostLoad"): 34083,
+    (NVLINK, "PreInitLocked"): 47702,
+    (OBJFBFLCN, "InitLocked"): 27306,
+    (OBJBSP, "InitUnlocked"): 18407,
+    (OBJCE, "PreLoad"): 19113,
+    (OBJHDACODEC, "Load"): 34708,
+    (OBJLSFM, "Load"): 43238,
+    (PMU, "PostLoad"): 51861,
+    (KERNEL_BUS, "PreInitLocked"): 39599,
+    (OBJLSFM, "PreInitLocked"): 43239,
+    (OBJACR, "InitLocked"): 16955,
+    (KERNEL_FIFO, "InitLocked"): 40424,
+    (OBJGMMU, "Load"): 29563,
+    (OBJBSP, "Load"): 18410,
+    (OBJHWPM, "Load"): 36574,
+    (LPWR, "PostLoad"): 43152,
+    (GRAPHICS, "PreInitLocked"): 33667,
+    (CLOCK_MANAGER, "InitUnlocked"): 21153,
+    (CLOCK_MANAGER, "InitLocked"): 21152,
+    (PMGR, "InitLocked"): 51782,
+    (THERM, "InitLocked"): 59396,
+    (MEMORY_SYSTEM, "PreInitUnlocked"): 45897,
+    (MEMORY_SYSTEM, "PreInitLocked"): 45895,
+    (OBJCE, "PreInitLocked"): 19109,
+    (GRAPHICS_MANAGER, "InitLocked"): 34082,
+    (FAN, "InitLocked"): 27162,
+    (OBJINFOROM, "Load"): 37346,
+    (LPWR, "PreLoad"): 43155,
+    (KERNEL_GRAPHICS, "InitLocked"): 41066,
+    (OBJMSENC, "InitLocked"): 46437,
+    (OBJBSP, "InitLocked"): 18405,
+    (KERNEL_HWPM, "InitUnlocked"): 41551,
+    (OBJUVM, "InitUnlocked"): 59806,
+    (KERNEL_CE, "Load"): 39837,
+    (PERF, "PostLoad"): 50988,
+    (VIRT_MEM_ALLOCATOR, "InitLocked"): 26118,
+    (VIRT_MEM_ALLOCATOR, "PostLoad"): 26119,
     (OBJSEC2, "PostLoad"): 55934,
+    (KERNEL_MEMORY_SYSTEM, "PreInitLocked"): 41691,
+    (MEMORY_MANAGER, "PreInitLocked"): 44123,
+    (MEMORY_SYSTEM, "InitLocked"): 45882,
+    (OBJHWPM, "InitUnlocked"): 36573,
+    (CLOCK_MANAGER, "Load"): 21154,
+    (PMGR, "Load"): 51783,
+    (NVLINK, "Load"): 47699,
+    (KERNEL_GMMU, "PostLoad"): 40959,
+    (OBJINFOROM, "PostLoad"): 37348,
+    (OBJFIFO, "PostLoad"): 28310,
+    (OBJACR, "PreInitLocked"): 16961,
+    (OBJBIF, "InitLocked"): 17792,
+    (KERNEL_MEMORY_SYSTEM, "InitLocked"): 41688,
+    (MEMORY_MANAGER, "InitLocked"): 44120,
+    (OBJGMMU, "InitLocked"): 29562,
+    (KERNEL_GMMU, "InitLocked"): 40957,
+    (OBJLSFM, "InitLocked"): 43236,
+    (KERNEL_BIF, "InitLocked"): 39251,
+    (KERNEL_MEMORY_SYSTEM, "PostLoad"): 41690,
+    (PERF, "InitLocked"): 50986,
+    (OBJFIFO, "InitLocked"): 28307,
+    (KERNEL_BUS, "InitLocked"): 39595,
+    (PMU, "InitLocked"): 51858,
+    (OBJBIF, "Load"): 17793,
+    (THERM, "Load"): 59397,
+    (KERNEL_GMMU, "Load"): 40958,
+    (OBJFBFLCN, "Load"): 27311,
+    (PERF, "Load"): 50987,
+    (OBJBIF, "PostLoad"): 17795,
+    (KERNEL_BUS, "PostLoad"): 39597,
+    (KERNEL_FIFO, "PostLoad"): 40427,
+    (GRAPHICS, "InitLocked"): 33663,
+    (GRAPHICS, "Load"): 33665,
+    (OBJSEC2, "Load"): 55933,
+    (OBJFIFO, "Load"): 28309,
 }
 # Transcript windows (first line, last line) of the callbacks, 1-based lines of
 # target/trace/b3-bar0.txt. Basis: reports/original-trace-b3-segment-map.json segments
@@ -158,6 +428,7 @@ LIVE = {
 # 50 and 56.
 WINDOWS = {
     (OBJBUS, "PreInitLocked"): (37591, 37603),
+    (OBJACR, "PreInitLocked"): (37713, 37722),
     (OBJMC, "InitLocked"): (48161, 48181),
     (OBJTMR, "InitLocked"): (48182, 48184),
     (OBJBUS, "InitLocked"): (107714, 107727),
@@ -198,12 +469,43 @@ FIELDS = (
     ("OBJBUS", 0x668, 4), ("GPU", 0x4dd8, 4),
     # gpu/engine_bodies.rs::Arguments
     ("GPU", 0x90f, 1), ("GPU", 0xe00, 1), ("GPU", 0x52fc, 1), ("GPU", 0x6d29, 1),
+    # OBJHDACODEC InitLocked (_nv034705rm) & VirtMemAllocator InitLocked (_nv026118rm)
+    ("OBJHDACODEC", 0x218, 4),
+    ("VirtMemAllocator", 0x120, 4),
+    # GCX PreLoad (_nv029252rm)
+    ("GCX", 0x1f8, 1),
+    ("GCX", 0x1fb, 1),
+    # OBJCE PreLoad (_nv019113rm)
+    *[pair for i in range(9) for pair in ((f"OBJCE[{i}]", 0x485, 1), (f"OBJCE[{i}]", 0x489, 1))],
+    # OBJBSP Load (_nv018410rm) & OBJHWPM Load (_nv036574rm)
+    ("OBJBSP[0]", 0x448, 4),
+    ("OBJHWPM", 0x82c, 4),
+    # Graphics PreInitLocked (_nv033667rm) & Therm InitLocked (_nv059396rm)
+    ("GraphicsManager", 0x650, 1),
+    ("Therm", 0x708e, 1),
+    # MemorySystem PreInitUnlocked (_nv045897rm) & PreInitLocked (_nv045895rm)
+    ("MemorySystem", 0x8cb5, 1),
+    ("MemorySystem", 0x8bfc, 4),
+    ("MemorySystem", 0x8c11, 1),
+    ("MemorySystem", 0x8c15, 1),
+    ("MemorySystem", 0x13e8, 8),
+    ("MemorySystem", 0x3f58, 8),
+    ("MemorySystem", 0x8cf1, 1),
+    ("MemorySystem", 0x8c48, 1),
+    # Fan InitLocked (_nv027162rm), Lpwr PreLoad (_nv043155rm), OBJINFOROM Load (_nv037346rm)
+    ("Fan", 0x14c, 4),
+    ("Fan", 0x154, 4),
+    ("Fan", 0x178, 24),
+    ("Lpwr", 0x1208, 8),
+    ("OBJINFOROM", 0x1f80, 1),
 )
 # Fields of other engines' objects: (label, GPU child offset, offset in that object, bytes).
 FOREIGN = (
     ("gpu_2068_337", 0x2068, 0x337, 1), ("gpu_1ec0_4384", 0x1ec0, 0x4384, 4),
     ("gpu_1f90_4a0", 0x1f90, 0x4a0, 4), ("gpu_1f70_190a", 0x1f70, 0x190a, 1),
     ("gpu_22c8_11d8", 0x22c8, 0x11d8, 8),
+    ("gpu_22c8_11c0", 0x22c8, 0x11c0, 8),
+    ("gpu_1e90_334", 0x1e90, 0x334, 1), ("gpu_1e90_344", 0x1e90, 0x344, 4),
 )
 # Child pointers whose presence the bodies test.
 POINTERS = (0x1ec0, 0x20e8, 0x2120, 0x22f8, 0x1f90, 0x1f70, 0x1fb8, 0x1f80, 0x22c8, 0x2068)
@@ -238,7 +540,31 @@ class Registers:
         self.window, self.floor, self.used = window, floor, {}
 
     def read(self, offset):
+        if 0x700000 <= offset < 0x800000:
+            fb = BAR0_WIN[0] + (offset - 0x700000)
+            if fb in BAR2_VRAM:
+                return BAR2_VRAM[fb], "vram"
         history = self.reads.get(offset)
+        if not history:
+            if offset == 0x9410:
+                return 0, "ptimer_hi"
+            if offset == 0x9400:
+                return 0x1000, "ptimer_lo"
+            if offset == 0x8b980:
+                return 0, "untraced_8b980"
+            # V100 per-GPC TPC count/config registers (lost-event gap in b3-bar0.txt;
+            # values forced by transcript lines 157093-157110, see gr_init.rs &
+            # reports/gpu-graphics-load-original.json).
+            v100_tpc = {
+                0x502608: 0x40007, 0x50a608: 0x40007, 0x512608: 0x40007,
+                0x51a608: 0x40006, 0x522608: 0x40007, 0x52a608: 0x40006,
+            }
+            if offset in v100_tpc:
+                return v100_tpc[offset], f"v100_tpc_{offset:x}"
+            # Late reads of Graphics InitLocked (_nv033662rm) in the same lost-event gap
+            # (tools/check_gpu_graphics_init_binary.py).
+            if offset in (0x1070, 0x40960c, 0x500920):
+                return 0, f"gr_init_{offset:x}"
         assert history, f"register {offset:#x} has no transcript value"
         start = self.floor
         if self.window:
@@ -379,6 +705,14 @@ def register_read(a):
 
 def register_write(a):
     offset, value = a[2] & 0xffffffff, a[3] & 0xffffffff
+    if offset == 0x1700:
+        BAR0_WIN[0] = (value & 0xffffff) << 16
+    elif 0x700000 <= offset < 0x800000:
+        fb = BAR0_WIN[0] + (offset - 0x700000)
+        BAR2_VRAM[fb] = value
+        if 0x7fff0e000 <= fb < 0x7fff0f000:
+            E.wd(BAR2_VA + 0xfa9000 + (fb - 0x7fff0e000), value)
+            E.wd(BAR2_VA + (fb - 0x7fff0e000), value)
     if live.get("active") is not None:
         live["accesses"].append(("W", offset, value))
         emit(("in " if live["callee"] else "") + f"w {offset:x} {value:x}")
@@ -480,6 +814,65 @@ def construct(selected):
     replace("_nv049615rm", register_write)
     for name, handler in R.STAGE_FIXTURES.items():
         replace(name, handler)
+    E.wq(E.externals["os_page_size"], 0x1000)
+    E.wq(E.externals["os_page_mask"], 0xfffffffffffff000)
+    E.wq(E.externals["os_page_shift"], 12)
+    pages_state = {"next": 1, "pages": {}}
+
+    def alloc_pages(a):
+        count, size, contiguous = a[1] & 0xffffffff, a[2], a[3] & 0xff
+        table, private = E.stack_argument(2), E.stack_argument(3)
+        index = pages_state["next"]
+        pages_state["next"] += 1
+        base = 0x100000000 + 0x10000000 * index
+        for entry in range(1 if contiguous else count):
+            E.wq(table + 8 * entry, base + entry * size)
+        cookie = E.allocate(16)
+        E.wq(cookie, index)
+        E.wq(private, cookie)
+        pages_state["pages"][cookie] = {"base": base, "bytes": count * size, "backing": None}
+        return 0
+
+    def free_pages(a):
+        pages_state["pages"].pop(a[4], None)
+        return 0
+
+    def alloc_kernel_mapping(a):
+        record = pages_state["pages"][a[1]]
+        if record["backing"] is None:
+            record["backing"] = E.allocate(record["bytes"])
+        return record["backing"] + a[2] * 0x1000 + (a[3] & 0xffffffff)
+
+    replace("nv_alloc_pages", alloc_pages)
+    replace("nv_free_pages", free_pages)
+    replace("nv_alloc_kernel_mapping", alloc_kernel_mapping)
+    replace("nv_free_kernel_mapping", lambda a: 0)
+    replace("nv_get_device_memory_config", lambda a: 0x56)
+    replace("os_pat_supported", lambda a: 1)
+    replace("os_flush_cpu_write_combine_buffer", lambda a: 0)
+    BAR2_VRAM.clear()
+    BAR0_WIN[0] = 0x7fff0 << 16
+    mapped_other = {}
+
+    def map_kernel_space(a):
+        phys, size = a[0], a[1]
+        if BAR0_PHYS <= phys < BAR0_PHYS + BAR0_SIZE:
+            return R.BAR0 + (phys - BAR0_PHYS)
+        if BAR2_PHYS <= phys < BAR2_PHYS + BAR2_SIZE:
+            return BAR2_VA + (phys - BAR2_PHYS)
+        if phys not in mapped_other:
+            mapped_other[phys] = E.allocate(max(size, 0x1000))
+        return mapped_other[phys]
+
+    replace("os_map_kernel_space", map_kernel_space)
+    mono_ns = [0]
+
+    def monotonic_time_ns(a):
+        mono_ns[0] += 1_000_000_000
+        return mono_ns[0]
+
+    replace("os_get_monotonic_time_ns", monotonic_time_ns)
+    replace("os_get_monotonic_time_ns_hr", monotonic_time_ns)
     live["registers"] = Registers()
     live["registers"].enter(None, 0)
     live["objects"] = objects()

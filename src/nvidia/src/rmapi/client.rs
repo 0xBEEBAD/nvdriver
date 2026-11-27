@@ -29,8 +29,11 @@ pub const INVALID_ID: u32 = 0xffff_ffff;
 pub const ATTACH_ALL_PROBED: u32 = 0xffff;
 
 pub const CMD_BUILD_VERSION: u32 = 0x101;
+pub const CMD_P2P_GET_CAPS_V2: u32 = 0x127;
+pub const CMD_P2P_GET_CAPS_V2_EXT: u32 = 0x12b;
 pub const CMD_BUILD_VERSION_V2: u32 = 0x13e;
 pub const CMD_FABRIC_STATUS: u32 = 0x136;
+pub const CMD_P2P_CAPS_MATRIX: u32 = 0x13a;
 pub const CMD_FEATURES: u32 = 0x1f0;
 pub const CMD_ATTACHED_IDS: u32 = 0x201;
 pub const CMD_ID_INFO: u32 = 0x202;
@@ -38,15 +41,23 @@ pub const CMD_ID_INFO_V2: u32 = 0x205;
 pub const CMD_PROBED_IDS: u32 = 0x214;
 pub const CMD_ATTACH_IDS: u32 = 0x215;
 pub const CMD_DETACH_IDS: u32 = 0x216;
+pub const CMD_GET_PCI_INFO: u32 = 0x21b;
+pub const CMD_QUERY_DRAIN_STATE: u32 = 0x279;
 pub const CMD_MEMOP_ENABLE: u32 = 0x27b;
 pub const CMD_ACTIVE_DEVICE_IDS: u32 = 0x288;
+pub const CMD_WAIT_ATTACH_NODES: u32 = 0x289;
 pub const CMD_BOOST_GROUP_INFO: u32 = 0xa04;
+pub const CMD_GET_ACCOUNTING_STATE: u32 = 0xb02;
 pub const CMD_SET_INHERITED_SHARE_POLICY: u32 = 0xd04;
 
 /// Client-object commands with a body in this module.
-pub const IMPLEMENTED: [u32; 14] = [
+pub const IMPLEMENTED: [u32; 20] = [
     CMD_FABRIC_STATUS,
+    CMD_P2P_GET_CAPS_V2,
+    CMD_P2P_CAPS_MATRIX,
     CMD_DETACH_IDS,
+    CMD_GET_PCI_INFO,
+    CMD_QUERY_DRAIN_STATE,
     CMD_MEMOP_ENABLE,
     CMD_BUILD_VERSION,
     CMD_BUILD_VERSION_V2,
@@ -57,7 +68,9 @@ pub const IMPLEMENTED: [u32; 14] = [
     CMD_PROBED_IDS,
     CMD_ATTACH_IDS,
     CMD_ACTIVE_DEVICE_IDS,
+    CMD_WAIT_ATTACH_NODES,
     CMD_BOOST_GROUP_INFO,
+    CMD_GET_ACCOUNTING_STATE,
     CMD_SET_INHERITED_SHARE_POLICY,
 ];
 
@@ -180,6 +193,60 @@ pub trait SystemView {
     fn fabric(&self) -> [bool; 3] {
         [false; 3]
     }
+    /// PCI `(domain, bus, slot)` for a probed GPU (`_nv031429rm`, 0x21b).
+    fn pci_info(&self, gpu_id: u32) -> Option<(u32, u16, u16)> {
+        (0..MAX_GPUS)
+            .map_while(|index| self.probed(index))
+            .find(|gpu| gpu.gpu_id == gpu_id)
+            .map(|gpu| {
+                (
+                    gpu.gpu_id >> 16,
+                    ((gpu.gpu_id >> 8) & 0xff) as u16,
+                    (gpu.gpu_id & 0xff) as u16,
+                )
+            })
+    }
+}
+
+/// 0x21b `NV0000_CTRL_CMD_GPU_GET_PCI_INFO` (`_nv019632rm` -> `_nv031429rm`, 12 bytes):
+/// input `gpuId` (+0), outputs `domain` (+4, u32), `bus` (+8, u16), `slot` (+10, u16).
+pub fn get_pci_info<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus {
+    let gpu_id = get(params, 0);
+    let Some((domain, bus, slot)) = system.pci_info(gpu_id) else {
+        return status::OBJECT_NOT_FOUND;
+    };
+    put(params, 4, domain);
+    params[8..10].copy_from_slice(&bus.to_le_bytes());
+    params[10..12].copy_from_slice(&slot.to_le_bytes());
+    status::OK
+}
+
+/// 0x279 `NV0000_CTRL_CMD_GPU_QUERY_DRAIN_STATE` (`_nv019647rm` -> `_nv031472rm`, 12 bytes):
+/// input `gpuId` (+0), outputs `drainState` (+4, u32) and `flags` (+8, u32) from the probed
+/// GPU table (`gpumgr+0x48`, +0x59 / +0x5a). Returns `OBJECT_NOT_FOUND` (0x57) for an unknown id.
+pub fn query_drain_state<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus {
+    let gpu_id = get(params, 0);
+    let found = (0..MAX_GPUS)
+        .map_while(|index| system.probed(index))
+        .any(|gpu| gpu.gpu_id == gpu_id);
+    if !found {
+        return status::OBJECT_NOT_FOUND;
+    }
+    put(params, 4, 0);
+    put(params, 8, 0);
+    status::OK
+}
+
+/// 0x289 `NV0000_CTRL_CMD_GPU_WAIT_ATTACH_NODES` (`_nv019617rm` -> `_nv031430rm`, 4 bytes):
+/// validates that `gpuId` (+0) is present in the non-excluded probed GPU list; returns
+/// `OK` if found or `INVALID_ARGUMENT` (0x1f) otherwise.
+pub fn wait_attach_nodes<S: SystemView>(system: &S, params: &[u8]) -> NvStatus {
+    let gpu_id = get(params, 0);
+    if is_listed(system, gpu_id) {
+        status::OK
+    } else {
+        status::INVALID_ARGUMENT
+    }
 }
 
 /// 0x27b `NV0000_CTRL_CMD_GPU_GET_MEMOP_ENABLE` (4 bytes): the system property +0x67.
@@ -282,6 +349,64 @@ pub fn attach_ids<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus {
         }
         if !is_listed(system, gpu_id) {
             return status::INVALID_ARGUMENT;
+        }
+    }
+    status::OK
+}
+
+/// 0x127 `NV0000_CTRL_CMD_P2P_GET_CAPS_V2` (`_nv019707rm` [A][O], 176 bytes).
+pub fn p2p_get_caps_v2<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus {
+    if params.len() < 176 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let raw_count = get(params, 0x80) as usize;
+    if raw_count == 0 || raw_count > MAX_GPUS {
+        return status::INVALID_ARGUMENT;
+    }
+    for i in 0..raw_count {
+        if find_attached(system, get(params, 4 * i)).is_none() {
+            return status::INVALID_ARGUMENT;
+        }
+    }
+    let gpu_count = if raw_count == 2 && get(params, 0) == get(params, 4) {
+        1
+    } else {
+        raw_count
+    };
+    put(params, 0x88, 0);
+    put(params, 0x8c, 0);
+    if gpu_count == 1 {
+        // Observed on stock Tesla V100 (`0000:1a:00.0`): caps=0x67, status[2,3,7,8]=5.
+        put(params, 0x84, 0x67);
+        const SINGLE_STATUS: [u8; 12] = [0, 0, 5, 5, 0, 0, 0, 5, 5, 0, 0, 0];
+        for (i, &b) in SINGLE_STATUS.iter().enumerate() {
+            params[0x90 + i] = core::hint::black_box(b);
+        }
+    } else {
+        // Exact `_nv000117rm` PCIe BAR1 P2P path (`p2p_type == 1`):
+        // READ (0x1) | WRITE (0x2) | PCI (0x4) | BAR1 (0x40) = 0x47; no LOOPBACK (0x20).
+        put(params, 0x84, 0x47);
+        const PEER_STATUS: [u8; 12] = [0, 0, 5, 5, 0, 5, 0, 5, 5, 0, 0, 0];
+        for (i, &b) in PEER_STATUS.iter().enumerate() {
+            params[0x90 + i] = core::hint::black_box(b);
+        }
+    }
+    // 0x12b (`NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS_V2`, 8348 bytes): fill busPeerIds (+0x9c)
+    // and busEgmPeerIds (+0x109c) with BUS_INVALID_PEER (0xffffffff), except valid peer pairs.
+    if params.len() >= 8348 {
+        for off in (0x9c..8348).step_by(4) {
+            put(params, off, INVALID_ID);
+        }
+        if gpu_count > 1 {
+            for a in 0..raw_count {
+                let id_a = get(params, 4 * a);
+                for b in 0..raw_count {
+                    let id_b = get(params, 4 * b);
+                    if id_a != id_b {
+                        put(params, 0x9c + 4 * (a * MAX_GPUS + b), 0);
+                    }
+                }
+            }
         }
     }
     status::OK
@@ -390,6 +515,64 @@ pub fn active_device_ids<S: SystemView>(system: &S, params: &mut [u8]) -> NvStat
 /// is written, as the original does for an empty manager.
 pub fn boost_group_info(params: &mut [u8]) -> NvStatus {
     put(params, 0, 0);
+    status::OK
+}
+
+/// 0x13a `NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS_MATRIX` (`_nv019705rm`, 1352 bytes):
+/// `grpACount` (+0), `grpBCount` (+4), `gpuIdGrpA[8]` (+8), `gpuIdGrpB[8]` (+40),
+/// `p2pCaps[8][8]` (+72), `p2pOptimalReadCEs[8][8]` (+328), `p2pOptimalWriteCEs[8][8]` (+584),
+/// `p2pCapsStatus[8][8]` (+840). Self-entries report loopback caps (`0x67` on GV100).
+pub fn p2p_caps_matrix(system: &dyn SystemView, params: &mut [u8]) -> NvStatus {
+    let count_a = get(params, 0) as usize;
+    let count_b = get(params, 4) as usize;
+    if count_a == 0 || count_a > 8 || count_b > 8 {
+        return status::INVALID_ARGUMENT;
+    }
+    for byte in &mut params[72..1352] {
+        *byte = core::hint::black_box(0);
+    }
+    let is_attached = |id: u32| {
+        (0..MAX_GPUS)
+            .filter_map(|i| system.attached(i))
+            .any(|g| g.gpu_id == id)
+    };
+    let effective_b = if count_b == 0 { count_a } else { count_b };
+    for a in 0..count_a {
+        let id_a = get(params, 8 + 4 * a);
+        if !is_attached(id_a) {
+            return status::INVALID_ARGUMENT;
+        }
+        for b in 0..effective_b {
+            let id_b = if count_b == 0 {
+                get(params, 8 + 4 * b)
+            } else {
+                get(params, 40 + 4 * b)
+            };
+            if !is_attached(id_b) {
+                return status::INVALID_ARGUMENT;
+            }
+            let idx = a * 8 + b;
+            let caps = if id_a == id_b { 0x67 } else { 0x47 };
+            put(params, 72 + 4 * idx, caps);
+        }
+    }
+    status::OK
+}
+
+/// 0x0b02 `_nv019613rm` -> `_nv031290rm` (`NV0000_CTRL_CMD_GPU_GET_ACCOUNTING_STATE`,
+/// 12 bytes): `gpuId` (+0), `pid` (+4), `state` (+8; 1 = Disabled when GPU+0x95c == 0).
+pub fn get_accounting_state(system: &dyn SystemView, params: &mut [u8]) -> NvStatus {
+    if params.len() < 12 {
+        return status::INVALID_PARAM_STRUCT;
+    }
+    let gpu_id = get(params, 0);
+    let attached = (0..MAX_GPUS)
+        .filter_map(|i| system.attached(i))
+        .any(|g| g.gpu_id == gpu_id);
+    if !attached {
+        return status::INVALID_ARGUMENT;
+    }
+    put(params, 8, 1); // Disabled
     status::OK
 }
 
@@ -717,5 +900,108 @@ pub(crate) mod tests {
             list.set_inherited(own, &block(own, 1, 8, 0), |_| true),
             status::INVALID_ARGUMENT
         );
+    }
+    #[test]
+    fn p2p_get_caps_v2_matches_nv019707rm_and_stock_v100() {
+        struct OneGpu;
+        impl SystemView for OneGpu {
+            fn probed(&self, _: usize) -> Option<ProbedGpu> {
+                None
+            }
+            fn attached(&self, i: usize) -> Option<AttachedGpu> {
+                if i == 0 {
+                    Some(AttachedGpu {
+                        gpu_id: 0x1a00,
+                        gpu_instance: 0,
+                        device_instance: 0,
+                        subdevice_instance: 0,
+                        board_id: 0,
+                        numa_id: INVALID_ID,
+                        sli_status: 0,
+                        flags: IdFlags::default(),
+                    })
+                } else {
+                    None
+                }
+            }
+            fn imex_channel_count(&self) -> u32 {
+                0
+            }
+        }
+        let mut buf = [0u8; 176];
+        // gpuCount = 0 -> INVALID_ARGUMENT
+        assert_eq!(p2p_get_caps_v2(&OneGpu, &mut buf), status::INVALID_ARGUMENT);
+        // gpuCount = 1, unknown GPU -> INVALID_ARGUMENT
+        put(&mut buf, 0, 0x9999);
+        put(&mut buf, 0x80, 1);
+        assert_eq!(p2p_get_caps_v2(&OneGpu, &mut buf), status::INVALID_ARGUMENT);
+        // gpuCount = 1, attached GPU -> exact stock V100 reply
+        put(&mut buf, 0, 0x1a00);
+        assert_eq!(p2p_get_caps_v2(&OneGpu, &mut buf), status::OK);
+        assert_eq!(get(&buf, 0x84), 0x67);
+        assert_eq!(
+            &buf[0x90..0xa0],
+            &[0, 0, 5, 5, 0, 0, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn p2p_get_caps_v2_and_matrix_two_gpus_pcie_bar1() {
+        struct TwoGpus;
+        impl SystemView for TwoGpus {
+            fn probed(&self, _: usize) -> Option<ProbedGpu> {
+                None
+            }
+            fn attached(&self, i: usize) -> Option<AttachedGpu> {
+                match i {
+                    0 => Some(AttachedGpu {
+                        gpu_id: 0x0100,
+                        gpu_instance: 0,
+                        device_instance: 0,
+                        subdevice_instance: 0,
+                        board_id: 0,
+                        numa_id: INVALID_ID,
+                        sli_status: 0,
+                        flags: IdFlags::default(),
+                    }),
+                    1 => Some(AttachedGpu {
+                        gpu_id: 0x0200,
+                        gpu_instance: 1,
+                        device_instance: 1,
+                        subdevice_instance: 0,
+                        board_id: 0,
+                        numa_id: INVALID_ID,
+                        sli_status: 0,
+                        flags: IdFlags::default(),
+                    }),
+                    _ => None,
+                }
+            }
+            fn imex_channel_count(&self) -> u32 {
+                0
+            }
+        }
+        let mut buf = [0u8; 176];
+        put(&mut buf, 0, 0x0100);
+        put(&mut buf, 4, 0x0200);
+        put(&mut buf, 0x80, 2);
+        assert_eq!(p2p_get_caps_v2(&TwoGpus, &mut buf), status::OK);
+        assert_eq!(get(&buf, 0x84), 0x47);
+        assert_eq!(
+            &buf[0x90..0xa0],
+            &[0, 0, 5, 5, 0, 5, 0, 5, 5, 0, 0, 0, 0, 0, 0, 0]
+        );
+
+        // Matrix query (0x13a)
+        let mut mat = [0u8; 1352];
+        put(&mut mat, 0, 2);
+        put(&mut mat, 4, 0);
+        put(&mut mat, 8, 0x0100);
+        put(&mut mat, 12, 0x0200);
+        assert_eq!(p2p_caps_matrix(&TwoGpus, &mut mat), status::OK);
+        assert_eq!(get(&mat, 72), 0x67); // (0,0) loopback
+        assert_eq!(get(&mat, 72 + 4), 0x47); // (0,1) PCIe BAR1 P2P
+        assert_eq!(get(&mat, 72 + 4 * 8), 0x47); // (1,0) PCIe BAR1 P2P
+        assert_eq!(get(&mat, 72 + 4 * 9), 0x67); // (1,1) loopback
     }
 }

@@ -154,7 +154,7 @@ const NOTE_SEC2_STOP: u32 = 0x4143_0033;
 const NOTE_SEC2_STOP_PMC: u32 = 0x4143_0034;
 /// Whether a region reads as set after the cleanup, the level's last access.
 const NOTE_SET_AT_END: u32 = 0x4143_0073;
-/// Whether a region reads as set after `direct_bringup` restored PMC enable:
+/// Whether a region reads as set after first-open teardown restored PMC enable:
 /// the last register access of a run at level 8 or 9.
 const NOTE_SET_AFTER_RESTORE: u32 = 0x4143_0076;
 /// System memory deliberately not freed because the device could still reach
@@ -1172,7 +1172,7 @@ impl acr_wpr_region::Services for EndIo<'_> {
 }
 
 /// The last look at the region registers of a run at level 8 or 9, after
-/// every teardown and restore of `direct_bringup`. Logs
+/// every teardown and restore of first-open `StageOwner::teardown`. Logs
 /// `NOTE_SET_AFTER_RESTORE` and raises the alarm when a region reads as set (or cannot be
 /// read); returns whether the regions read clear.
 pub(crate) fn regions_clear_at_end(guard: &mut LockedGpuRegisters) -> bool {
@@ -2044,9 +2044,11 @@ fn execute(
         Some(load_step(&mut io, prepared, composed, &used))
     };
 
-    // (Review finding F1.) A load that did not return zero may have left
-    // SEC2 running; it is stopped before the regions are sampled.
-    let sec2_unconfirmed = matches!(&load_result, Some(result) if *result != Ok(NvStatus::OK))
+    // (Review finding F1.) A load that did not return zero — or a lingering
+    // WPR region already set at entry — may have left SEC2 running; stop it
+    // before sampling regions and running ACR unload.
+    let sec2_unconfirmed = (set_at_entry
+        || matches!(&load_result, Some(result) if *result != Ok(NvStatus::OK)))
         && stop_running_sec2(&mut io, prepared);
 
     // The unload: always after a load that returned zero, and after any

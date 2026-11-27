@@ -105,7 +105,7 @@ pub const MAILBOX_BYTES: u64 = 0x8_0000;
 const MAILBOX_LIMIT: u64 = 0x4_0000_0000;
 /// The largest aperture one page of sparse entries describes here.
 pub const APERTURE_LIMIT: u64 = 1 << 38;
-pub const DIRECTORIES: usize = 2;
+pub const DIRECTORIES: usize = 5;
 pub const TABLES: usize = 8;
 pub const MAPPINGS: usize = 16;
 const PIECES: usize = 16;

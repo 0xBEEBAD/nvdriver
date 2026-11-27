@@ -26,4 +26,15 @@ unsigned int nv_rs_gpu_owner_pending(void);
 unsigned int nv_rs_gpu_owner_retries(void);
 /* Requires a retained owner. Diagnostic for operation/removal waiters. */
 unsigned int nv_rs_gpu_owner_waiters(struct nv_rs_gpu_owner *);
+/* Opt-in persistent runtime bring-up lifecycle (`runtime_engines=1`). */
+bool nv_rs_runtime_engines(void);
+/* Opt-in storm-guarded PGRAPH-only PCI IRQ arming (`live_pci_irq=1`). */
+bool nv_rs_live_pci_irq(void);
+int nv_rs_gpu_owner_runtime_start(struct nv_rs_gpu_owner *owner);
+void nv_rs_gpu_owner_runtime_stop(struct nv_rs_gpu_owner *owner);
+void nv_rs_runtime_park(struct nv_rs_pci *pci);
+int nv_rs_runtime_park_wait(struct nv_rs_pci *pci);
+void nv_rs_runtime_gr_reset_complete(struct nv_rs_pci *pci, int rc);
+int nv_rs_runtime_request_gr_reset(struct nv_rs_pci *pci);
+u32 nv_rs_pci_gpu_id(struct nv_rs_pci *pci);
 #endif

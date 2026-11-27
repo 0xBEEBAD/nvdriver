@@ -4,6 +4,8 @@
 #include <linux/slab.h>
 #include <linux/workqueue.h>
 #include <linux/atomic.h>
+#include <linux/completion.h>
+#include <linux/kthread.h>
 #include <linux/wait.h>
 #include <linux/mutex.h>
 #include <linux/interrupt.h>
@@ -25,6 +27,18 @@ struct nv_rs_gpu_owner {
     struct miscdevice open_device;
     bool open_registered;
     bool registered,owns_pci;
+    struct mutex runtime_lock;
+    struct completion runtime_ready;
+    struct completion runtime_stop;
+    struct completion runtime_stopped;
+    struct completion runtime_gr_reset_done;
+    wait_queue_head_t runtime_wq;
+    bool runtime_started;
+    bool runtime_parked;
+    bool runtime_stop_req;
+    bool runtime_gr_reset_req;
+    int runtime_gr_reset_rc;
+    int runtime_error;
 };
 static DEFINE_SPINLOCK(registry_lock);
 static DEFINE_MUTEX(rm_api);
@@ -35,12 +49,200 @@ MODULE_PARM_DESC(hardware_inventory, "Log a read-only register inventory at firs
 bool nv_rs_hardware_inventory(void) { return hardware_inventory; }
 static unsigned int bringup;
 module_param(bringup, uint, 0400);
-MODULE_PARM_DESC(bringup, "Direct hardware bring-up level at first open: 0 none, 1 MC engine enable, 2 adds timer init, 3 first-open engine reset first, 4 adds BAR2 setup, 5 adds the NVDEC HS Falcon run of MemorySystem Load followed by an NVDEC reset (refuses while an input has no provider), 6 adds the host (PFIFO) load of OBJFIFO StateLoad with a register read-back and the original unload, after levels 4 and 5 completed, 7 keeps BAR2 bound through levels 5 and 6 and runs Graphics InitLocked, StateLoad and StateUnload between the host load and the host unload (no Falcon is started, no firmware is loaded and no ACR routine is called; refuses before its first register write while an input has no provider), 8 is the ACR level (number 7 before 2026-11-19): levels 1 to 6 with BAR2 kept bound, without the Graphics level, then the ACR load on SEC2 followed at once by the ACR unload on the PMU (refuses before its first register write while an input has no provider; if a protected region reads as set at entry it runs the unload only; note 414300ff dead0007 means a region is still set afterwards), 9 runs the ACR load inside the host load of level 6 and, while the regions are set, Graphics InitLocked and StateLoad, the light-secure PMU start with its INIT message, the region and bootstrap requests for SEC2, FECS and GPCCS, their starts as far as FECS ready and the context size queries, then SEC2 unload, Graphics StateUnload, PMU unload and the ACR unload of level 8 (refuses before the ACR load while an input has no provider; notes 504dxxxx; the level 8 alarm note applies)");
+MODULE_PARM_DESC(bringup, "Faithful first-open stage bring-up bound (stage::pre_init -> stage::init -> stage::load): 0 software-only gate (no register writes), 1 MC engine enable, 2 adds timer init, 3 pre-stage engine reset first, 4 adds BAR2 setup, 5 adds NVDEC HS Falcon run + reset, 6 adds PFIFO host load + unload, 7 adds Graphics InitLocked/StateLoad/StateUnload with BAR2 bound, 8 adds OBJACR Load/Unload on SEC2/PMU, 9 adds LS PMU/SEC2/FECS/GPCCS + golden GR context + reverse-order unload");
 u32 nv_rs_bringup_level(void) { return bringup; }
 static bool bringup_bar1;
 module_param(bringup_bar1, bool, 0400);
-MODULE_PARM_DESC(bringup_bar1, "With bringup >= 4: after the selected level's own steps and while BAR2 is still bound, run the BAR1 bring-up of KernelBus PostLoad (page levels, instance block, bind 0x1704), map one framebuffer page at a BAR1 address, compare a pattern through the BAR1, BAR2 and PRAMIN paths, then unmap, destroy and unbind (notes 4231xxxx). Off: levels 1 to 9 make no BAR1 access");
+MODULE_PARM_DESC(bringup_bar1, "With bringup >= 4: during first-open stage::load while BAR2 is bound, run BAR1 KernelBus PostLoad setup, proof mapping, and unbind (notes 4231xxxx). Off: levels 1 to 9 make no BAR1 access");
 bool nv_rs_bringup_bar1(void) { return bringup_bar1; }
+static bool runtime_engines;
+module_param(runtime_engines, bool, 0400);
+MODULE_PARM_DESC(runtime_engines, "Run faithful first-open stages through Level 9 + BAR1 and keep engines live across RM API / UVM sessions; tears down on remove");
+bool nv_rs_runtime_engines(void) { return runtime_engines; }
+static bool live_pci_irq;
+module_param(live_pci_irq, bool, 0400);
+MODULE_PARM_DESC(live_pci_irq, "Opt-in storm-guarded PGRAPH-only (0x1000) PCI IRQ arming in LiveEngine (default off)");
+bool nv_rs_live_pci_irq(void) { return live_pci_irq; }
+#define NV_RS_MAX_RUNTIME_OWNERS 32
+static DEFINE_MUTEX(runtime_owner_lock);
+static struct nv_rs_gpu_owner *nv_rs_runtime_owners[NV_RS_MAX_RUNTIME_OWNERS];
+
+u32 nv_rs_pci_gpu_id(struct nv_rs_pci *pci)
+{
+    struct device *device = pci ? nv_rs_pci_device(pci) : NULL;
+    struct pci_dev *pdev;
+    if (!device)
+        return U32_MAX;
+    pdev = to_pci_dev(device);
+    return (((u32)pci_domain_nr(pdev->bus) & 0xffffu) << 16) |
+           ((u32)pdev->bus->number << 8) |
+           (u32)PCI_SLOT(pdev->devfn);
+}
+
+static int runtime_kthread_fn(void *data)
+{
+    struct nv_rs_gpu_owner *owner = data;
+    int err = nv_rs_gpu_first_open(&owner->key);
+    int i;
+    if (!owner->runtime_parked) {
+        owner->runtime_error = err ? err : -EIO;
+        complete(&owner->runtime_ready);
+    }
+    mutex_lock(&runtime_owner_lock);
+    for (i = 0; i < NV_RS_MAX_RUNTIME_OWNERS; i++) {
+        if (nv_rs_runtime_owners[i] == owner) {
+            nv_rs_runtime_owners[i] = NULL;
+            break;
+        }
+    }
+    mutex_unlock(&runtime_owner_lock);
+    complete(&owner->runtime_stopped);
+    return 0;
+}
+
+static struct nv_rs_gpu_owner *find_runtime_owner(struct nv_rs_pci *pci)
+{
+    struct nv_rs_gpu_owner *owner = NULL;
+    int i;
+    mutex_lock(&runtime_owner_lock);
+    for (i = 0; i < NV_RS_MAX_RUNTIME_OWNERS; i++) {
+        if (nv_rs_runtime_owners[i] && nv_rs_runtime_owners[i]->pci == pci) {
+            owner = nv_rs_runtime_owners[i];
+            break;
+        }
+    }
+    mutex_unlock(&runtime_owner_lock);
+    return owner;
+}
+
+int nv_rs_runtime_park_wait(struct nv_rs_pci *pci)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    if (!owner)
+        return 0;
+    if (!owner->runtime_parked) {
+        owner->runtime_parked = true;
+        owner->runtime_error = 0;
+        /* Release the global RM API lock while parked so additional GPUs can initialize
+         * and run concurrently; re-acquire before teardown so ApiGuard stays balanced. */
+        nv_rs_rm_api_unlock();
+        complete(&owner->runtime_ready);
+    }
+    wait_event(owner->runtime_wq,
+               READ_ONCE(owner->runtime_stop_req) || READ_ONCE(owner->runtime_gr_reset_req));
+    if (READ_ONCE(owner->runtime_gr_reset_req) && !READ_ONCE(owner->runtime_stop_req)) {
+        WRITE_ONCE(owner->runtime_gr_reset_req, false);
+        return 1;
+    }
+    nv_rs_rm_api_lock();
+    return 0;
+}
+
+void nv_rs_runtime_park(struct nv_rs_pci *pci)
+{
+    while (nv_rs_runtime_park_wait(pci) != 0)
+        nv_rs_runtime_gr_reset_complete(pci, -ENOSYS);
+}
+
+void nv_rs_runtime_gr_reset_complete(struct nv_rs_pci *pci, int rc)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    if (!owner)
+        return;
+    owner->runtime_gr_reset_rc = rc;
+    complete(&owner->runtime_gr_reset_done);
+}
+
+int nv_rs_runtime_request_gr_reset(struct nv_rs_pci *pci)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    unsigned long left;
+    if (!owner || !owner->runtime_parked || READ_ONCE(owner->runtime_stop_req))
+        return -ENODEV;
+    reinit_completion(&owner->runtime_gr_reset_done);
+    owner->runtime_gr_reset_rc = -EIO;
+    WRITE_ONCE(owner->runtime_gr_reset_req, true);
+    wake_up(&owner->runtime_wq);
+    left = wait_for_completion_timeout(&owner->runtime_gr_reset_done, msecs_to_jiffies(5000));
+    if (left == 0)
+        return -ETIMEDOUT;
+    return owner->runtime_gr_reset_rc;
+}
+
+int nv_rs_gpu_owner_runtime_start(struct nv_rs_gpu_owner *owner)
+{
+    struct task_struct *task;
+    int err, slot = -1, i;
+    if (!owner || !runtime_engines)
+        return 0;
+    mutex_lock(&owner->runtime_lock);
+    if (owner->runtime_started) {
+        err = owner->runtime_error;
+        mutex_unlock(&owner->runtime_lock);
+        return err;
+    }
+    init_completion(&owner->runtime_ready);
+    init_completion(&owner->runtime_stop);
+    init_completion(&owner->runtime_stopped);
+    init_completion(&owner->runtime_gr_reset_done);
+    init_waitqueue_head(&owner->runtime_wq);
+    owner->runtime_parked = false;
+    owner->runtime_stop_req = false;
+    owner->runtime_gr_reset_req = false;
+    owner->runtime_gr_reset_rc = 0;
+    owner->runtime_error = 0;
+    mutex_lock(&runtime_owner_lock);
+    for (i = 0; i < NV_RS_MAX_RUNTIME_OWNERS; i++) {
+        if (nv_rs_runtime_owners[i] == owner) {
+            slot = i;
+            break;
+        }
+        if (slot < 0 && !nv_rs_runtime_owners[i])
+            slot = i;
+    }
+    if (slot < 0) {
+        mutex_unlock(&runtime_owner_lock);
+        mutex_unlock(&owner->runtime_lock);
+        return -ENOSPC;
+    }
+    nv_rs_runtime_owners[slot] = owner;
+    mutex_unlock(&runtime_owner_lock);
+    task = kthread_run(runtime_kthread_fn, owner, "nvidia_rs_rt%d", slot);
+    if (IS_ERR(task)) {
+        mutex_lock(&runtime_owner_lock);
+        if (nv_rs_runtime_owners[slot] == owner)
+            nv_rs_runtime_owners[slot] = NULL;
+        mutex_unlock(&runtime_owner_lock);
+        err = PTR_ERR(task);
+        mutex_unlock(&owner->runtime_lock);
+        return err;
+    }
+    wait_for_completion(&owner->runtime_ready);
+    err = owner->runtime_error;
+    if (err) {
+        wait_for_completion(&owner->runtime_stopped);
+    } else {
+        owner->runtime_started = true;
+    }
+    mutex_unlock(&owner->runtime_lock);
+    return err;
+}
+
+void nv_rs_gpu_owner_runtime_stop(struct nv_rs_gpu_owner *owner)
+{
+    if (!owner)
+        return;
+    mutex_lock(&owner->runtime_lock);
+    if (owner->runtime_started) {
+        WRITE_ONCE(owner->runtime_stop_req, true);
+        wake_up(&owner->runtime_wq);
+        complete(&owner->runtime_stop);
+        wait_for_completion(&owner->runtime_stopped);
+        owner->runtime_started = false;
+        owner->runtime_parked = false;
+    }
+    mutex_unlock(&owner->runtime_lock);
+}
 void nv_rs_bringup_note(struct nv_rs_pci *pci, u32 code, u32 value)
 {
     dev_info(nv_rs_pci_device(pci), "bringup note %08x %08x\n", code, value);
@@ -169,6 +371,7 @@ int nv_rs_gpu_owner_create(struct nv_rs_pci *pci, const struct nv_rs_probe_info 
     if (!owner) return -ENOMEM;
     owner->pci = pci;
     mutex_init(&owner->operation);
+    mutex_init(&owner->runtime_lock);
     atomic_set(&owner->operation_waiters,0);
     INIT_DELAYED_WORK(&owner->retry, retry_worker);
     owner->gpu = kzalloc(nv_rs_gpu_state_size(), GFP_KERNEL);

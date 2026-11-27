@@ -21,6 +21,13 @@ extern "C" {
         token: *mut u64,
     ) -> u32;
     fn nv_rs_rmapi_os_free_pages(token: u64);
+    fn nv_rs_rmapi_os_lock_user_pages(
+        address: u64,
+        count: u64,
+        writable: bool,
+        token: *mut u64,
+    ) -> u32;
+    fn nv_rs_rmapi_os_unlock_user_pages(token: u64);
     fn nv_rs_rmapi_os_kernel_map(token: u64, size: u64) -> u32;
     fn nv_rs_rmapi_os_kernel_unmap(token: u64);
     fn nv_rs_rmapi_os_user_map(
@@ -37,7 +44,27 @@ extern "C" {
         page_index: u64,
         caching: u32,
     ) -> u32;
+    fn nv_rs_rmapi_os_map_register(
+        offset: u64,
+        length: u64,
+        write_only: bool,
+        descriptor: i32,
+        address: *mut u64,
+    ) -> u32;
+    fn nv_rs_rmapi_os_map_video(
+        offset: u64,
+        length: u64,
+        descriptor: i32,
+        address: *mut u64,
+    ) -> u32;
+    fn nv_rs_rmapi_os_kernel_write(
+        token: u64,
+        offset: u64,
+        bytes: *const u8,
+        length: usize,
+    ) -> u32;
     fn nv_rs_rmapi_os_flush_gpu_cache();
+    fn nv_rs_rmapi_os_ctl_fd_owner(descriptor: i32) -> u64;
 }
 
 /// The kernel's memory services for the RM API nodes. Use only under the node mutex.
@@ -120,28 +147,41 @@ impl OsMemory for KernelOs {
             )
         })
     }
-    /// Not implemented: the original pins the range and then maps it for the GPU's DMA,
-    /// which is hardware-side. User pages (class 0x71) are therefore NOT_SUPPORTED.
-    fn lock_user_pages(&mut self, _: u64, _: u64, _: bool) -> Result<OsToken, NvStatus> {
-        Err(status::NOT_SUPPORTED)
+    /// Pins user-space pages for class 0x71 (`NV01_MEMORY_SYSTEM_OS_DESCRIPTOR`).
+    fn lock_user_pages(
+        &mut self,
+        address: u64,
+        count: u64,
+        writable: bool,
+    ) -> Result<OsToken, NvStatus> {
+        let mut token = 0u64;
+        // SAFETY: out pointer is a live local; caller holds the node mutex.
+        match unsafe { nv_rs_rmapi_os_lock_user_pages(address, count, writable, &mut token) } {
+            0 => Ok(token),
+            error => Err(NvStatus(error)),
+        }
     }
-    fn unlock_user_pages(&mut self, _: OsToken, _: u64, _: bool) {}
+    fn unlock_user_pages(&mut self, pages: OsToken, _: u64, _: bool) {
+        // SAFETY: tokens are looked up, not dereferenced; node mutex held.
+        unsafe { nv_rs_rmapi_os_unlock_user_pages(pages) }
+    }
     fn lookup_user_io(&mut self, _: u64, _: u64) -> NvStatus {
         status::NOT_SUPPORTED
     }
     fn register_user_pages(
         &mut self,
-        _: u32,
-        _: OsToken,
-        _: u64,
-        _: bool,
+        _gpu: u32,
+        lock: OsToken,
+        _pages: u64,
+        _writable: bool,
     ) -> Result<OsToken, NvStatus> {
-        Err(status::NOT_SUPPORTED)
+        Ok(lock)
     }
     fn unregister_user_pages(&mut self, _: u32, _: OsToken, _: u64) {}
-    /// Hardware (page-table memory is framebuffer memory): not available.
+    /// Page-table reservations for RM-managed virtual ranges (`NV50_MEMORY_VIRTUAL`):
+    /// page tables are backed lazily by the runtime MMU/engine layer.
     fn reserve_page_tables(&mut self, _: u32, _: u64, _: u64) -> NvStatus {
-        status::NOT_SUPPORTED
+        status::OK
     }
     /// Counts the request and touches nothing. The original writes 1 to BAR0 0x70000,
     /// 0x70010 and 0x70004 and polls each; that needs the GPU's register mapping.
@@ -149,9 +189,61 @@ impl OsMemory for KernelOs {
         // SAFETY: no arguments; node mutex held.
         unsafe { nv_rs_rmapi_os_flush_gpu_cache() }
     }
-    /// Hardware (BAR1): not available.
-    fn map_video(&mut self, _: u32, _: u64, _: u64, _: i32) -> Result<u64, NvStatus> {
-        Err(status::NOT_SUPPORTED)
+    fn ctl_fd_owner(&self, fd: i32) -> Option<u64> {
+        // SAFETY: node mutex held; C helper validates fd via fget/fput.
+        let owner = unsafe { nv_rs_rmapi_os_ctl_fd_owner(fd) };
+        (owner != 0).then_some(owner)
+    }
+    /// BAR1 video-memory mapping (`0x40` video memory / USERD).
+    fn map_video(
+        &mut self,
+        gpu: u32,
+        offset: u64,
+        length: u64,
+        descriptor: i32,
+    ) -> Result<u64, NvStatus> {
+        let mut address = 0u64;
+        #[cfg(not(nv_rs_edu_guest))]
+        let bar1_offset = offset.wrapping_add(super::bar1_identity_base(gpu));
+        #[cfg(nv_rs_edu_guest)]
+        let bar1_offset = {
+            let _ = gpu;
+            offset
+        };
+        match unsafe { nv_rs_rmapi_os_map_video(bar1_offset, length, descriptor, &mut address) } {
+            0 => Ok(address),
+            error => Err(NvStatus(error)),
+        }
     }
     fn unmap_video(&mut self, _: u32, _: u64) {}
+    /// BAR0 register-window mapping (`0xc361` usermode doorbell, `0x90e6` PMC page).
+    fn map_register(
+        &mut self,
+        _gpu: u32,
+        offset: u64,
+        length: u64,
+        write_only: bool,
+        descriptor: i32,
+    ) -> Result<u64, NvStatus> {
+        let mut address = 0u64;
+        // SAFETY: out pointer is a live local; node mutex is held.
+        match unsafe {
+            nv_rs_rmapi_os_map_register(offset, length, write_only, descriptor, &mut address)
+        } {
+            0 => Ok(address),
+            error => Err(NvStatus(error)),
+        }
+    }
+    fn unmap_register(&mut self, _: u32, _: u64) {}
+    fn kernel_write(
+        &mut self,
+        _gpu: u32,
+        pages: OsToken,
+        offset: u64,
+        bytes: &[u8],
+    ) -> NvStatus {
+        NvStatus(unsafe {
+            nv_rs_rmapi_os_kernel_write(pages, offset, bytes.as_ptr(), bytes.len())
+        })
+    }
 }

@@ -23,4 +23,4 @@ finally:
   try:ioctl(fd,'cleanup_root',0x29,bytearray(struct.pack('<IIII',h,0,h,0)))
   except OSError:pass
  os.close(fd2);os.close(fd)
-report={'scope':'Only owned software root-client requests on original nvidiactl; no GPU resources, memory mappings or hardware commands requested.','device_node':node,'original_driver':pathlib.Path('/sys/module/nvidia/version').read_text().strip(),'records':records,'cleanup_handles_remaining':handles,'time_ns':time.time_ns()};print(json.dumps(report,indent=2))
+report={'scope':'Only owned software root-client requests on original nvidiactl; no GPU resources, memory mappings or hardware commands requested.','device_node':node,'original_driver':pathlib.Path('/sys/module/nvidia/version').read_text().strip() if pathlib.Path('/sys/module/nvidia/version').exists() else 'unloaded','records':records,'cleanup_handles_remaining':handles,'time_ns':time.time_ns()};print(json.dumps(report,indent=2))

@@ -1,0 +1,1060 @@
+//! GSP-RM 580.178.04 page-ring queue transport and boot/RPC session driver
+//! for Turing, Ampere, Ada, Hopper, and Blackwell.
+//!
+//! Combines `gsp_rpc` (`NV_PGSP_QUEUE_HEAD/TAIL`, `GSP_MSG_QUEUE_ELEMENT` framing,
+//! XOR checksum, `RpcHeader`, `BootPhase`) and `gsp_sequencer` (`GSP_RUN_CPU_SEQUENCER`)
+//! into a `no_std`, zero-allocation ring transport over `RegisterIo`.
+
+use crate::gpu::chip_arch::{ArchFamily, BootId, ChipProfile};
+use crate::gpu::gsp_boot::{
+    calculate_wpr_heap_size, init_wpr_meta_gb10b, init_wpr_meta_gh100, init_wpr_meta_tu102,
+    Gh100WprInputs, GspFirmwareChipFamily, GspFwWprMeta, GspRadix3Layout, Tu102WprInputs,
+};
+use crate::gpu::gsp_image::{GspFirmware, EXPECTED_FW_VERSION};
+use crate::gpu::gsp_rpc::{
+    cmdq_head_reg, event, func, msgq_head_reg, pack_message, unpack_message, BootPhase, Error,
+    RpcHeader, MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES, NV_PGSP_CMDQ_TAIL_0, NV_PGSP_MSGQ_TAIL_0,
+    NV_PGSP_QUEUE_HEAD_0, RPC_HEADER_BYTES,
+};
+use crate::gpu::gsp_sequencer::{execute_rpc_sequencer, SequencerHost};
+use crate::gpu::registers::RegisterIo;
+use nv_rs_abi::NvStatus;
+
+/// Default queue index (`0`, primary CPU↔GSP RPC channel).
+pub const PRIMARY_QUEUE_ID: u32 = 0;
+/// `NV_PGSP_FALCON_MAILBOX0` BAR0 boot handoff register (low 32 bits of WPR2/LIBOS metadata DMA).
+pub const NV_PGSP_FALCON_MAILBOX0: u32 = 0x0011_0040;
+/// `NV_PGSP_FALCON_MAILBOX1` BAR0 boot handoff register (high 32 bits of WPR2/LIBOS metadata DMA).
+pub const NV_PGSP_FALCON_MAILBOX1: u32 = 0x0011_0044;
+
+/// Page-ring queue indices matching `NV_PGSP_QUEUE_HEAD`/`TAIL` (`_nv034199rm`/`_nv041429rm`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RingIndices {
+    pub ring_pages: u32,
+    pub tx_head: u32,
+    pub rx_tail: u32,
+    pub next_seq: u32,
+    pub phase: BootPhase,
+}
+
+impl RingIndices {
+    pub const fn new(ring_pages: u32) -> Self {
+        Self {
+            ring_pages,
+            tx_head: 0,
+            rx_tail: 0,
+            next_seq: 0,
+            phase: BootPhase::Reset,
+        }
+    }
+
+    /// Number of free pages in the TX command ring given GSP's current `cmdq_tail`.
+    pub const fn tx_free_pages(&self, cmdq_tail: u32) -> u32 {
+        if self.ring_pages <= 1 {
+            return 0;
+        }
+        let used =
+            (self.tx_head + self.ring_pages - (cmdq_tail % self.ring_pages)) % self.ring_pages;
+        self.ring_pages - 1 - used
+    }
+
+    /// Number of unread pages in the RX status/event ring given GSP's current `msgq_head`.
+    pub const fn rx_pending_pages(&self, msgq_head: u32) -> u32 {
+        if self.ring_pages == 0 {
+            return 0;
+        }
+        ((msgq_head % self.ring_pages) + self.ring_pages - self.rx_tail) % self.ring_pages
+    }
+}
+
+fn copy_bytes(dst: &mut [u8], src: &[u8]) {
+    for (d, &s) in dst.iter_mut().zip(src.iter()) {
+        *d = core::hint::black_box(s);
+    }
+}
+
+/// Writes `bytes` into a page-ring buffer starting at `start_page` with wrap-around.
+pub fn write_ring_pages(
+    ring: &mut [u8],
+    ring_pages: u32,
+    start_page: u32,
+    bytes: &[u8],
+) -> Result<u32, Error> {
+    let total_ring_bytes = (ring_pages as usize)
+        .checked_mul(MSG_PAGE_BYTES)
+        .ok_or(Error::BadLength)?;
+    if ring.len() < total_ring_bytes || ring_pages == 0 {
+        return Err(Error::BufferTooSmall);
+    }
+    let pages = bytes.len().div_ceil(MSG_PAGE_BYTES) as u32;
+    if pages == 0 || pages >= ring_pages {
+        return Err(Error::QueueFull);
+    }
+    let mut rem = bytes;
+    let mut page = start_page % ring_pages;
+    while !rem.is_empty() {
+        let base = (page as usize) * MSG_PAGE_BYTES;
+        let chunk = rem.len().min(MSG_PAGE_BYTES);
+        copy_bytes(&mut ring[base..base + chunk], &rem[..chunk]);
+        if chunk < MSG_PAGE_BYTES {
+            for b in &mut ring[base + chunk..base + MSG_PAGE_BYTES] {
+                *b = core::hint::black_box(0);
+            }
+        }
+        rem = &rem[chunk..];
+        page = (page + 1) % ring_pages;
+    }
+    Ok((start_page + pages) % ring_pages)
+}
+
+/// Reads `pages` contiguous logical pages from a wrap-around page-ring buffer into `out`.
+pub fn read_ring_pages(
+    ring: &[u8],
+    ring_pages: u32,
+    start_page: u32,
+    pages: u32,
+    out: &mut [u8],
+) -> Result<usize, Error> {
+    let total_bytes = (pages as usize)
+        .checked_mul(MSG_PAGE_BYTES)
+        .ok_or(Error::BadLength)?;
+    if ring_pages == 0 || pages > ring_pages || out.len() < total_bytes {
+        return Err(Error::BufferTooSmall);
+    }
+    let mut page = start_page % ring_pages;
+    for i in 0..(pages as usize) {
+        let src_base = (page as usize) * MSG_PAGE_BYTES;
+        let dst_base = i * MSG_PAGE_BYTES;
+        if src_base + MSG_PAGE_BYTES > ring.len() {
+            return Err(Error::BufferTooSmall);
+        }
+        copy_bytes(
+            &mut out[dst_base..dst_base + MSG_PAGE_BYTES],
+            &ring[src_base..src_base + MSG_PAGE_BYTES],
+        );
+        page = (page + 1) % ring_pages;
+    }
+    Ok(total_bytes)
+}
+
+/// Packs an outbound RPC request into `cmdq_ring`, rings `NV_PGSP_QUEUE_HEAD(queue_id)`,
+/// and advances `indices.tx_head`, `indices.next_seq`, and `indices.phase`.
+#[allow(clippy::too_many_arguments)]
+pub fn send_rpc(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    cmdq_ring: &mut [u8],
+    scratch: &mut [u8],
+    function: u32,
+    payload: &[u8],
+    gfid: u32,
+) -> Result<u32, NvStatus> {
+    let head_reg = cmdq_head_reg(queue_id).ok_or(NvStatus::INVALID_ARGUMENT)?;
+    let tail_reg = NV_PGSP_CMDQ_TAIL_0 + queue_id * 8;
+    let cmdq_tail = io.read32(tail_reg)?;
+    let seq = indices.next_seq;
+    let rpc = RpcHeader::request(function, payload.len() as u32, seq, gfid);
+    let (total_len, elem_count) =
+        pack_message(scratch, seq, &rpc, payload).map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    if indices.tx_free_pages(cmdq_tail) < elem_count {
+        return Err(NvStatus(0x1a)); // NV_ERR_INSUFFICIENT_RESOURCES
+    }
+    let new_head = write_ring_pages(
+        cmdq_ring,
+        indices.ring_pages,
+        indices.tx_head,
+        &scratch[..total_len],
+    )
+    .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    io.write32(head_reg, new_head)?;
+    indices.tx_head = new_head;
+    indices.next_seq = seq.wrapping_add(1);
+    if let Some(next_phase) = indices.phase.advance(function) {
+        indices.phase = next_phase;
+    }
+    Ok(seq)
+}
+
+/// Polls `NV_PGSP_MSGQ_HEAD(queue_id)`, reads and verifies the next incoming message from
+/// `msgq_ring` into `scratch`, advances `NV_PGSP_MSGQ_TAIL(queue_id)`, and returns
+/// `Some((seq_num, RpcHeader, payload_len))` where the payload resides in
+/// `scratch[MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES .. MSG_ELEM_HEADER_BYTES + rpc.length]`.
+pub fn recv_rpc(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    msgq_ring: &[u8],
+    scratch: &mut [u8],
+) -> Result<Option<(u32, RpcHeader, usize)>, NvStatus> {
+    let head_reg = msgq_head_reg(queue_id).ok_or(NvStatus::INVALID_ARGUMENT)?;
+    let tail_reg = NV_PGSP_MSGQ_TAIL_0 + queue_id * 8;
+    let msgq_head = io.read32(head_reg)?;
+    let pending = indices.rx_pending_pages(msgq_head);
+    if pending == 0 {
+        return Ok(None);
+    }
+    // Read first page to inspect `elem_count` at +0x28.
+    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch)
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    let elem_count =
+        u32::from_le_bytes([scratch[0x28], scratch[0x29], scratch[0x2a], scratch[0x2b]]);
+    if elem_count == 0 || elem_count > pending {
+        return Err(NvStatus(0x2f));
+    }
+    if elem_count > 1 {
+        read_ring_pages(
+            msgq_ring,
+            indices.ring_pages,
+            indices.rx_tail,
+            elem_count,
+            scratch,
+        )
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    }
+    let frame_bytes = (elem_count as usize) * MSG_PAGE_BYTES;
+    let (seq, rpc, payload) =
+        unpack_message(&scratch[..frame_bytes]).map_err(|_| NvStatus(0x2f))?;
+    let payload_len = payload.len();
+    let new_tail = (indices.rx_tail + elem_count) % indices.ring_pages;
+    io.write32(tail_reg, new_tail)?;
+    indices.rx_tail = new_tail;
+    if let Some(next_phase) = indices.phase.advance(rpc.function) {
+        indices.phase = next_phase;
+    }
+    Ok(Some((seq, rpc, payload_len)))
+}
+
+/// Dispatches an inbound `GSP_RUN_CPU_SEQUENCER` (`0x1002`) payload (`0x28`-byte
+/// `rpc_run_cpu_sequencer_v17_00` header followed by packed `gsp_sequencer` command stream,
+/// matching `_nv041260rm`) against `host`.
+pub fn dispatch_sequencer_event(
+    host: &mut impl SequencerHost,
+    rpc: &RpcHeader,
+    payload: &[u8],
+) -> Result<u32, NvStatus> {
+    if rpc.function != event::GSP_RUN_CPU_SEQUENCER {
+        return Err(NvStatus::INVALID_ARGUMENT);
+    }
+    execute_rpc_sequencer(host, payload)
+}
+
+/// Configuration for [`prepare_gsp_boot`] / [`execute_gsp_boot`] / [`boot_gsp_rm`].
+#[derive(Clone, Copy, Debug)]
+pub struct GspBootConfig {
+    pub boot_id: BootId,
+    pub fb_size: u64,
+    pub wpr_meta_dma: u64,
+    pub radix3_elf_dma: u64,
+    pub bootloader_dma: u64,
+    pub bootloader_size: u64,
+    pub signature_dma: u64,
+    pub crash_report_dma: u64,
+    pub crash_report_size: u32,
+    pub ring_pages: u32,
+    pub max_poll_iters: u32,
+    pub confidential_compute: bool,
+}
+
+/// Validated pre-boot plan produced by [`prepare_gsp_boot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GspBootPlan {
+    pub profile: ChipProfile,
+    pub fw_family: GspFirmwareChipFamily,
+    pub radix3: GspRadix3Layout,
+    pub fwimage_bytes: u64,
+    pub signature_bytes: u64,
+}
+
+/// Result of a completed [`boot_gsp_rm`] handshake.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GspBootOutcome {
+    pub plan: GspBootPlan,
+    pub indices: RingIndices,
+    pub sequencer_cmds_executed: u32,
+    pub init_done_received: bool,
+}
+
+/// Validates the GSP-RM ELF64 image (`.fwversion == "580.178.04"`, `.fwimage`, per-chip
+/// `.fwsignature_*`), computes [`GspRadix3Layout`], and writes the architecture-exact 256-byte
+/// [`GspFwWprMeta`] into `wpr_meta_out`.
+#[inline(never)]
+pub fn prepare_gsp_boot(
+    fw_bytes: &[u8],
+    cfg: &GspBootConfig,
+    wpr_meta_out: &mut GspFwWprMeta,
+) -> Result<GspBootPlan, NvStatus> {
+    let profile = cfg.boot_id.profile().ok_or(NvStatus::NOT_SUPPORTED)?;
+    if !profile.family.uses_gsp_rm() || !profile.gsp_supported {
+        return Err(NvStatus::NOT_SUPPORTED);
+    }
+    let fw_family = GspFirmwareChipFamily::from_boot_id(&cfg.boot_id);
+    if fw_family == GspFirmwareChipFamily::Null {
+        return Err(NvStatus::NOT_SUPPORTED);
+    }
+    let fw = GspFirmware::parse(fw_bytes).map_err(|_| NvStatus(0x25))?;
+    if !fw.validate_version(EXPECTED_FW_VERSION) {
+        return Err(NvStatus(0x25)); // NV_ERR_INVALID_DATA
+    }
+    let fwimage = fw.fwimage().ok_or(NvStatus(0x25))?;
+    let signature = fw
+        .signature_for(&profile, cfg.confidential_compute)
+        .ok_or(NvStatus(0x25))?;
+    let fwimage_bytes = fwimage.len() as u64;
+    let signature_bytes = signature.len() as u64;
+    let radix3 = GspRadix3Layout::compute(fwimage_bytes).ok_or(NvStatus(0x5b))?;
+    let gsp_fw_heap_size = calculate_wpr_heap_size(cfg.fb_size, 0, 64, 512, u32::MAX, 0, 0);
+
+    *wpr_meta_out = match profile.family {
+        ArchFamily::Turing | ArchFamily::Ampere | ArchFamily::Ada => {
+            let inp = Tu102WprInputs {
+                fb_size: cfg.fb_size,
+                vga_workspace_offset: None,
+                fb_cap_offset: None,
+                top_reserved_size: 0,
+                frts_size: 0x10_0000,
+                sysmem_addr_of_radix3_elf: cfg.radix3_elf_dma,
+                size_of_radix3_elf: fwimage_bytes,
+                sysmem_addr_of_bootloader: cfg.bootloader_dma,
+                size_of_bootloader: cfg.bootloader_size,
+                bootloader_code_offset: 0,
+                bootloader_data_offset: 0,
+                bootloader_manifest_offset: 0,
+                sysmem_addr_of_signature: cfg.signature_dma,
+                size_of_signature: signature_bytes,
+                non_wpr_heap_size: 0x10_0000,
+                gsp_fw_heap_size,
+                sysmem_addr_of_crash_report: cfg.crash_report_dma,
+                size_of_crash_report: cfg.crash_report_size,
+                vgpu_host: false,
+                boost_clocks: false,
+            };
+            init_wpr_meta_tu102(&inp).ok_or(NvStatus(0x25))?
+        }
+        ArchFamily::Hopper | ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => {
+            let inp = Gh100WprInputs {
+                pmu_reserved_size: 0x40_0000,
+                sysmem_addr_of_radix3_elf: cfg.radix3_elf_dma,
+                size_of_radix3_elf: fwimage_bytes,
+                sysmem_addr_of_bootloader: cfg.bootloader_dma,
+                size_of_bootloader: cfg.bootloader_size,
+                bootloader_code_offset: 0,
+                bootloader_data_offset: 0,
+                bootloader_manifest_offset: 0,
+                sysmem_addr_of_signature: cfg.signature_dma,
+                size_of_signature: signature_bytes,
+                non_wpr_heap_size: 0x10_0000,
+                gsp_fw_heap_size,
+                frts_size: 0x10_0000,
+                vf_partition_count: 0,
+                sysmem_addr_of_crash_report: cfg.crash_report_dma,
+                size_of_crash_report: cfg.crash_report_size,
+                sriov_enabled: false,
+            };
+            if matches!(
+                profile.family,
+                ArchFamily::Blackwell1 | ArchFamily::Blackwell2
+            ) && profile.boot42_impl == 0xb
+            {
+                init_wpr_meta_gb10b(&inp)
+            } else {
+                init_wpr_meta_gh100(&inp)
+            }
+        }
+        ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal | ArchFamily::Volta => {
+            return Err(NvStatus::NOT_SUPPORTED);
+        }
+    };
+
+    Ok(GspBootPlan {
+        profile,
+        fw_family,
+        radix3,
+        fwimage_bytes,
+        signature_bytes,
+    })
+}
+
+/// Executes the GSP-RM BAR0 boot handoff (`NV_PGSP_QUEUE_HEAD/TAIL`, `NV_PGSP_FALCON_MAILBOX0/1`),
+/// sends initial boot RPCs (`GSP_SET_SYSTEM_INFO`, `SET_REGISTRY`), drives the
+/// `GSP_RUN_CPU_SEQUENCER` (`0x1002`) + `GSP_INIT_DONE` (`0x1001`) handshake loop, and completes
+/// `GET_GSP_STATIC_INFO` + `GSP_INIT_POST_OBJGPU` into `BootPhase::Ready`.
+#[inline(never)]
+pub fn execute_gsp_boot<H: SequencerHost>(
+    host: &mut H,
+    plan: GspBootPlan,
+    cfg: &GspBootConfig,
+    cmdq_ring: &mut [u8],
+    msgq_ring: &mut [u8],
+    scratch: &mut [u8],
+) -> Result<GspBootOutcome, NvStatus> {
+    if cfg.ring_pages < 2 || scratch.len() < MSG_PAGE_BYTES {
+        return Err(NvStatus::INVALID_ARGUMENT);
+    }
+    let mut indices = RingIndices::new(cfg.ring_pages);
+
+    // 1. Reset CPU-owned queue pointers and publish WPR2 metadata DMA address via Falcon mailboxes.
+    host.write32(NV_PGSP_QUEUE_HEAD_0, 0)?;
+    host.write32(NV_PGSP_MSGQ_TAIL_0, 0)?;
+    host.write32(NV_PGSP_FALCON_MAILBOX0, cfg.wpr_meta_dma as u32)?;
+    host.write32(NV_PGSP_FALCON_MAILBOX1, (cfg.wpr_meta_dma >> 32) as u32)?;
+
+    // 2. Enqueue initial boot RPCs before GSP-RM completes early init.
+    let sys_info = [0u8; 16];
+    send_rpc(
+        host,
+        &mut indices,
+        PRIMARY_QUEUE_ID,
+        cmdq_ring,
+        scratch,
+        func::GSP_SET_SYSTEM_INFO,
+        &sys_info,
+        0,
+    )?;
+    let reg_payload = [0u8; 8];
+    send_rpc(
+        host,
+        &mut indices,
+        PRIMARY_QUEUE_ID,
+        cmdq_ring,
+        scratch,
+        func::SET_REGISTRY,
+        &reg_payload,
+        0,
+    )?;
+
+    // 3. Poll status queue for GSP_RUN_CPU_SEQUENCER (0x1002) and GSP_INIT_DONE (0x1001).
+    let mut sequencer_cmds_executed = 0u32;
+    let mut init_done_received = false;
+    let max_polls = cfg.max_poll_iters.max(1);
+    for _ in 0..max_polls {
+        match recv_rpc(host, &mut indices, PRIMARY_QUEUE_ID, msgq_ring, scratch)? {
+            Some((_, rpc, plen)) => {
+                if rpc.function == event::GSP_RUN_CPU_SEQUENCER {
+                    let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+                    let ran =
+                        dispatch_sequencer_event(host, &rpc, &scratch[pstart..pstart + plen])?;
+                    sequencer_cmds_executed = sequencer_cmds_executed.saturating_add(ran);
+                } else if rpc.function == event::GSP_INIT_DONE {
+                    init_done_received = true;
+                    break;
+                }
+            }
+            None => host.delay_us(10),
+        }
+    }
+    if !init_done_received || indices.phase != BootPhase::InitDoneReceived {
+        return Err(NvStatus(0x65)); // NV_ERR_TIMEOUT
+    }
+
+    // 4. Complete post-init RPC handshake to reach BootPhase::Ready.
+    send_rpc(
+        host,
+        &mut indices,
+        PRIMARY_QUEUE_ID,
+        cmdq_ring,
+        scratch,
+        func::GET_GSP_STATIC_INFO,
+        &[],
+        0,
+    )?;
+    send_rpc(
+        host,
+        &mut indices,
+        PRIMARY_QUEUE_ID,
+        cmdq_ring,
+        scratch,
+        func::GSP_INIT_POST_OBJGPU,
+        &[],
+        0,
+    )?;
+    if indices.phase != BootPhase::Ready {
+        return Err(NvStatus(0x40)); // NV_ERR_INVALID_STATE
+    }
+
+    Ok(GspBootOutcome {
+        plan,
+        indices,
+        sequencer_cmds_executed,
+        init_done_received,
+    })
+}
+
+/// Full end-to-end GSP-RM boot pipeline: validates ELF + `"580.178.04"` version, builds
+/// `GspRadix3Layout` and architecture-exact `GspFwWprMeta`, writes BAR0 boot handoff registers,
+/// runs the `GSP_RUN_CPU_SEQUENCER` + `GSP_INIT_DONE` RPC loop, and advances to `BootPhase::Ready`.
+#[inline(never)]
+pub fn boot_gsp_rm<H: SequencerHost>(
+    host: &mut H,
+    fw_bytes: &[u8],
+    cfg: &GspBootConfig,
+    wpr_meta_out: &mut GspFwWprMeta,
+    cmdq_ring: &mut [u8],
+    msgq_ring: &mut [u8],
+    scratch: &mut [u8],
+) -> Result<GspBootOutcome, NvStatus> {
+    let plan = prepare_gsp_boot(fw_bytes, cfg, wpr_meta_out)?;
+    execute_gsp_boot(host, plan, cfg, cmdq_ring, msgq_ring, scratch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::gsp_rpc::{
+        func, RmControlHeader, MSG_ELEM_HEADER_BYTES, RM_CONTROL_HEADER_BYTES, RPC_HEADER_BYTES,
+    };
+    use crate::gpu::gsp_sequencer::opcode;
+    extern crate std;
+    use std::{collections::BTreeMap, vec};
+
+    struct MockGspBar0 {
+        regs: BTreeMap<u32, u32>,
+        delays: u32,
+    }
+
+    impl MockGspBar0 {
+        fn new() -> Self {
+            Self {
+                regs: BTreeMap::new(),
+                delays: 0,
+            }
+        }
+    }
+
+    impl RegisterIo for MockGspBar0 {
+        fn read32(&mut self, offset: u32) -> Result<u32, NvStatus> {
+            Ok(*self.regs.get(&offset).unwrap_or(&0))
+        }
+        fn write32(&mut self, offset: u32, value: u32) -> Result<(), NvStatus> {
+            self.regs.insert(offset, value);
+            Ok(())
+        }
+    }
+
+    impl SequencerHost for MockGspBar0 {
+        fn delay_us(&mut self, us: u32) {
+            self.delays += us;
+        }
+        fn store_reg(&mut self, _index: u32, _value: u32) -> Result<(), NvStatus> {
+            Ok(())
+        }
+        fn core_op(&mut self, _op: u32) -> Result<(), NvStatus> {
+            Ok(())
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_gsp_to_cpu(
+        io: &mut MockGspBar0,
+        msgq_ring: &mut [u8],
+        ring_pages: u32,
+        gsp_head: &mut u32,
+        seq: u32,
+        function: u32,
+        status: u32,
+        payload: &[u8],
+    ) {
+        let mut frame = vec![0u8; MSG_PAGE_BYTES];
+        let mut rpc = RpcHeader::request(function, payload.len() as u32, seq, 0);
+        rpc.rpc_result = status;
+        rpc.rpc_result_private = 0;
+        let (len, _) = pack_message(&mut frame, seq, &rpc, payload).unwrap();
+        *gsp_head = write_ring_pages(msgq_ring, ring_pages, *gsp_head, &frame[..len]).unwrap();
+        io.regs.insert(msgq_head_reg(0).unwrap(), *gsp_head);
+    }
+
+    #[test]
+    fn full_gsp_boot_sequencer_and_rm_control_roundtrip() {
+        const RING_PAGES: u32 = 4;
+        let mut io = MockGspBar0::new();
+        let mut cmdq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut msgq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut scratch = vec![0u8; 2 * MSG_PAGE_BYTES];
+        let mut idx = RingIndices::new(RING_PAGES);
+        let mut gsp_msg_head = 0u32;
+
+        // 1. Outbound GSP_SET_SYSTEM_INFO + SET_REGISTRY
+        assert_eq!(idx.phase, BootPhase::Reset);
+        send_rpc(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::GSP_SET_SYSTEM_INFO,
+            &[0; 16],
+            0,
+        )
+        .unwrap();
+        assert_eq!(idx.phase, BootPhase::SystemInfoSent);
+        assert_eq!(io.regs[&cmdq_head_reg(0).unwrap()], 1);
+
+        send_rpc(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::SET_REGISTRY,
+            &[0; 8],
+            0,
+        )
+        .unwrap();
+        assert_eq!(idx.phase, BootPhase::RegistrySent);
+        assert_eq!(io.regs[&cmdq_head_reg(0).unwrap()], 2);
+        // Simulate GSP consuming both commands
+        io.regs.insert(NV_PGSP_CMDQ_TAIL_0, 2);
+
+        // 2. Inbound GSP_RUN_CPU_SEQUENCER (`rpc_run_cpu_sequencer_v17_00`, 0x28 header + 3 dwords)
+        // writing 0x110040 = 0xCAFEBABE
+        let mut seq_payload = vec![0u8; 0x28 + 12];
+        seq_payload[0..4].copy_from_slice(&4u32.to_le_bytes()); // bufferSizeDWord
+        seq_payload[4..8].copy_from_slice(&3u32.to_le_bytes()); // cmdIndex (3 dwords)
+        seq_payload[0x28..0x2c].copy_from_slice(&opcode::REG_WRITE.to_le_bytes());
+        seq_payload[0x2c..0x30].copy_from_slice(&0x0011_0040u32.to_le_bytes());
+        seq_payload[0x30..0x34].copy_from_slice(&0xCAFE_BABEu32.to_le_bytes());
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            0,
+            event::GSP_RUN_CPU_SEQUENCER,
+            0,
+            &seq_payload,
+        );
+
+        let (_, rpc, plen) = recv_rpc(&mut io, &mut idx, 0, &msgq, &mut scratch)
+            .unwrap()
+            .unwrap();
+        let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+        let ran = dispatch_sequencer_event(&mut io, &rpc, &scratch[pstart..pstart + plen]).unwrap();
+        assert_eq!(ran, 1);
+        assert_eq!(io.regs[&0x0011_0040], 0xCAFE_BABE);
+
+        // 3. Inbound GSP_INIT_DONE -> GET_GSP_STATIC_INFO -> GSP_INIT_POST_OBJGPU -> Ready
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            1,
+            event::GSP_INIT_DONE,
+            0,
+            &[],
+        );
+        recv_rpc(&mut io, &mut idx, 0, &msgq, &mut scratch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(idx.phase, BootPhase::InitDoneReceived);
+
+        send_rpc(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::GET_GSP_STATIC_INFO,
+            &[],
+            0,
+        )
+        .unwrap();
+        assert_eq!(idx.phase, BootPhase::StaticInfoReceived);
+        io.regs.insert(NV_PGSP_CMDQ_TAIL_0, 3);
+
+        // Wraps around ring page 3 -> 0!
+        send_rpc(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::GSP_INIT_POST_OBJGPU,
+            &[],
+            0,
+        )
+        .unwrap();
+        assert_eq!(idx.phase, BootPhase::Ready);
+        assert_eq!(idx.tx_head, 0);
+        io.regs.insert(NV_PGSP_CMDQ_TAIL_0, 0);
+
+        // 4. Synchronous GSP_RM_CONTROL (0x4c) round-trip
+        let mut ctrl_buf = [0u8; RM_CONTROL_HEADER_BYTES + 4];
+        RmControlHeader {
+            client: 0xc1d0_0001,
+            object: 0x0001_0002,
+            cmd: 0x2080_0101,
+            status: 0,
+            params_size: 4,
+        }
+        .encode(&[1, 2, 3, 4], &mut ctrl_buf)
+        .unwrap();
+        let seq = send_rpc(
+            &mut io,
+            &mut idx,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::GSP_RM_CONTROL,
+            &ctrl_buf,
+            0,
+        )
+        .unwrap();
+        assert_eq!(seq, 4);
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            seq,
+            func::GSP_RM_CONTROL,
+            0,
+            &ctrl_buf,
+        );
+        let (rseq, rrpc, _) = recv_rpc(&mut io, &mut idx, 0, &msgq, &mut scratch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rseq, seq);
+        assert_eq!(rrpc.status(), NvStatus::OK);
+    }
+
+    fn build_sim_gsp_elf(
+        version: &[u8],
+        sig_section: &str,
+        fwimage_len: usize,
+    ) -> std::vec::Vec<u8> {
+        let fwimage = vec![0x5au8; fwimage_len];
+        let sig = [0xa5u8; 64];
+        let mut shstrtab = std::vec::Vec::new();
+        shstrtab.push(0);
+        let off_name_img = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(b".fwimage\0");
+        let off_name_ver = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(b".fwversion\0");
+        let off_name_sig = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(sig_section.as_bytes());
+        shstrtab.push(0);
+        let off_name_str = shstrtab.len() as u32;
+        shstrtab.extend_from_slice(b".shstrtab\0");
+
+        let mut buf = vec![0u8; 64];
+        buf[0..4].copy_from_slice(b"\x7fELF");
+        buf[4] = 2; // ELFCLASS64
+        buf[5] = 1; // ELFDATA2LSB
+        buf[6] = 1;
+
+        let off_img = buf.len();
+        buf.extend_from_slice(&fwimage);
+        let off_ver = buf.len();
+        buf.extend_from_slice(version);
+        let off_sig = buf.len();
+        buf.extend_from_slice(&sig);
+        let off_str = buf.len();
+        buf.extend_from_slice(&shstrtab);
+
+        let shoff = buf.len();
+        buf[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
+        buf[58..60].copy_from_slice(&64u16.to_le_bytes());
+        buf[60..62].copy_from_slice(&5u16.to_le_bytes());
+        buf[62..64].copy_from_slice(&4u16.to_le_bytes());
+
+        let push_shdr =
+            |buf: &mut std::vec::Vec<u8>, name_off: u32, sh_type: u32, off: usize, sz: usize| {
+                let mut h = [0u8; 64];
+                h[0..4].copy_from_slice(&name_off.to_le_bytes());
+                h[4..8].copy_from_slice(&sh_type.to_le_bytes());
+                h[24..32].copy_from_slice(&(off as u64).to_le_bytes());
+                h[32..40].copy_from_slice(&(sz as u64).to_le_bytes());
+                buf.extend_from_slice(&h);
+            };
+        push_shdr(&mut buf, 0, 0, 0, 0);
+        push_shdr(&mut buf, off_name_img, 1, off_img, fwimage.len());
+        push_shdr(&mut buf, off_name_ver, 1, off_ver, version.len());
+        push_shdr(&mut buf, off_name_sig, 1, off_sig, sig.len());
+        push_shdr(&mut buf, off_name_str, 3, off_str, shstrtab.len());
+        buf
+    }
+
+    fn run_arch_boot_and_rm_control_loopback(
+        pmc_boot_0: u32,
+        pmc_boot_42: u32,
+        expected_fw_file: &str,
+        sig_section: &str,
+        expected_vga_ws: u64,
+        fb_size: u64,
+    ) {
+        const RING_PAGES: u32 = 8;
+        let boot_id = BootId::from_pmc_boot(pmc_boot_0, pmc_boot_42);
+        let fw_family = GspFirmwareChipFamily::from_boot_id(&boot_id);
+        assert_eq!(
+            crate::gpu::gsp_image::firmware_filename(fw_family),
+            Some(expected_fw_file)
+        );
+        let elf = build_sim_gsp_elf(b"580.178.04\0", sig_section, 0x1_0000);
+        let mut io = MockGspBar0::new();
+        let mut cmdq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut msgq = vec![0u8; (RING_PAGES as usize) * MSG_PAGE_BYTES];
+        let mut scratch = vec![0u8; 2 * MSG_PAGE_BYTES];
+        let mut wpr_meta = GspFwWprMeta::zeroed();
+        let mut gsp_msg_head = 0u32;
+
+        // Pre-load GSP->CPU message queue with GSP_RUN_CPU_SEQUENCER + GSP_INIT_DONE
+        // (simulating GSP firmware responding once boot handoff completes).
+        let mut seq_payload = vec![0u8; 0x28 + 28];
+        seq_payload[0..4].copy_from_slice(&8u32.to_le_bytes()); // bufferSizeDWord
+        seq_payload[4..8].copy_from_slice(&7u32.to_le_bytes()); // cmdIndex (3 + 4 dwords)
+                                                                // REG_WRITE 0x110080 = 0x1234_00ff
+        seq_payload[0x28..0x2c].copy_from_slice(&opcode::REG_WRITE.to_le_bytes());
+        seq_payload[0x2c..0x30].copy_from_slice(&0x0011_0080u32.to_le_bytes());
+        seq_payload[0x30..0x34].copy_from_slice(&0x1234_00ffu32.to_le_bytes());
+        // REG_MODIFY 0x110080 mask=0xff val=0x5a -> 0x1234_005a
+        seq_payload[0x34..0x38].copy_from_slice(&opcode::REG_MODIFY.to_le_bytes());
+        seq_payload[0x38..0x3c].copy_from_slice(&0x0011_0080u32.to_le_bytes());
+        seq_payload[0x3c..0x40].copy_from_slice(&0x0000_00ffu32.to_le_bytes());
+        seq_payload[0x40..0x44].copy_from_slice(&0x0000_005au32.to_le_bytes());
+
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            0,
+            event::GSP_RUN_CPU_SEQUENCER,
+            0,
+            &seq_payload,
+        );
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            1,
+            event::GSP_INIT_DONE,
+            0,
+            &[],
+        );
+
+        let wpr_dma = 0x0000_0001_2345_6000u64;
+        let cfg = GspBootConfig {
+            boot_id,
+            fb_size,
+            wpr_meta_dma: wpr_dma,
+            radix3_elf_dma: 0x0000_0002_0000_0000,
+            bootloader_dma: 0x0000_0002_1000_0000,
+            bootloader_size: 0x1_0000,
+            signature_dma: 0x0000_0002_2000_0000,
+            crash_report_dma: 0x0000_0002_3000_0000,
+            crash_report_size: 0x4000,
+            ring_pages: RING_PAGES,
+            max_poll_iters: 16,
+            confidential_compute: false,
+        };
+
+        let mut outcome = boot_gsp_rm(
+            &mut io,
+            &elf,
+            &cfg,
+            &mut wpr_meta,
+            &mut cmdq,
+            &mut msgq,
+            &mut scratch,
+        )
+        .expect("boot_gsp_rm must succeed");
+
+        assert_eq!(wpr_meta.magic, crate::gpu::gsp_boot::GSP_FW_WPR_META_MAGIC);
+        assert_eq!(wpr_meta.revision, 1);
+        assert_eq!(wpr_meta.vga_workspace_size, expected_vga_ws);
+        assert_eq!(io.regs[&NV_PGSP_FALCON_MAILBOX0], wpr_dma as u32);
+        assert_eq!(io.regs[&NV_PGSP_FALCON_MAILBOX1], (wpr_dma >> 32) as u32);
+        assert_eq!(io.regs[&0x0011_0080], 0x1234_005a);
+        assert_eq!(outcome.sequencer_cmds_executed, 2);
+        assert!(outcome.init_done_received);
+        assert_eq!(outcome.indices.phase, BootPhase::Ready);
+        assert_eq!(outcome.plan.radix3.num_pages, 16);
+
+        // Synchronous GSP_RM_CONTROL loopback after reaching BootPhase::Ready
+        io.regs.insert(NV_PGSP_CMDQ_TAIL_0, outcome.indices.tx_head);
+        let mut ctrl_buf = [0u8; RM_CONTROL_HEADER_BYTES + 8];
+        let payload_in = [0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4];
+        RmControlHeader {
+            client: 0xc1d0_0001,
+            object: 0x0002_0001,
+            cmd: 0x2080_1701,
+            status: 0,
+            params_size: 8,
+        }
+        .encode(&payload_in, &mut ctrl_buf)
+        .unwrap();
+        let seq = send_rpc(
+            &mut io,
+            &mut outcome.indices,
+            0,
+            &mut cmdq,
+            &mut scratch,
+            func::GSP_RM_CONTROL,
+            &ctrl_buf,
+            0,
+        )
+        .unwrap();
+        push_gsp_to_cpu(
+            &mut io,
+            &mut msgq,
+            RING_PAGES,
+            &mut gsp_msg_head,
+            seq,
+            func::GSP_RM_CONTROL,
+            0,
+            &ctrl_buf,
+        );
+        let (rseq, rrpc, plen) = recv_rpc(&mut io, &mut outcome.indices, 0, &msgq, &mut scratch)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rseq, seq);
+        assert_eq!(rrpc.function, func::GSP_RM_CONTROL);
+        assert_eq!(rrpc.status(), NvStatus::OK);
+        let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+        let (dec_hdr, dec_params) =
+            RmControlHeader::decode(&scratch[pstart..pstart + plen]).unwrap();
+        assert_eq!(dec_hdr.cmd, 0x2080_1701);
+        assert_eq!(dec_params, &payload_in);
+    }
+
+    #[test]
+    fn simulated_turing_ampere_ada_hopper_blackwell_boot_gsp_rm_and_rm_control() {
+        // Turing TU102 (arch 0x16, impl 0x2) -> gsp_tu10x.bin, 1 MiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1620_00a1,
+            0x1620_0000,
+            "nvidia/580.178.04/gsp_tu10x.bin",
+            ".fwsignature_tu10x",
+            0x10_0000,
+            16 << 30,
+        );
+        // Ampere GA102 (arch 0x17, impl 0x2) -> gsp_ga10x.bin, 1 MiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1720_00a1,
+            0x1720_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_ga10x",
+            0x10_0000,
+            24 << 30,
+        );
+        // Ada AD102 (arch 0x19, impl 0x2) -> gsp_ga10x.bin, 1 MiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1920_00a1,
+            0x1920_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_ad10x",
+            0x10_0000,
+            24 << 30,
+        );
+        // Hopper GH100 (arch 0x18, impl 0x0) -> gsp_ga10x.bin, 128 KiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1800_00a1,
+            0x1800_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_gh100",
+            0x2_0000,
+            80 << 30,
+        );
+        // Blackwell GB100 (arch 0x1a, impl 0x0) -> gsp_ga10x.bin, 128 KiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1a00_00a1,
+            0x1a00_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_gb10x",
+            0x2_0000,
+            96 << 30,
+        );
+        // Blackwell GB202 (arch 0x1b, impl 0x2) -> gsp_ga10x.bin, 128 KiB VGA workspace
+        run_arch_boot_and_rm_control_loopback(
+            0x1b20_00a1,
+            0x1b20_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_gb20x",
+            0x2_0000,
+            32 << 30,
+        );
+        // Blackwell SoC GB20B (arch 0x1b, impl 0xb) -> gsp_ga10x.bin, 0 VGA workspace (`_nv041390rm`)
+        run_arch_boot_and_rm_control_loopback(
+            0x1bb0_00a1,
+            0x1bb0_0000,
+            "nvidia/580.178.04/gsp_ga10x.bin",
+            ".fwsignature_gb20x",
+            0,
+            32 << 30,
+        );
+    }
+
+    #[test]
+    fn boot_gsp_rm_rejects_pre_gsp_wrong_version_and_timeout() {
+        let mut io = MockGspBar0::new();
+        let mut cmdq = vec![0u8; 4 * MSG_PAGE_BYTES];
+        let mut msgq = vec![0u8; 4 * MSG_PAGE_BYTES];
+        let mut scratch = vec![0u8; 2 * MSG_PAGE_BYTES];
+        let mut wpr_meta = GspFwWprMeta::zeroed();
+        let elf_ok = build_sim_gsp_elf(b"580.178.04\0", ".fwsignature_tu10x", 0x4000);
+        let elf_bad_ver = build_sim_gsp_elf(b"550.000.00\0", ".fwsignature_tu10x", 0x4000);
+
+        // Pre-GSP Volta GV100 rejected with NOT_SUPPORTED
+        let gv100_cfg = GspBootConfig {
+            boot_id: BootId::from_pmc_boot(0x1400_00a1, 0x1401_0000),
+            fb_size: 16 << 30,
+            wpr_meta_dma: 0x1000_0000,
+            radix3_elf_dma: 0x2000_0000,
+            bootloader_dma: 0x2100_0000,
+            bootloader_size: 0x1_0000,
+            signature_dma: 0x2200_0000,
+            crash_report_dma: 0x2300_0000,
+            crash_report_size: 0x4000,
+            ring_pages: 4,
+            max_poll_iters: 4,
+            confidential_compute: false,
+        };
+        assert_eq!(
+            boot_gsp_rm(
+                &mut io,
+                &elf_ok,
+                &gv100_cfg,
+                &mut wpr_meta,
+                &mut cmdq,
+                &mut msgq,
+                &mut scratch
+            ),
+            Err(NvStatus::NOT_SUPPORTED)
+        );
+
+        // Wrong firmware version rejected with NV_ERR_INVALID_DATA (0x25)
+        let tu102_cfg = GspBootConfig {
+            boot_id: BootId::from_pmc_boot(0x1620_00a1, 0x1620_0000),
+            ..gv100_cfg
+        };
+        assert_eq!(
+            boot_gsp_rm(
+                &mut io,
+                &elf_bad_ver,
+                &tu102_cfg,
+                &mut wpr_meta,
+                &mut cmdq,
+                &mut msgq,
+                &mut scratch
+            ),
+            Err(NvStatus(0x25))
+        );
+
+        // Empty status queue times out with NV_ERR_TIMEOUT (0x65)
+        assert_eq!(
+            boot_gsp_rm(
+                &mut io,
+                &elf_ok,
+                &tu102_cfg,
+                &mut wpr_meta,
+                &mut cmdq,
+                &mut msgq,
+                &mut scratch
+            ),
+            Err(NvStatus(0x65))
+        );
+        assert!(io.delays >= 40);
+    }
+}

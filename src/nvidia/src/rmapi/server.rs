@@ -14,6 +14,7 @@
 use crate::resources::{self, ResourceDescriptor};
 use crate::rmapi::client::{self, ShareList, SystemView, UserWrites};
 use crate::rmapi::control_table::{ControlMethod, ANCESTORS, METHODS};
+use crate::rmapi::slab::{DefaultAlloc, DynVec, RmAlloc, Slab};
 use crate::rmapi::{escape, status};
 use nv_rs_abi::NvStatus;
 
@@ -39,13 +40,15 @@ const CLASS_INTERNAL_ONLY: u32 = 0x80;
 const ALLOC_FLAG_SERIALIZED: u32 = 1;
 const CONTROL_FLAGS_REJECTED: u32 = 3;
 const CONTROL_FLAG_SERIALIZED: u32 = 4;
-const NONE: u16 = u16::MAX;
 
 /// Who issued the request: the file it came through (the original compares the client's
 /// `nv_file_private_t` with the caller's) and whether the caller is an administrator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caller {
     pub owner: u64,
+    /// Calling process id (`os_get_current_process`), recorded on client creation for
+    /// ChID isolation; 0 falls back to `owner`.
+    pub pid: u32,
     pub admin: bool,
     /// Bit n: the calling process holds the device node with minor number n open
     /// (`nv_is_gpu_accessible` of the open layer walks the process's descriptors).
@@ -70,6 +73,9 @@ pub struct Scope<'a> {
     pub caller: &'a Caller,
     /// The file that owns a client handle; `None` when no such client exists.
     pub owner_of: &'a dyn Fn(u32) -> Option<u64>,
+    /// The ChID isolation id of a client handle (its creation `pid` when non-zero, else
+    /// its owning file); `None` when no such client exists.
+    pub isolation_of: &'a dyn Fn(u32) -> Option<u64>,
     /// An allocation the constructor makes itself through the internal RM API, as the
     /// original's constructors do (a channel group's graphics context objects, a
     /// channel's physical channel): a child of `parent` (an object of the same client) of
@@ -79,8 +85,9 @@ pub struct Scope<'a> {
     pub internal: &'a dyn Fn(u32, u32) -> Option<u32>,
 }
 
-/// Internal allocations one constructor can make.
-pub const INTERNAL_PER_REQUEST: usize = 4;
+/// Internal allocations one constructor can make (up to 6 for a device-parented channel
+/// that creates its own RM-allocated TSG, 0x93, 0x90, 2 legacy shares, and 0xc572).
+pub const INTERNAL_PER_REQUEST: usize = 8;
 
 /// Class-specific behaviour behind the resource server. A constructor runs after every
 /// server check has passed and the handle has been assigned.
@@ -99,11 +106,16 @@ pub trait Objects {
         method: &ControlMethod,
         params: &mut [u8],
     ) -> NvStatus;
-    /// A resource of the same client that has made itself a dependant of `object`
-    /// (`refAddDependant`). Before `object` is destroyed each one is invalidated: its
-    /// destructor runs, its handle stays assigned and answers RESOURCE_LOST until it is
-    /// freed. Asked again after each invalidation, until `None`.
-    fn dependant(&mut self, _object: &ObjectRef) -> Option<u32> {
+    /// Whether `candidate` has registered itself as a dependant of `object`
+    /// (`refAddDependant`). Queried during `clientUpdatePendingFreeList` to enumerate
+    /// live dependants in `(internal_class, handle)` order.
+    fn depends_on(&self, _candidate: &ObjectRef, _object: &ObjectRef) -> bool {
+        false
+    }
+    /// An internal resource handle that `object`'s destructor frees via a nested
+    /// `pRmApi->Free` (e.g., a channel's RM-allocated 0xa06c group, or a group's
+    /// 0x90 KernelGraphicsContext when invalidated).
+    fn nested_free(&self, _object: &ObjectRef) -> Option<u32> {
         None
     }
     /// A command of the client object that reads other objects of the client (0xd01).
@@ -173,6 +185,7 @@ pub struct Freed {
 struct Client {
     handle: u32,
     owner: u64,
+    pid: u32,
     /// RsClient+0xb8: next generated resource index.
     generator: u32,
     share: ShareList,
@@ -190,16 +203,16 @@ struct Resource {
     invalidated: bool,
 }
 
-pub struct Server<const C: usize, const R: usize> {
-    clients: [Option<Client>; C],
-    resources: [Option<Resource>; R],
+pub struct Server<const C: usize, const R: usize, A: RmAlloc = DefaultAlloc> {
+    clients: Slab<Client, C, A>,
+    resources: Slab<Resource, R, A>,
     /// RsServer `clientCurrentHandleIndex`.
     client_index: u32,
     /// Pending-free list of the request being served (slot numbers).
-    order: [u16; R],
+    order: DynVec<usize, A>,
 }
 
-impl<const C: usize, const R: usize> Default for Server<C, R> {
+impl<const C: usize, const R: usize, A: RmAlloc> Default for Server<C, R, A> {
     fn default() -> Self {
         Self::new()
     }
@@ -214,8 +227,12 @@ pub const fn is_null_command(cmd: u32) -> bool {
 /// `_nv054283rm` (rmapiutilGetControlInfo): the class is named by the command's upper half
 /// and only that class's own export table is searched.
 pub fn control_info(cmd: u32) -> Option<&'static ControlMethod> {
-    let class = resources::lookup(cmd >> 16)?.internal_class;
-    find_method(class, cmd)
+    if let Some(desc) = resources::lookup(cmd >> 16) {
+        if let Some(method) = object_method(desc.internal_class, cmd) {
+            return Some(method);
+        }
+    }
+    METHODS.iter().find(|method| method.id == cmd)
 }
 
 fn find_method(class: u32, cmd: u32) -> Option<&'static ControlMethod> {
@@ -239,13 +256,13 @@ fn object_method(class: u32, cmd: u32) -> Option<&'static ControlMethod> {
         .find_map(|ancestor| find_method(*ancestor, cmd))
 }
 
-impl<const C: usize, const R: usize> Server<C, R> {
+impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
     pub const fn new() -> Self {
         Self {
-            clients: [None; C],
-            resources: [None; R],
+            clients: Slab::new(),
+            resources: Slab::new(),
             client_index: 0,
-            order: [NONE; R],
+            order: DynVec::new(),
         }
     }
     pub fn client_count(&self) -> usize {
@@ -282,6 +299,121 @@ impl<const C: usize, const R: usize> Server<C, R> {
     pub fn share_list(&self, client: u32) -> Option<&ShareList> {
         let slot = self.client_slot(client)?;
         self.clients[slot].as_ref().map(|entry| &entry.share)
+    }
+
+    /// `serverDupResource` (`NV_ESC_RM_DUP_OBJECT`): duplicates `(src_client, src_handle)`
+    /// into `(dst_client, dst_parent, *dst_handle)`.
+    pub fn dup_resource(
+        &mut self,
+        caller: &Caller,
+        dst_client: u32,
+        dst_parent: u32,
+        dst_handle: &mut u32,
+        src_client: u32,
+        src_handle: u32,
+    ) -> Result<ObjectRef, NvStatus> {
+        let Some(dst_client_slot) = self.client_slot(dst_client) else {
+            return Err(status::INVALID_CLIENT);
+        };
+        if self.clients[dst_client_slot].is_none_or(|c| c.owner != caller.owner) {
+            return Err(status::INVALID_CLIENT);
+        }
+        if !self.object_exists(dst_client, dst_parent) {
+            return Err(status::INVALID_OBJECT_PARENT);
+        }
+        let Some(src_slot) = self.resource_slot(src_client, src_handle) else {
+            return Err(status::OBJECT_NOT_FOUND);
+        };
+        let Some(src) = self.resources[src_slot] else {
+            return Err(status::OBJECT_NOT_FOUND);
+        };
+        let handle = if *dst_handle == 0 {
+            self.generate_resource_handle(dst_client_slot)?
+        } else {
+            if *dst_handle == dst_client
+                || (RESTRICTED_FIRST..=RESTRICTED_LAST).contains(dst_handle)
+            {
+                return Err(status::INVALID_OBJECT_HANDLE);
+            }
+            if self.object_exists(dst_client, *dst_handle) {
+                return Err(status::INSERT_DUPLICATE_NAME);
+            }
+            *dst_handle
+        };
+        *dst_handle = handle;
+        let Some(slot) = self.resources.alloc_slot() else {
+            return Err(status::INSUFFICIENT_RESOURCES);
+        };
+        let dup = Resource {
+            client: dst_client,
+            handle,
+            parent: dst_parent,
+            class: src.class,
+            internal_class: src.internal_class,
+            high_priority: src.high_priority,
+            invalidated: false,
+        };
+        self.resources[slot] = Some(dup);
+        Ok(dup.object())
+    }
+
+    /// Returns `(class, internal_class, high_priority)` for a live resource handle.
+    pub fn resource_meta(&self, client: u32, handle: u32) -> Option<(u32, u32, bool)> {
+        let slot = self.resource_slot(client, handle)?;
+        let res = self.resources[slot]?;
+        Some((res.class, res.internal_class, res.high_priority))
+    }
+
+    /// Inserts a duplicated resource into `(dst_client, dst_parent, *dst_handle)` from
+    /// exported metadata (`NV0000_CTRL_CMD_OS_UNIX_IMPORT_OBJECT(S)_FROM_FD`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_resource(
+        &mut self,
+        caller: &Caller,
+        dst_client: u32,
+        dst_parent: u32,
+        dst_handle: &mut u32,
+        class: u32,
+        internal_class: u32,
+        high_priority: bool,
+    ) -> Result<ObjectRef, NvStatus> {
+        let Some(dst_client_slot) = self.client_slot(dst_client) else {
+            return Err(status::INVALID_CLIENT);
+        };
+        if self.clients[dst_client_slot].is_none_or(|c| c.owner != caller.owner) {
+            return Err(status::INVALID_CLIENT);
+        }
+        if !self.object_exists(dst_client, dst_parent) {
+            return Err(status::INVALID_OBJECT_PARENT);
+        }
+        let handle = if *dst_handle == 0 {
+            self.generate_resource_handle(dst_client_slot)?
+        } else {
+            if *dst_handle == dst_client
+                || (RESTRICTED_FIRST..=RESTRICTED_LAST).contains(dst_handle)
+            {
+                return Err(status::INVALID_OBJECT_HANDLE);
+            }
+            if self.object_exists(dst_client, *dst_handle) {
+                return Err(status::INSERT_DUPLICATE_NAME);
+            }
+            *dst_handle
+        };
+        *dst_handle = handle;
+        let Some(slot) = self.resources.alloc_slot() else {
+            return Err(status::INSUFFICIENT_RESOURCES);
+        };
+        let dup = Resource {
+            client: dst_client,
+            handle,
+            parent: dst_parent,
+            class,
+            internal_class,
+            high_priority,
+            invalidated: false,
+        };
+        self.resources[slot] = Some(dup);
+        Ok(dup.object())
     }
 
     fn client_slot(&self, handle: u32) -> Option<usize> {
@@ -321,7 +453,8 @@ impl<const C: usize, const R: usize> Server<C, R> {
             }
             let mut handle = start;
             let mut steps = 0;
-            while self.client_exists(handle) && steps <= C {
+            let max_steps = self.clients.len();
+            while self.client_exists(handle) && steps <= max_steps {
                 handle = handle.wrapping_add(CLIENT_BUCKET_COUNT);
                 steps += 1;
             }
@@ -338,7 +471,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
         request: &mut Alloc,
         params: &mut [u8],
     ) -> NvStatus {
-        let Some(slot) = self.clients.iter().position(Option::is_none) else {
+        let Some(slot) = self.clients.alloc_slot() else {
             return status::INSUFFICIENT_RESOURCES;
         };
         let handle = if request.root == 0 {
@@ -361,6 +494,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
         self.clients[slot] = Some(Client {
             handle,
             owner: caller.owner,
+            pid: caller.pid,
             generator: 0,
             share: ShareList::new(),
         });
@@ -482,7 +616,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
             request.new
         };
         request.new = handle;
-        let Some(slot) = self.resources.iter().position(Option::is_none) else {
+        let Some(slot) = self.resources.alloc_slot() else {
             return status::INSUFFICIENT_RESOURCES;
         };
         let resource = Resource {
@@ -502,6 +636,19 @@ impl<const C: usize, const R: usize> Server<C, R> {
                 .find(|client| client.handle == handle)
                 .map(|client| client.owner)
         };
+        let isolation_of = |handle: u32| {
+            clients
+                .iter()
+                .flatten()
+                .find(|client| client.handle == handle)
+                .map(|client| {
+                    if client.pid != 0 {
+                        u64::from(client.pid)
+                    } else {
+                        client.owner
+                    }
+                })
+        };
         // Internal allocations of the constructor: handles come from the client's
         // generator (`_nv019538rm`), in the order the constructor asks.
         let generator = core::cell::Cell::new(
@@ -510,7 +657,8 @@ impl<const C: usize, const R: usize> Server<C, R> {
         let pending = core::cell::Cell::new([(0u32, 0u32, 0u32); INTERNAL_PER_REQUEST]);
         let count = core::cell::Cell::new(0usize);
         let resources = &self.resources;
-        let free_slots = resources.iter().filter(|entry| entry.is_none()).count();
+        let free_slots = resources.free_slots_capped(INTERNAL_PER_REQUEST + 1);
+        let max_tries = resources.len() + INTERNAL_PER_REQUEST + 1;
         let internal = |parent: u32, class: u32| {
             if count.get() >= INTERNAL_PER_REQUEST || count.get() + 1 >= free_slots {
                 return None;
@@ -527,7 +675,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
                     break candidate;
                 }
                 tries += 1;
-                if tries > R {
+                if tries > max_tries {
                     return None;
                 }
             };
@@ -540,6 +688,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
         let scope = Scope {
             caller,
             owner_of: &owner_of,
+            isolation_of: &isolation_of,
             internal: &internal,
         };
         let constructed = objects.construct(&resource.object(), descriptor, params, &scope);
@@ -555,32 +704,38 @@ impl<const C: usize, const R: usize> Server<C, R> {
             let Some(descriptor) = resources::lookup(*class) else {
                 continue;
             };
-            if let Some(free) = self.resources.iter().position(Option::is_none) {
-                self.resources[free] = Some(Resource {
-                    client: request.root,
-                    handle: *handle,
-                    parent: *parent,
-                    class: *class,
-                    internal_class: descriptor.internal_class,
-                    high_priority: descriptor.free_priority != 0,
-                    invalidated: false,
-                });
-            }
+            let _ = self.resources.insert(Resource {
+                client: request.root,
+                handle: *handle,
+                parent: *parent,
+                class: *class,
+                internal_class: descriptor.internal_class,
+                high_priority: descriptor.free_priority != 0,
+                invalidated: false,
+            });
         }
         status::OK
     }
 
     fn list_len(&self) -> usize {
-        self.order
-            .iter()
-            .position(|slot| *slot == NONE)
-            .unwrap_or(R)
+        self.order.len()
     }
     /// listRemove + listPrependExisting on the pending-free list.
-    fn move_to_front(&mut self, slot: u16) {
-        let len = self.list_len();
-        let position = self.order[..len].iter().position(|entry| *entry == slot);
-        let end = position.unwrap_or(len.min(R - 1));
+    fn move_to_front(&mut self, slot: usize) {
+        let end = match self
+            .order
+            .as_slice()
+            .iter()
+            .position(|entry| *entry == slot)
+        {
+            Some(position) => position,
+            None => {
+                if !self.order.try_push(slot) {
+                    return;
+                }
+                self.order.len() - 1
+            }
+        };
         // black_box: a plain shift loop is lowered to memmove, which the kernel build of
         // this crate cannot link.
         let mut index = end;
@@ -609,54 +764,81 @@ impl<const C: usize, const R: usize> Server<C, R> {
         }
         best.map(|(slot, _)| slot)
     }
-    /// clientUpdatePendingFreeList(target, move = true): the target goes to the front, then
-    /// each child subtree in child-map order, so the list ends up in reverse pre-order.
-    fn update_pending(&mut self, root_slot: usize) {
-        let root = self.resources[root_slot].expect("slot is live");
-        let mut current = root;
-        let mut current_slot = root_slot;
-        loop {
-            self.move_to_front(current_slot as u16);
-            // Pre-order successor: first child, else the next sibling of the nearest
-            // ancestor (inside the subtree) that has one.
-            if let Some(child) = self.next_child(current.client, current.handle, None) {
-                current_slot = child;
-                current = self.resources[child].expect("slot is live");
+    /// The next live (non-invalidated) dependant of `object` after `after` in
+    /// `(internal_class, handle)` order (`depRefMap`).
+    fn next_dependant<O: Objects>(
+        &self,
+        object: &ObjectRef,
+        after: Option<(u32, u32)>,
+        objects: &O,
+    ) -> Option<usize> {
+        let mut best: Option<(usize, (u32, u32))> = None;
+        for (slot, entry) in self.resources.iter().enumerate() {
+            let Some(resource) = entry else { continue };
+            if resource.client != object.client || resource.invalidated {
                 continue;
             }
-            loop {
-                if current.handle == root.handle {
-                    return;
-                }
-                let key = (current.internal_class, current.handle);
-                if let Some(sibling) = self.next_child(current.client, current.parent, Some(key)) {
-                    current_slot = sibling;
-                    current = self.resources[sibling].expect("slot is live");
-                    break;
-                }
-                let Some(parent_slot) = self.resource_slot(current.client, current.parent) else {
-                    return;
-                };
-                current = self.resources[parent_slot].expect("slot is live");
+            if !objects.depends_on(&resource.object(), object) {
+                continue;
             }
+            let key = (resource.internal_class, resource.handle);
+            if after.is_some_and(|after| key <= after) {
+                continue;
+            }
+            if best.is_none_or(|(_, best_key)| key < best_key) {
+                best = Some((slot, key));
+            }
+        }
+        best.map(|(slot, _)| slot)
+    }
+    /// `clientUpdatePendingFreeList(target, move)`: prepends `slot` (or moves it to the
+    /// front when `move_to_front`), then recurses on its children in `(internal_class,
+    /// handle)` order and its live dependants in `(internal_class, handle)` order.
+    fn update_pending<O: Objects>(
+        &mut self,
+        slot: usize,
+        move_to_front: bool,
+        objects: &O,
+        depth: u8,
+    ) {
+        if depth >= 16 {
+            return;
+        }
+        let Some(current) = self.resources[slot] else {
+            return;
+        };
+        let present = self.order.as_slice().contains(&slot);
+        if !present || move_to_front {
+            self.move_to_front(slot);
+        }
+        let object = current.object();
+        let mut after = None;
+        while let Some(child) = self.next_child(current.client, current.handle, after) {
+            let child_res = self.resources[child].expect("slot is live");
+            after = Some((child_res.internal_class, child_res.handle));
+            self.update_pending(child, true, objects, depth + 1);
+        }
+        let mut after = None;
+        while let Some(dep) = self.next_dependant(&object, after, objects) {
+            let dep_res = self.resources[dep].expect("slot is live");
+            after = Some((dep_res.internal_class, dep_res.handle));
+            self.update_pending(dep, true, objects, depth + 1);
         }
     }
     /// Builds the pending-free list for `target` (a resource slot) or, with `None`, for
     /// every resource of `client`: serverFreeResourceTree's clientUpdatePendingFreeList and
     /// the RmClient post-processing `rmclientPostProcessPendingFreeList`, which moves each
     /// high-priority resource (class record `freePriority` 1) and its subtree to the front.
-    fn build_free_order(&mut self, client: u32, target: Option<usize>) {
-        for entry in self.order.iter_mut() {
-            *entry = core::hint::black_box(NONE);
-        }
+    fn build_free_order<O: Objects>(&mut self, client: u32, target: Option<usize>, objects: &O) {
+        self.order.clear();
         match target {
-            Some(slot) => self.update_pending(slot),
+            Some(slot) => self.update_pending(slot, false, objects, 0),
             None => {
                 let mut after = None;
                 while let Some(child) = self.next_child(client, client, after) {
                     let resource = self.resources[child].expect("slot is live");
                     after = Some((resource.internal_class, resource.handle));
-                    self.update_pending(child);
+                    self.update_pending(child, true, objects, 0);
                 }
             }
         }
@@ -666,24 +848,55 @@ impl<const C: usize, const R: usize> Server<C, R> {
         while position < self.list_len() {
             let slot = self.order[position];
             let next = if position + 1 < self.list_len() {
-                self.order[position + 1]
+                Some(self.order[position + 1])
             } else {
-                NONE
+                None
             };
-            if target.is_some_and(|target| target == slot as usize) {
+            if target.is_some_and(|target| target == slot) {
                 break;
             }
-            if self.resources[slot as usize].is_some_and(|resource| resource.high_priority) {
-                self.update_pending(slot as usize);
+            if self.resources[slot].is_some_and(|resource| resource.high_priority) {
+                self.update_pending(slot, true, objects, 0);
             }
-            if next == NONE {
+            let Some(next_slot) = next else {
                 break;
-            }
-            position = self.order[..self.list_len()]
+            };
+            position = self
+                .order
+                .as_slice()
                 .iter()
-                .position(|entry| *entry == next)
-                .unwrap_or(R);
+                .position(|entry| *entry == next_slot)
+                .unwrap_or(self.order.len());
         }
+    }
+
+    /// Whether `slot` is `ancestor` or a descendant of `ancestor` in the parent tree.
+    fn is_in_subtree(&self, slot: usize, ancestor: usize) -> bool {
+        if slot == ancestor {
+            return true;
+        }
+        let Some(root) = self.resources[ancestor] else {
+            return false;
+        };
+        let mut current = self.resources[slot];
+        for _ in 0..16 {
+            let Some(res) = current else {
+                return false;
+            };
+            if res.client != root.client {
+                return false;
+            }
+            if res.parent == root.handle {
+                return true;
+            }
+            if res.parent == res.client || res.parent == 0 {
+                return false;
+            }
+            current = self
+                .resource_slot(res.client, res.parent)
+                .and_then(|parent_slot| self.resources[parent_slot]);
+        }
+        false
     }
 
     /// `NV_ESC_RM_FREE`. The `hObjectParent` field of NVOS00 is not passed on by the
@@ -716,90 +929,58 @@ impl<const C: usize, const R: usize> Server<C, R> {
             // Compatibility mode of serverFreeResourceTreeLockAndFindResource.
             return fail(status::OK);
         };
-        self.build_free_order(root, Some(slot));
-        self.destroy_listed(objects);
+        self.build_free_order(root, Some(slot), objects);
+        self.destroy_listed(Some(slot), objects);
         fail(status::OK)
     }
 
-    fn destroy_listed<O: Objects>(&mut self, objects: &mut O) {
-        for position in 0..R {
+    fn destroy_listed<O: Objects>(&mut self, target: Option<usize>, objects: &mut O) {
+        let mut deferred_nested: Option<(u32, u32)> = None;
+        let len = self.order.len();
+        for position in 0..len {
             let slot = self.order[position];
-            if slot == NONE {
-                break;
-            }
-            if let Some(resource) = self.resources[slot as usize].take() {
-                // The dependants go first (observed order of `_nv019537rm` calls). One that
-                // is itself on this request's pending-free list is freed here for good; any
-                // other is invalidated and keeps its handle until it is freed. The same
-                // happens to the dependant's own subtree, children first: the recursive
-                // serverFreeResourceTree of the dependant carries its invalidate-only flag
-                // to every resource below it (public `rs_server.c`).
-                while let Some(handle) = objects.dependant(&resource.object()) {
-                    let Some(dependant_slot) = self.resource_slot(resource.client, handle) else {
-                        break;
-                    };
-                    if self.resources[dependant_slot].is_none_or(|dependant| dependant.invalidated)
-                    {
-                        break;
-                    }
-                    self.retire_subtree(dependant_slot, position, objects);
-                }
-                objects.destruct(&resource.object());
-            }
-        }
-    }
-
-    /// The last child of `parent` in child-map order that has not been invalidated.
-    fn last_live_child(&self, client: u32, parent: u32) -> Option<usize> {
-        let mut best: Option<(usize, (u32, u32))> = None;
-        for (slot, entry) in self.resources.iter().enumerate() {
-            let Some(resource) = entry else { continue };
-            if resource.client != client || resource.parent != parent || resource.invalidated {
+            let Some(resource) = self.resources[slot] else {
                 continue;
-            }
-            let key = (resource.internal_class, resource.handle);
-            if best.is_none_or(|(_, best_key)| key > best_key) {
-                best = Some((slot, key));
-            }
-        }
-        best.map(|(slot, _)| slot)
-    }
-
-    /// Destroys the subtree of a dependant in the order of its own pending-free list
-    /// (reverse pre-order: the last child's subtree first, the root last). A resource
-    /// that is on the current request's list after `position` is freed for good; any
-    /// other is invalidated and keeps its handle.
-    fn retire_subtree<O: Objects>(&mut self, root_slot: usize, position: usize, objects: &mut O) {
-        loop {
-            let mut current = root_slot;
-            while let Some(child) = self.resources[current]
-                .and_then(|resource| self.last_live_child(resource.client, resource.handle))
-            {
-                current = child;
-            }
-            let pending = self.order[position + 1..]
-                .iter()
-                .take_while(|slot| **slot != NONE)
-                .any(|slot| *slot as usize == current);
-            let Some(entry) = self.resources[current].as_mut() else {
-                return;
             };
-            entry.invalidated = true;
-            let object = entry.object();
-            if pending {
-                self.resources[current] = None;
+            let object = resource.object();
+            let real_free = match target {
+                None => true,
+                Some(ancestor) => self.is_in_subtree(slot, ancestor),
+            };
+            let nested = objects.nested_free(&object);
+            if real_free {
+                self.resources[slot] = None;
+            } else if let Some(entry) = self.resources[slot].as_mut() {
+                entry.invalidated = true;
             }
             objects.destruct(&object);
-            if current == root_slot {
-                return;
+            if let Some(nested_handle) = nested {
+                if let Some(nested_slot) = self.resource_slot(object.client, nested_handle) {
+                    // If the nested handle is already on our pending list after `position`
+                    // (e.g. a group's 0x90 child freed by 0x93 while invalidating a TSG),
+                    // destroy and remove it right here so it is gone on later frees.
+                    let in_list = self.order.as_slice()[position + 1..].contains(&nested_slot);
+                    if in_list {
+                        if let Some(nested_res) = self.resources[nested_slot].take() {
+                            objects.destruct(&nested_res.object());
+                        }
+                    } else if target.is_some() {
+                        // Outside the target's list (e.g. a device-parented channel's
+                        // RM-allocated 0xa06c group): free after this list completes.
+                        deferred_nested = Some((object.client, nested_handle));
+                    }
+                }
             }
+        }
+        if let Some((client, handle)) = deferred_nested {
+            self.free_object(client, handle, objects);
         }
     }
 
     fn free_client<O: Objects>(&mut self, client_slot: usize, objects: &mut O) {
         let client = self.clients[client_slot].expect("client slot is live");
-        self.build_free_order(client.handle, None);
-        self.destroy_listed(objects);
+        self.build_free_order(client.handle, None, objects);
+        self.destroy_listed(None, objects);
         objects.destruct(&ObjectRef {
             client: client.handle,
             handle: client.handle,
@@ -817,8 +998,8 @@ impl<const C: usize, const R: usize> Server<C, R> {
         let Some(slot) = self.resource_slot(client, handle) else {
             return false;
         };
-        self.build_free_order(client, Some(slot));
-        self.destroy_listed(objects);
+        self.build_free_order(client, Some(slot), objects);
+        self.destroy_listed(Some(slot), objects);
         true
     }
 
@@ -826,7 +1007,7 @@ impl<const C: usize, const R: usize> Server<C, R> {
     /// Returns how many clients were freed.
     pub fn close_owner<O: Objects>(&mut self, owner: u64, objects: &mut O) -> usize {
         let mut freed = 0;
-        for slot in 0..C {
+        for slot in 0..self.clients.len() {
             if self.clients[slot].is_some_and(|client| client.owner == owner) {
                 self.free_client(slot, objects);
                 freed += 1;
@@ -901,7 +1082,29 @@ impl<const C: usize, const R: usize> Server<C, R> {
         if self.invalidated(request.client, request.object) {
             return status::RESOURCE_LOST;
         }
-        let Some(method) = object_method(object.internal_class, request.cmd) else {
+        let synth;
+        let method = if let Some(method) = object_method(object.internal_class, request.cmd) {
+            method
+        } else if ((request.cmd == crate::rmapi::gpu::CMD_BUS_INFO
+            || request.cmd == crate::rmapi::gpu::CMD_BIOS_INFO)
+            && object.class == crate::rmapi::gpu::CLASS_SUBDEVICE
+            && request.params_size == 16)
+            || (request.cmd == 0x80_1b01
+                && object.class == crate::rmapi::gpu::CLASS_DEVICE
+                && request.params_size == 16)
+        {
+            // Deprecated v1 converter commands (not in NVOC_EXPORTED_METHOD_DEF):
+            // 0x20801802 BUS_GET_INFO, 0x20800802 BIOS_GET_INFO, 0x00801b01 MSENC_GET_CAPS.
+            synth = ControlMethod {
+                class: object.internal_class,
+                id: request.cmd,
+                flags: 0,
+                access_right: 0,
+                param_size: 16,
+                handler: 0,
+            };
+            &synth
+        } else {
             return status::NOT_SUPPORTED;
         };
         if request.flags & CONTROL_FLAG_SERIALIZED != 0 {
@@ -920,20 +1123,30 @@ impl<const C: usize, const R: usize> Server<C, R> {
             client::CMD_ATTACH_IDS => client::attach_ids(system, params),
             client::CMD_ACTIVE_DEVICE_IDS => client::active_device_ids(system, params),
             client::CMD_BOOST_GROUP_INFO => client::boost_group_info(params),
+            client::CMD_GET_ACCOUNTING_STATE => client::get_accounting_state(system, params),
             client::CMD_MEMOP_ENABLE => client::memop_enable(system, params),
             client::CMD_FABRIC_STATUS => client::fabric_status(system, params),
+            client::CMD_P2P_GET_CAPS_V2 | client::CMD_P2P_GET_CAPS_V2_EXT => {
+                client::p2p_get_caps_v2(system, params)
+            }
+            client::CMD_P2P_CAPS_MATRIX => client::p2p_caps_matrix(system, params),
             client::CMD_DETACH_IDS => client::detach_ids(system, params),
+            client::CMD_GET_PCI_INFO => client::get_pci_info(system, params),
+            client::CMD_QUERY_DRAIN_STATE => client::query_drain_state(system, params),
+            client::CMD_WAIT_ATTACH_NODES => client::wait_attach_nodes(system, params),
             client::CMD_SET_INHERITED_SHARE_POLICY => {
                 let slot = self
                     .client_slot(request.client)
                     .expect("checked by the plan");
-                let mut share = self.clients[slot].expect("client slot is live").share;
-                let result = share
-                    .set_inherited(request.client, params, |handle| self.client_exists(handle));
-                if let Some(entry) = self.clients[slot].as_mut() {
-                    entry.share = share;
-                }
-                result
+                let (left, rest) = self.clients.as_mut_slice().split_at_mut(slot);
+                let (cur, right) = rest.split_at_mut(1);
+                let entry = cur[0].as_mut().expect("client slot is live");
+                let cur_handle = entry.handle;
+                entry.share.set_inherited(request.client, params, |handle| {
+                    handle == cur_handle
+                        || left.iter().flatten().any(|c| c.handle == handle)
+                        || right.iter().flatten().any(|c| c.handle == handle)
+                })
             }
             // The other RmClientResource commands have no body yet, unless the class
             // table answers them from its objects.

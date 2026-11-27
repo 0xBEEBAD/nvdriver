@@ -34,6 +34,7 @@ impl Objects for AnyClass {
 
 const CALLER: Caller = Caller {
     owner: 7,
+    pid: 0,
     admin: false,
     gpu_access: 0,
     pinned: false,
@@ -221,6 +222,7 @@ fn closing_a_file_frees_only_its_clients() {
     let first = client(&mut server, &mut objects);
     let other = Caller {
         owner: 8,
+        pid: 0,
         admin: false,
         gpu_access: 0,
         pinned: false,

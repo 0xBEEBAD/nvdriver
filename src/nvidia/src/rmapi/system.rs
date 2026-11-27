@@ -17,7 +17,10 @@ const NO_SLOT: u8 = u8::MAX;
 
 pub const ESC_CARD_INFO: u32 = 0xc8;
 pub const ESC_CHECK_VERSION_STR: u32 = 0xd2;
+pub const ESC_ATTACH_GPUS_TO_FD: u32 = 0xd4;
 pub const ESC_SYS_PARAMS: u32 = 0xd6;
+pub const ESC_NUMA_INFO: u32 = 0xd7;
+pub const ESC_WAIT_OPEN_COMPLETE: u32 = 0xda;
 
 /// One GPU bound to this driver. `card` is what `NV_ESC_CARD_INFO` reports for it and
 /// carries the GPU id of the probed table; `attached` is present while its device node is
@@ -239,6 +242,32 @@ impl GpuTable {
             .find(|gpu| gpu.card.gpu_id == gpu_id)
             .map(|gpu| gpu.card.minor_number)
     }
+    /// Finds a GPU by its 16-byte UUID, returning `(minor_number, gpu_id)`.
+    pub fn find_by_uuid(&self, uuid: &[u8; 16]) -> Option<(u32, u32)> {
+        self.gpus
+            .iter()
+            .flatten()
+            .find(|gpu| gpu.facts.as_ref().is_some_and(|f| &f.uuid == uuid))
+            .map(|gpu| (gpu.card.minor_number, gpu.card.gpu_id))
+    }
+    /// PCI BAR0 physical base address of a GPU, if present and non-zero.
+    pub fn bar0_phys(&self, gpu_id: u32) -> Option<u64> {
+        self.gpus
+            .iter()
+            .flatten()
+            .find(|gpu| gpu.card.gpu_id == gpu_id)
+            .map(|gpu| gpu.card.reg_address)
+            .filter(|&addr| addr != 0)
+    }
+    /// PCI BAR1 physical base address of a GPU, if present and non-zero.
+    pub fn bar1_phys(&self, gpu_id: u32) -> Option<u64> {
+        self.gpus
+            .iter()
+            .flatten()
+            .find(|gpu| gpu.card.gpu_id == gpu_id)
+            .map(|gpu| gpu.card.fb_address)
+            .filter(|&addr| addr != 0)
+    }
 }
 
 impl Default for GpuTable {
@@ -280,6 +309,19 @@ impl SystemView for GpuTable {
     fn fabric(&self) -> [bool; 3] {
         self.props.fabric
     }
+    fn pci_info(&self, gpu_id: u32) -> Option<(u32, u16, u16)> {
+        self.gpus
+            .iter()
+            .flatten()
+            .find(|gpu| gpu.card.gpu_id == gpu_id)
+            .map(|gpu| {
+                (
+                    gpu.card.pci_info.domain,
+                    u16::from(gpu.card.pci_info.bus),
+                    u16::from(gpu.card.pci_info.slot),
+                )
+            })
+    }
 }
 
 impl CardInventory for GpuTable {
@@ -309,6 +351,39 @@ pub fn sys_params(latched: &mut u64, bytes: &[u8]) -> i32 {
     } else {
         EBUSY
     }
+}
+
+/// `NV_ESC_WAIT_OPEN_COMPLETE` (`0xda`, `nv.c:2448`): 8 bytes (`rc: i32`, `adapterStatus: u32`).
+/// Allowed on both control and device nodes; open is synchronous here, so both fields are 0.
+pub fn wait_open_complete(bytes: &mut [u8]) -> i32 {
+    if bytes.len() != 8 {
+        return EINVAL;
+    }
+    bytes[0..4].copy_from_slice(&0i32.to_le_bytes());
+    bytes[4..8].copy_from_slice(&0u32.to_le_bytes());
+    0
+}
+
+/// `NV_ESC_NUMA_INFO` (`0xd7`, `nv.c:2626` -> `rm_get_gpu_numa_info`): 560 bytes (`0x230`),
+/// device node only. On non-ATS x86_64 GV100: `nid = -1`, `status = 0` (DISABLED),
+/// `memblock_size` from `ESC_SYS_PARAMS`, `numa_mem_addr = 0`, `numa_mem_size = 0`,
+/// `use_auto_online = 0`, `offline_addresses.numEntries = 0`.
+pub fn numa_info(memblock_size: u64, bytes: &mut [u8]) -> i32 {
+    if bytes.len() != 0x230 {
+        return EINVAL;
+    }
+    let num_entries = u32::from_le_bytes(bytes[0x228..0x22c].try_into().unwrap());
+    if num_entries > 64 {
+        return EBUSY;
+    }
+    bytes[0x00..0x04].copy_from_slice(&(-1i32).to_le_bytes());
+    bytes[0x04..0x08].copy_from_slice(&0i32.to_le_bytes());
+    bytes[0x08..0x10].copy_from_slice(&memblock_size.to_le_bytes());
+    bytes[0x10..0x18].copy_from_slice(&0u64.to_le_bytes());
+    bytes[0x18..0x20].copy_from_slice(&0u64.to_le_bytes());
+    bytes[0x20] = 0;
+    bytes[0x228..0x22c].copy_from_slice(&0u32.to_le_bytes());
+    0
 }
 
 #[cfg(test)]

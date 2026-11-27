@@ -10,6 +10,60 @@ pub enum HypervisorType {
     Unknown = 4,
 }
 
+/// `MAX_VF_COUNT_PER_GPU` from 580.178.04 `common/inc/nv-hypervisor.h`.
+pub const MAX_VF_COUNT_PER_GPU: usize = 64;
+
+/// `VGPU_CMD_PROCESS_VF_INFO` from 580.178.04 `common/inc/nv-hypervisor.h`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum VgpuCmdProcessVfInfo {
+    SaveVfInfo = 0,
+    RemoveVfPciInfo = 1,
+    RemoveVfMdevInfo = 2,
+    GetVfInfo = 3,
+}
+
+/// `VGPU_DEVICE_STATE` from 580.178.04 `common/inc/nv-hypervisor.h`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum VgpuDeviceState {
+    Unused = 0,
+    Opened = 1,
+    InUse = 2,
+}
+
+/// Exact 580.178.04 `vgpu_vfio_info` C-ABI layout (`nv-hypervisor.h`, 24 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct VgpuVfioInfo {
+    pub nv: usize,
+    pub domain: u32,
+    pub bus: u32,
+    pub device: u32,
+    pub return_status: u32,
+}
+
+/// Exact 580.178.04 `vgpu_vf_pci_info` C-ABI layout (`nv-hypervisor.h`, 12 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct VgpuVfPciInfo {
+    pub domain: u32,
+    pub bus: u8,
+    pub slot: u8,
+    pub function: u8,
+    pub is_nvidia_attached: u8,
+    pub is_mdev_attached: u8,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<VgpuVfioInfo>() == 24);
+    assert!(core::mem::offset_of!(VgpuVfioInfo, domain) == 8);
+    assert!(core::mem::offset_of!(VgpuVfioInfo, return_status) == 20);
+    assert!(core::mem::size_of::<VgpuVfPciInfo>() == 12);
+    assert!(core::mem::offset_of!(VgpuVfPciInfo, is_nvidia_attached) == 7);
+    assert!(core::mem::offset_of!(VgpuVfPciInfo, is_mdev_attached) == 8);
+};
+
 /// Initial type detection in _nv036615rm. The highest recognized leaf takes
 /// precedence when a hypervisor exposes more than one vendor interface.
 pub fn detect_x86(vgx_build: bool, mut signature: impl FnMut(u32) -> [u8; 12]) -> HypervisorType {

@@ -337,13 +337,16 @@ fn replay(path: &str, tally: &mut Tally) {
                     offset: 0,
                     bytes: 0x40_0000,
                     page: 0x20_0000,
+                    pte_kind: 0,
                 },
                 p2p: 0,
+                duped: false,
             })
             .unwrap();
     }
     let caller = Caller {
         owner: 1,
+        pid: 0,
         admin: false,
         // libcuda holds the device node of every GPU open (strace of the capture run).
         gpu_access: 0xff,

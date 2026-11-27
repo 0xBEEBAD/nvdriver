@@ -262,7 +262,8 @@ def build():
     for name, slot, body in PHYSICAL_ONLY:
         rows[(name, slot)] = {"class": name, "class_id": f"{by_name[name]:x}", "slot": slot,
                               "pass": PASS_OF[slot], "body": symbol(body), "instances": 1,
-                              "first_position": None, "status": "none",
+                              "first_position": None,
+                              "status": status_of(name, slot, by_name[name], body),
                               "note": "no object in the emulated attach; present on a "
                                       "physical V100"}
         order.append((name, slot))

@@ -542,6 +542,24 @@ pub fn pmu_reset_sequence<S: Services>(
     reset(io, &falcon, state, inputs, true)
 }
 
+/// Public entry point for PMU+2e0 `_nv052043rm` (used by both ACR Unload and
+/// GV100 Cold-POST VBIOS Devinit `_nv000286rm`).
+#[allow(clippy::too_many_arguments)]
+pub fn launch_hs<S: Services>(
+    io: &mut S,
+    pack: &Pack<'_>,
+    workspace: &mut Workspace,
+    scratch: &mut [u8],
+    state: &mut PmuFalcon,
+    pmu_state: &mut PmuState,
+    inputs: &Inputs,
+    descriptor: &[u8; 0x54],
+) -> Result<NvStatus, Error> {
+    launch(
+        io, pack, workspace, scratch, state, pmu_state, inputs, descriptor,
+    )
+}
+
 /// PMU+2e0, _nv052043rm(gpu, pmu, descriptor, 4, 1, 1, 0, 1, 6, 0, 0).
 /// `scratch` holds the boot loader code and one small record.
 #[allow(clippy::too_many_arguments)]

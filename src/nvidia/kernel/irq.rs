@@ -115,6 +115,10 @@ impl ColdRegistration {
         }))
     }
 
+    pub(crate) fn raw_ptr(&self) -> *mut c_void {
+        self.0.raw.map_or(ptr::null_mut(), NonNull::as_ptr)
+    }
+
     /// # Safety
     /// The real chip callbacks own mask, unmask, dispatch and lifetime.
     /// Keep their context until the returned registration is closed.

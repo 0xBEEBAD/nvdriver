@@ -5,7 +5,7 @@ import json
 import re
 
 # Assertions of tests/vm/rmapi_user_test.c.
-RMAPI_USER_CHECKS = 441
+RMAPI_USER_CHECKS = 457
 
 
 def validate_guest_results(results, serial, iommu):

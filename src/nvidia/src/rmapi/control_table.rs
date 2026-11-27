@@ -31,7 +31,7 @@ const fn m(
 }
 /// Sorted by (class, id).
 #[rustfmt::skip]
-pub static METHODS: [ControlMethod; 2105] = [
+pub static METHODS: [ControlMethod; 2107] = [
     m(0x7a98, 0x3e0102, 0x101, 0, 4, 58784),
     m(0x7a98, 0x3e0103, 0x101, 0, 16, 58786),
     m(0x11fe08, 0x85b60110, 0x48, 0, 1804, 52652),
@@ -528,6 +528,8 @@ pub static METHODS: [ControlMethod; 2105] = [
     m(0x41f4f2, 0x73170a, 0x4, 0, 4, 25561),
     m(0x41f4f2, 0x73170b, 0xc4, 0, 12, 25699),
     m(0x41f4f2, 0x73170c, 0xc4, 0, 16, 25697),
+    m(0x4789f2, 0x410110, 0x10208, 0, 16, 43653),
+    m(0x4789f2, 0x410118, 0x8, 0, 8, 43651),
     m(0x4adc81, 0x83de0301, 0x48, 0, 0, 42314),
     m(0x4adc81, 0x83de0302, 0x48, 0, 0, 42313),
     m(0x4adc81, 0x83de0307, 0x10248, 0, 4, 42299),

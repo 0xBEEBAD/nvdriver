@@ -1,0 +1,23 @@
+{
+  "passed": true,
+  "stock_uvm_ko": "/lib/modules/5.15.0-204-generic/updates/dkms/nvidia-uvm.ko",
+  "stock_nvidia_ko": "/lib/modules/5.15.0-204-generic/updates/dkms/nvidia.ko",
+  "required_symbol_count": 76,
+  "bridge_exported_count": 76,
+  "exact_crc_match_count": 76,
+  "rust_ffi_backing_count": 76,
+  "checks": {
+    "stock_uvm_required_symbol_count_76": true,
+    "all_stock_uvm_symbols_exported_by_bridge": true,
+    "all_stock_uvm_modversions_crcs_match": true,
+    "all_76_rust_ffi_handlers_linked_and_exported": true,
+    "bridge_to_nvidia_rs_modversions_crcs_match": true,
+    "no_direct_nvUvmInterface_collision_in_nvidia_rs": true
+  },
+  "missing_bridge_exports": [],
+  "crc_mismatches": [],
+  "missing_rust_defs": [],
+  "missing_nv_rs_exports": [],
+  "bridge_to_nv_rs_crc_mismatches": [],
+  "nv_rs_direct_uvm_collisions": []
+}

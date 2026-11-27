@@ -28,11 +28,8 @@ from pathlib import Path
 import struct
 import zlib
 
-from elftools.elf.elffile import ELFFile
-
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OBJECT = Path("/home/geodd/nvidia-driver/analysis-580.178.04/extracted/kernel/nvidia/"
-                      "nv-kernel.o_binary")
+DEFAULT_OBJECT = Path("/usr/src/nvidia-srv-580.178.04/nvidia/nv-kernel.o_binary")
 DIGEST = "5269a23ffba19a17fe16f076463e7ad4151254659441d1711bee6c6221ff6f4b"
 MAGIC = b"NVRSFW01"
 # Tagged bundles selected for GV100 by the recovered ACR and SEC2 getters.
@@ -69,6 +66,10 @@ LATER_DIRECT = (0x1147220, 0x11471f0, 0x1147610, 0x114b138)
 # record, tag 0x23, is descriptor 0x114fb18, already selected directly above.
 #   0x114fb00  entry and size of the PMU HS boot loader (24 bytes)
 UNLOAD_DIRECT = (0x114fb00,)
+# GV100 OBJMSENC (NVENC0..2) non-LS Falcon firmware (OBJMSENC+0x218 / +0x230):
+#   0x114acd0  _nv046337rm: NVENC ucode image (110,336 B decoded / 59,630 B stored)
+#   0x114ae08  _nv046327rm: NVENC segment header (236 B decoded / 79 B stored)
+MSENC_DIRECT = (0x114acd0, 0x114ae08)
 
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -84,24 +85,34 @@ arguments = parser.parse_args()
 source = arguments.rm_object.read_bytes()
 if hashlib.sha256(source).hexdigest() != DIGEST:
     raise SystemExit("the kernel object is not the 580.178.04 build this list was recovered from")
-with arguments.rm_object.open("rb") as stream:
-    elf = ELFFile(stream)
-    symbols = list(elf.get_section_by_name(".symtab").iter_symbols())
-    # Descriptor and bundle values use the address bases of the project's
-    # analysis database for this object, as every recovery report does.
-    regions = {}
-    for name, base in ((".data", 0x00f7e890), (".rodata", 0x0111d660)):
-        section = elf.get_section_by_name(name)
-        regions[elf.get_section_index(name)] = (base, section.data())
-    pointers = {}
-    for name, index in ((".rela.data", elf.get_section_index(".data")),
-                        (".rela.rodata", elf.get_section_index(".rodata"))):
-        base = regions[index][0]
-        for relocation in elf.get_section_by_name(name).iter_relocations():
-            target = symbols[relocation["r_info_sym"]]
-            if relocation["r_info_type"] == 1 and target["st_shndx"] in regions:
-                pointers[base + relocation["r_offset"]] = (
-                    regions[target["st_shndx"]][0] + target["st_value"] + relocation["r_addend"])
+e_shoff, = struct.unpack_from("<Q", source, 40)
+e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", source, 58)
+def _sh(idx):
+    return struct.unpack_from("<IIQQQQIIQQ", source, e_shoff + idx * e_shentsize)
+shstr_off = _sh(e_shstrndx)[4]
+secs = {}
+for idx in range(e_shnum):
+    s = _sh(idx)
+    end = source.index(b"\0", shstr_off + s[0])
+    secs[source[shstr_off + s[0]:end].decode()] = (idx, s)
+_, symtab = secs[".symtab"]
+sym_off, sym_ent = symtab[4], symtab[9]
+regions = {}
+for name, base in ((".data", 0x00f7e890), (".rodata", 0x0111d660)):
+    idx, s = secs[name]
+    regions[idx] = (base, source[s[4]:s[4] + s[5]])
+pointers = {}
+for rname, tname in ((".rela.data", ".data"), (".rela.rodata", ".rodata")):
+    _, rs = secs[rname]
+    tidx, _ = secs[tname]
+    tbase = regions[tidx][0]
+    for off in range(rs[4], rs[4] + rs[5], rs[9]):
+        r_off, r_info, r_add = struct.unpack_from("<QQq", source, off)
+        if (r_info & 0xffffffff) == 1:
+            r_sym = r_info >> 32
+            _, _, _, st_shndx, st_val, _ = struct.unpack_from("<IBBHQQ", source, sym_off + r_sym * sym_ent)
+            if st_shndx in regions:
+                pointers[tbase + r_off] = regions[st_shndx][0] + st_val + r_add
 
 
 def read(address, length):
@@ -160,6 +171,11 @@ for offset in LATER_DIRECT:
     seen[offset] = records[-1]
 
 for offset in UNLOAD_DIRECT:
+    if offset in seen:
+        raise SystemExit(f"descriptor {offset:#x} is already selected")
+    records.append(descriptor(offset))
+    seen[offset] = records[-1]
+for offset in MSENC_DIRECT:
     if offset in seen:
         raise SystemExit(f"descriptor {offset:#x} is already selected")
     records.append(descriptor(offset))

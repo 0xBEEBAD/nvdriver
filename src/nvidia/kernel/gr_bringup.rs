@@ -40,7 +40,8 @@ use nv_rs_core::{
     gpu::{
         clock_gating, clock_gating_providers as providers,
         firmware_unpack::{self, Workspace},
-        gr_init, gr_level, gr_load_sequence as load, gr_netlist, gr_unload, gr_zbc, memsys_zbc,
+        gr_golden, gr_init, gr_level, gr_load_sequence as load, gr_netlist, gr_unload, gr_zbc,
+        memsys_zbc,
         registers::RegisterIo,
         rom::PromSelection,
         rom_bit, rom_descriptors, RuntimeVariant,
@@ -312,6 +313,7 @@ fn software(lease: &GpuLease, guard: &mut LockedGpuRegisters) -> Result<Software
 }
 
 /// Values the register accesses showed, for the notes.
+#[derive(Default)]
 struct Observed {
     /// First values of the `WATCHED` registers, and which of them were read.
     first: [u32; WATCHED.len()],
@@ -692,15 +694,15 @@ fn vbios_overrides(
     }
 }
 
-/// Netlist region 6 (sw_non_ctx_load) of the container's netlist record,
-/// decoded into `netlist`.
+/// Netlist region 6 (sw_non_ctx_load) plus the golden-context init regions
+/// (4, 5, 7, 0x1c) of the container's netlist record, decoded into `netlist`.
 #[inline(never)]
 fn non_ctx_load<'a>(
     firmware: &Result<LoadedPack, firmware_pack::Error>,
     notes: &Notes,
     netlist: &'a mut [u8],
     workspace: &mut Workspace,
-) -> Result<&'a [u8], u32> {
+) -> Result<(&'a [u8], gr_golden::GoldenRegions<'a>), u32> {
     let pack = match firmware {
         Ok(loaded) => loaded.pack().map_err(|_| REFUSAL_FIRMWARE)?,
         Err(firmware_pack::Error::Request(error)) => {
@@ -734,8 +736,17 @@ fn non_ctx_load<'a>(
     )
     .map_err(|_| REFUSAL_NETLIST)?;
     let region = parsed.get(6).ok_or(REFUSAL_NETLIST)?.bytes;
+    let golden = gr_golden::GoldenRegions {
+        sw_bundle_init: parsed.get(4).map_or(&[], |r| r.bytes),
+        sw_ctx_load: parsed.get(5).map_or(&[], |r| r.bytes),
+        sw_method_init: parsed.get(7).map_or(&[], |r| r.bytes),
+        sw_veid_bundle_init: parsed.get(0x1c).map_or(&[], |r| r.bytes),
+        gpc_tpc_counts: [0; 32],
+        gpc_count: 0,
+        tpc_count: 0,
+    };
     notes.note(NOTE_NON_CTX_BYTES, region.len() as u32);
-    Ok(region)
+    Ok((region, golden))
 }
 
 /// Size of the storage for the decoded netlist (126,472 bytes in the
@@ -794,6 +805,74 @@ pub(crate) struct Loaded<'a> {
     pub(crate) prepared: &'a gr_init::Prepared,
     /// The GPC count of the OBJBUS geometry query (Graphics+c78).
     pub(crate) gpc_count: u32,
+    /// Netlist per-context init regions for FECS golden context creation.
+    pub(crate) golden: gr_golden::GoldenRegions<'a>,
+}
+
+/// Runtime GR reset + StateLoad reloader (`_nv033468rm` + `_nv033298rm`) for RC recovery.
+pub(crate) struct GrReloadState<'a> {
+    records: &'a [EngineRecord],
+    words: providers::FeatureWords,
+    record: providers::FeatureRecord,
+    gpu_6d41: bool,
+    gpu_4de4: bool,
+    gpc_count: u32,
+    vbios: Result<load::Overrides, NvStatus>,
+    default_us: u32,
+    prepared: &'a gr_init::Prepared,
+    environment: &'a gr_init::Environment<'a>,
+    zbc: &'a gr_zbc::Zbc,
+    tables: &'a mut memsys_zbc::Tables,
+}
+
+impl GrReloadState<'_> {
+    /// Exact 580.178.04 `_nv033468rm` (`NV_PMC_ENABLE` bit 12 off/on) + FB flush +
+    /// `_nv033298rm` (`gr_zbc::load`).
+    #[inline(never)]
+    pub(crate) fn reset_and_reload(&mut self, registers: &mut LockedGpuRegisters) -> bool {
+        const GR_RESET_MASK: u32 = 0x1000; // GR0 bit 12
+        let Ok(pmc) = RegisterIo::read32(registers, 0x200) else {
+            return false;
+        };
+        if RegisterIo::write32(registers, 0x200, pmc & !GR_RESET_MASK).is_err() {
+            return false;
+        }
+        let _ = RegisterIo::read32(registers, 0x200);
+        unsafe { nv_rs_os_busy_us(1000) };
+        if RegisterIo::write32(registers, 0x200, pmc | GR_RESET_MASK).is_err() {
+            return false;
+        }
+        let _ = RegisterIo::read32(registers, 0x200);
+        unsafe { nv_rs_os_busy_us(1000) };
+        let _ = RegisterIo::write32(registers, 0x7_0000, 1);
+        for _ in 0..10_000 {
+            if RegisterIo::read32(registers, 0x7_0000).unwrap_or(0) & 1 == 0 {
+                break;
+            }
+        }
+        let pci = registers.pci_token();
+        let mut gr_io = GrIo {
+            registers,
+            notes: Notes(pci),
+            records: self.records,
+            words: self.words,
+            record: self.record,
+            gpu_6d41: self.gpu_6d41,
+            gpu_4de4: self.gpu_4de4,
+            gpc_count: self.gpc_count,
+            vbios: self.vbios,
+            default_us: self.default_us,
+            deadline_ns: 0,
+            dry: false,
+            observed: Observed::default(),
+        };
+        self.tables.reset();
+        let inputs = self.prepared.inputs(&gr_init::GV100, self.environment);
+        matches!(
+            run_load(&mut gr_io, &inputs, self.zbc, self.tables),
+            Ok(Some(completed)) if completed.loaded.status == NvStatus::OK
+        )
+    }
 }
 
 /// A level that runs while Graphics is loaded: after a StateLoad that
@@ -802,7 +881,12 @@ pub(crate) struct Loaded<'a> {
 /// functions make the same accesses on a started Falcon as on one that was
 /// never started (reports/gpu-falcon-ls-start-validation.json, rows U).
 pub(crate) trait WhileLoaded {
-    fn run(&mut self, guard: &mut LockedGpuRegisters, loaded: &Loaded<'_>);
+    fn run(
+        &mut self,
+        guard: &mut LockedGpuRegisters,
+        loaded: &Loaded<'_>,
+        reload: &mut GrReloadState<'_>,
+    );
 }
 
 /// What the level needs besides the registers and the engine table.
@@ -958,8 +1042,8 @@ fn level_body(
             &mut *buffers.tables.pointer.cast::<memsys_zbc::Tables>().as_ptr(),
         )
     };
-    let region = match non_ctx_load(level.firmware, notes, netlist, workspace) {
-        Ok(region) => region,
+    let (region, golden) = match non_ctx_load(level.firmware, notes, netlist, workspace) {
+        Ok(parsed) => parsed,
         Err(reason) => return refuse(notes, reason),
     };
     let vbios = match vbios_overrides(
@@ -1009,6 +1093,7 @@ fn level_body(
         software,
         level.buffers,
         region,
+        golden,
         disable_default_load,
         prepared,
         tables,
@@ -1043,6 +1128,7 @@ fn sequence(
     software: &Software,
     pages: [u64; 2],
     region: &[u8],
+    golden: gr_golden::GoldenRegions<'_>,
     disable_default_load: Option<u32>,
     prepared: &mut gr_init::Prepared,
     tables: &mut memsys_zbc::Tables,
@@ -1250,12 +1336,37 @@ fn sequence(
     // The level above, only with Graphics loaded as the original has it
     // when it starts the Falcons.
     if let (Some(above), true) = (while_loaded, complete) {
+        let mut golden = golden;
+        let gpcs = prepared.gpcs();
+        let mut total_tpcs = 0u32;
+        for (i, gpc) in gpcs.iter().take(32).enumerate() {
+            golden.gpc_tpc_counts[i] = gpc.tpc_count as u8;
+            total_tpcs += gpc.tpc_count;
+        }
+        golden.gpc_count = gpcs.len().min(32) as u8;
+        golden.tpc_count = total_tpcs.min(255) as u8;
+        let mut reload = GrReloadState {
+            records: io.records,
+            words: io.words,
+            record: io.record,
+            gpu_6d41: io.gpu_6d41,
+            gpu_4de4: io.gpu_4de4,
+            gpc_count: io.gpc_count,
+            vbios: io.vbios,
+            default_us: io.default_us,
+            prepared,
+            environment: &environment,
+            zbc: &zbc,
+            tables,
+        };
         above.run(
             io.registers,
             &Loaded {
                 prepared,
                 gpc_count: io.gpc_count,
+                golden,
             },
+            &mut reload,
         );
     }
 

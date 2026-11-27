@@ -55,6 +55,125 @@ pub struct States {
     pub intr_services: [u8; intr_init::SERVICE_TABLE_BYTES],
     pub timer: timer::init::InitState,
     pub bus: bus_stage::State,
+    /// `OBJHDACODEC+0x218` set to `5` by `_nv034705rm` (`OBJHDACODEC InitLocked`).
+    pub hdacodec_218: u32,
+    /// `VirtMemAllocator+0x120` set by `_nv026118rm` -> `_nv026109rm` (`VirtMemAllocator InitLocked`).
+    pub vma_120: u32,
+    /// `GCX+0x1f8` and `GCX+0x1fb` set to `1` by `_nv029252rm` (`GCX PreLoad`).
+    pub gcx_1f8: u8,
+    pub gcx_1fb: u8,
+    /// `OBJCE[0..9]+0x485` and `+0x489` set by `_nv019113rm` (`OBJCE PreLoad`).
+    pub objce_485: [u8; 9],
+    pub objce_489: [u8; 9],
+    /// `OBJBSP[0]+0x448` incremented by `_nv018410rm` (`OBJBSP Load`).
+    pub objbsp_448: u32,
+    /// `OBJHWPM+0x82c` incremented by `_nv036574rm` (`OBJHWPM Load`).
+    pub objhwpm_82c: u32,
+    /// `KernelMemorySystem+0x290` allocated by `_nv041691rm` (`KernelMemorySystem PreInitLocked`).
+    pub kmemsys_290: u32,
+    /// `GraphicsManager+0x650` bit 1 set by `_nv033667rm` (`Graphics PreInitLocked`).
+    pub gmgr_650: u8,
+    /// `Therm+0x708e` set to `1` by `_nv059396rm` (`Therm InitLocked`).
+    pub therm_708e: u8,
+    /// `MemorySystem` fields set by `_nv045897rm` (`PreInitUnlocked`) & `_nv045895rm` (`PreInitLocked`).
+    pub memsys_8cb5: u8,
+    pub memsys_8bfc: u32,
+    pub memsys_8c11: u8,
+    pub memsys_8c15: u8,
+    pub memsys_13e8: u64,
+    pub memsys_3f58: u64,
+    pub memsys_8cf1: u8,
+    pub memsys_8c48: u8,
+    /// `Fan+0x14c`, `+0x154`, `+0x178..+0x190` set by `_nv027162rm` (`Fan InitLocked`).
+    pub fan_14c: u32,
+    pub fan_154: u32,
+    pub fan_178: [u32; 6],
+    /// `Lpwr+0x1208` set to `u64::MAX` by `_nv043155rm` (`Lpwr PreLoad`).
+    pub lpwr_1208: u64,
+    /// `OBJINFOROM+0x1f80` set to `1` by `_nv037346rm` (`OBJINFOROM Load`).
+    pub inforom_1f80: u8,
+    /// `KernelGraphics[0]+0x1e0` allocated by `_nv041066rm` (`KernelGraphics InitLocked`).
+    pub kgr_1e0: u64,
+    /// `OBJBSP[0]+0x4b8` allocated by `_nv018405rm` (`OBJBSP InitLocked`).
+    pub objbsp_4b8: u64,
+    /// `OBJMSENC[0..3]+0x308` allocated by `_nv046437rm` (`OBJMSENC InitLocked`).
+    pub objmsenc_308: [u64; 3],
+    /// `KernelCE[0]+0x24c` & `+0x238` set by `_nv039837rm` (`KernelCE Load`).
+    pub kce0_24c: u8,
+    pub kce0_238: u64,
+    /// `OBJUVM+0x230` & `+0x218` set by `_nv059806rm` (`OBJUVM InitUnlocked`).
+    pub objuvm_230: u64,
+    pub objuvm_218: u64,
+    /// `KernelHwpm+0x118..+0x150` set by `_nv041551rm` (`KernelHwpm InitUnlocked`).
+    pub khwpm_118: u32,
+    pub khwpm_11c: u32,
+    pub khwpm_124: u32,
+    pub khwpm_130: u64,
+    pub khwpm_138: u64,
+    pub khwpm_140: u64,
+    pub khwpm_148: u64,
+    /// `OBJHWPM+0x8a0..+0x8e8` event/struct pointers allocated by `_nv036573rm` (`OBJHWPM InitUnlocked`).
+    pub objhwpm_8a0: [u64; 9],
+    /// `Nvlink+0xc70`, `+0xc88`, `+0xc90`, `+0x30700`, `+0x30740`, and per-link `+0xd30 + i*0x14d8`
+    /// set by `_nv047699rm` (`Nvlink Load`).
+    pub nvlink_c70: u64,
+    pub nvlink_c88: u64,
+    pub nvlink_c90: u64,
+    pub nvlink_30700: u64,
+    pub nvlink_30740: u32,
+    pub nvlink_link_d30: [u8; 6],
+    /// `OBJBIF+0xa54..+0xb98` and `+0xbcb` initialized by `_nv017792rm` (`OBJBIF InitLocked`).
+    pub objbif_a54: [u8; 0x144],
+    pub objbif_bcb: u8,
+    /// `KernelMemorySystem+0x298` allocated by `_nv041688rm` (`KernelMemorySystem InitLocked`).
+    pub kmemsys_298: u64,
+    /// `MemoryManager+0x460`, `+0xbc0`, `+0xcfc` set by `_nv044120rm` (`MemoryManager InitLocked`).
+    pub memmgr_460: u64,
+    pub memmgr_bc0: u32,
+    pub memmgr_cfc: u32,
+    /// `KernelGmmu+0x490` allocated by `_nv040957rm` (`KernelGmmu InitLocked`).
+    pub kgmmu_490: u64,
+    /// `OBJLSFM+0x194` WPR size set by `_nv043236rm` (`OBJLSFM InitLocked`).
+    pub lsfm_194: u32,
+    /// `Perf` fields initialized by `_nv050986rm` (`Perf InitLocked`).
+    pub perf_35d: u8,
+    pub perf_35f: u8,
+    pub perf_1b64: u32,
+    pub perf_8e0c8: [u32; 6],
+    pub perf_8e0e4: u64,
+    pub perf_8f210: u64,
+    /// `Perf+0x881ec` set to `1` by `_nv050987rm` (`Perf Load`).
+    pub perf_881ec: u32,
+    /// `Therm` fields initialized by `_nv059397rm` (`Therm Load`).
+    pub therm_load: ThermLoadState,
+    /// `Graphics[0]` fields set by `_nv033663rm` (`InitLocked`) & `_nv033665rm` (`Load`).
+    pub gr_1589: u16,
+    pub gr_1604: u32,
+    pub gr_1620: u32,
+    pub gr_162c: u32,
+}
+
+/// `Therm` state written by `_nv059397rm` (`Therm Load`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ThermLoadState {
+    pub therm_348: u8,
+    pub therm_34b: u8,
+    pub therm_34c: u8,
+    pub therm_648: u8,
+    pub therm_6eb0: u32,
+    pub therm_6eb4: u32,
+    pub therm_6ebc: u32,
+    pub therm_6ec0: u32,
+    pub therm_6ec4: u32,
+    pub therm_6ecc: u32,
+    pub therm_705c: u32,
+    pub therm_7064: u32,
+    pub therm_708c: u8,
+    pub therm_708d: u8,
+    pub therm_7114: u32,
+    pub therm_7124: u32,
+    pub therm_7180: u64,
+    pub therm_7788: u64,
 }
 
 /// Values the bodies take as arguments: fields of the GPU object and of

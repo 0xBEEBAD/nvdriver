@@ -81,6 +81,12 @@ struct Fixture {
     buffers: BTreeMap<u32, [(u64, u64); RUNQUEUES]>,
     /// The instance block that is mapped, with its phase.
     mapped: Option<(u64, Phase)>,
+    /// `fixture graphics-info-stub`: 0x20801218 returns INVALID_OBJECT (no GR context).
+    graphics_info_stub: bool,
+    /// Per-runlist double-buffer toggle (0 or 1), and the currently mapped runlist buffer
+    /// `(base, byte offset, entry count)`.
+    runlist_toggle: BTreeMap<u32, usize>,
+    runlist_active: Option<(u64, u64, u32)>,
 }
 
 /// Base of the BAR2 virtual range the original maps method buffers into in the fixture.
@@ -289,11 +295,11 @@ impl Engine for OracleEngine {
             channels: 0x1000,
         }
     }
-    /// Graphics and its two copy engines on runlist 0 (the engine table of the board).
+    /// Graphics and its two copy engines on runlist 0; CE2..CE8 on runlists 6..12 (GV100).
     fn engine_runlist(&mut self, _: u32, engine: u32) -> Option<u32> {
         match engine {
             1 | 9 | 10 => Some(0),
-            11..=16 => Some(engine - 9),
+            11..=17 => Some(engine - 5),
             _ => None,
         }
     }
@@ -382,6 +388,7 @@ impl Engine for OracleEngine {
             .push(format!("bar2 map {address:x} 1000 800"));
         fixture.fill(address, 0, 0x1000);
         fixture.events.push(format!("bar2 unmap {address:x} 800"));
+        fixture.read(0x15f8);
         Ok(Instance {
             address,
             aperture: Aperture::Video,
@@ -392,9 +399,6 @@ impl Engine for OracleEngine {
     }
     fn instance_begin(&mut self, _: u32, instance: Instance, phase: Phase) -> NvStatus {
         let mut fixture = self.0.borrow_mut();
-        if phase == Phase::Directory {
-            fixture.read(0x15f8);
-        }
         fixture
             .events
             .push(format!("bar2 map {:x} 1000 0", instance.address));
@@ -486,7 +490,32 @@ impl Engine for OracleEngine {
         fixture.write(register, value | 0x800);
         status::OK
     }
-    fn channel_idle(&mut self, _: u32, _: u32) {}
+    fn channel_idle(&mut self, _: u32, channel: u32) {
+        let mut fixture = self.0.borrow_mut();
+        let reg = Fixture::ccsr(channel) + 4;
+        if fixture.read(reg) & 1 != 0 {
+            // chandesIsolateOnDestruct: 2 extra reads on a CE runlist, 3 on GR (when the
+            // next event is not followed by w <reg> 801).
+            for _ in 0..2 {
+                fixture.optional_read(reg);
+            }
+            // GR runlist has a 4th read (not immediately followed by w <reg> 801).
+            let next_is_r = fixture.expected_read(reg).is_some();
+            let after_is_w = fixture
+                .expected
+                .get(fixture.events.len() + 1)
+                .is_some_and(|l| l.starts_with(&format!("w {reg:x} ")));
+            if next_is_r && !after_is_w {
+                let after2_is_w = fixture
+                    .expected
+                    .get(fixture.events.len() + 2)
+                    .is_some_and(|l| l.starts_with(&format!("w {reg:x} ")));
+                if !after2_is_w {
+                    fixture.optional_read(reg);
+                }
+            }
+        }
+    }
     fn unbind(&mut self, _: u32, channel: u32) -> NvStatus {
         self.0.borrow_mut().write(Fixture::ccsr(channel), 0);
         status::OK
@@ -501,31 +530,50 @@ impl Engine for OracleEngine {
         self.0.borrow_mut().read(0x2100);
     }
     fn runlist_begin(&mut self, _: u32, runlist: u32) -> NvStatus {
-        self.0
-            .borrow_mut()
-            .events
-            .push(format!("unverified runlist-begin {runlist:x}"));
+        let mut fixture = self.0.borrow_mut();
+        let pair = match runlist {
+            0 => [0x7_fdf6_0000u64, 0x7_fdf8_0000],
+            6 => [0x7_fdf2_0000, 0x7_fdf4_0000],
+            7 => [0x7_fdde_0000, 0x7_fde0_0000],
+            _ => return status::INVALID_STATE,
+        };
+        let slot = fixture.runlist_toggle.entry(runlist).or_insert(0);
+        let base = pair[*slot];
+        *slot ^= 1;
+        fixture.events.push(format!("bar2 map {base:x} 20000 0"));
+        fixture.runlist_active = Some((base, 0, 0));
         status::OK
     }
     fn runlist_group(&mut self, _: u32, header: [u32; 4]) -> NvStatus {
-        self.0
-            .borrow_mut()
-            .events
-            .push(format!("unverified runlist-group {header:x?}"));
+        let mut fixture = self.0.borrow_mut();
+        let Some((base, offset, entries)) = fixture.runlist_active else {
+            return status::INVALID_STATE;
+        };
+        for (i, word) in header[..3].iter().enumerate() {
+            fixture.store(base, offset + 4 * i as u64, 4, u64::from(*word));
+        }
+        fixture.runlist_active = Some((base, offset + 16, entries + 1));
         status::OK
     }
     fn runlist_channel(&mut self, _: u32, entry: [u32; 4]) -> NvStatus {
-        self.0
-            .borrow_mut()
-            .events
-            .push(format!("unverified runlist-channel {entry:x?}"));
+        let mut fixture = self.0.borrow_mut();
+        let Some((base, offset, entries)) = fixture.runlist_active else {
+            return status::INVALID_STATE;
+        };
+        for (i, word) in entry.iter().enumerate() {
+            fixture.store(base, offset + 4 * i as u64, 4, u64::from(*word));
+        }
+        fixture.runlist_active = Some((base, offset + 16, entries + 1));
         status::OK
     }
     fn runlist_submit(&mut self, _: u32, runlist: u32) -> NvStatus {
-        self.0
-            .borrow_mut()
-            .events
-            .push(format!("unverified runlist-submit {runlist:x}"));
+        let mut fixture = self.0.borrow_mut();
+        let Some((base, _, entries)) = fixture.runlist_active.take() else {
+            return status::INVALID_STATE;
+        };
+        fixture.events.push(format!("bar2 unmap {base:x} 0"));
+        fixture.write(0x2270, (base >> 12) as u32);
+        fixture.write(0x2274, (runlist << 20) | entries);
         status::OK
     }
     fn timeslice_fields(&mut self, _: u32, _: u64) -> Result<(u8, u8), NvStatus> {
@@ -554,11 +602,57 @@ impl Engine for OracleEngine {
         fixture.read(0x10_0e2c);
         fixture.read(0x10_0e30);
         fixture.read(0x10_0e2c);
-        fixture.bus_flush();
         status::OK
     }
+    fn video_notify_begin(&mut self, _: u32, address: u64, size: u64) -> NvStatus {
+        self.0
+            .borrow_mut()
+            .events
+            .push(format!("bar2 map {address:x} {size:x} 2"));
+        status::OK
+    }
+    fn video_notify_write(&mut self, _: u32, address: u64, offset: u64, bytes: &[u8]) -> NvStatus {
+        let value = bytes
+            .iter()
+            .rev()
+            .fold(0u64, |value, byte| value << 8 | u64::from(*byte));
+        self.0
+            .borrow_mut()
+            .store(address, offset, bytes.len(), value);
+        status::OK
+    }
+    fn video_notify_end(&mut self, _: u32, address: u64) {
+        self.0
+            .borrow_mut()
+            .events
+            .push(format!("bar2 unmap {address:x} 0"));
+    }
+    fn gr_clear_sibling(&mut self, _: u32, group: u32, instance: Instance) {
+        let mut fixture = self.0.borrow_mut();
+        let addr = instance.address;
+        fixture.events.push(format!("bar2 map {addr:x} 1000 0"));
+        fixture.store(addr, 0x210, 4, 4);
+        fixture.store(addr, 0x214, 4, 0);
+        let v = fixture.read(0x2630);
+        fixture.write(0x2630, v | 1);
+        fixture.write(0x2634, 0x0100_0000 | group);
+        for register in (0x3080..0x30c0).step_by(4) {
+            fixture.optional_read(register);
+        }
+        for register in (0x2640..0x26c0).step_by(8) {
+            fixture.optional_read(register);
+        }
+        fixture.read(0x10_0e2c);
+        fixture.read(0x10_0e30);
+        fixture.read(0x10_0e2c);
+        fixture.bus_flush();
+        fixture.store(addr, 0xac, 4, 0x2_0000);
+        let v = fixture.read(0x2630);
+        fixture.write(0x2630, v & !1);
+        fixture.events.push(format!("bar2 unmap {addr:x} 0"));
+    }
     fn gr_object_alloc(&mut self, _: u32, _: &GrObject) -> NvStatus {
-        status::NOT_SUPPORTED
+        status::INVALID_STATE
     }
     fn gr_object_free(&mut self, _: u32, _: &GrObject) {}
     fn gr_context_buffers(
@@ -567,7 +661,11 @@ impl Engine for OracleEngine {
         _: u32,
         _: &mut [ContextBuffer; CONTEXT_BUFFERS],
     ) -> Result<usize, NvStatus> {
-        Err(status::NOT_SUPPORTED)
+        if self.0.borrow().graphics_info_stub {
+            Err(status::INVALID_OBJECT)
+        } else {
+            Err(status::NOT_SUPPORTED)
+        }
     }
 }
 
@@ -637,6 +735,7 @@ fn burn_clients(node: &mut Node, fixture: &Rc<RefCell<Fixture>>, next: &mut u32,
     while *next <= index {
         let kernel = Caller {
             owner: 0xffff,
+            pid: 0,
             admin: true,
             gpu_access: 0,
             pinned: false,
@@ -671,6 +770,7 @@ fn compare_original_channel() {
     let mut dup_space = (0u32, 0u32);
     let mut next_client = 0u32;
     let mut admin = false;
+    let mut pid = 0x1092u64;
     let mut index = 0;
     while index < lines.len() {
         let line = lines[index];
@@ -684,14 +784,16 @@ fn compare_original_channel() {
         match fields[0] {
             "#" | "gpu" | "registers" | "attach-reads" | "attach-writes" | "sweep-registers"
             | "sweep-writes" | "sweep-removed" | "sweep" | "stage" | "stage-reads"
-            | "stage-writes" | "reserved" | "initialized" | "note" | "ret" | "process" | "R"
+            | "stage-writes" | "reserved" | "initialized" | "note" | "ret" | "R"
             | "engine-table" => {}
+            "process" => pid = number(fields[1]),
             "admin" => admin = fields[1] == "1",
             "case" => {
                 case = fields[1].into();
                 *node = Node::new();
                 *fixture.borrow_mut() = Fixture::default();
                 admin = false;
+                pid = 0x1092;
                 node.gpus.add(v100()).unwrap();
                 node.gpu_open(0).unwrap();
                 next_client = 0;
@@ -704,11 +806,18 @@ fn compare_original_channel() {
                     last: number(parts[1]),
                 });
             }
-            "fixture" => {
-                if fields[1] == "dummy-page" {
-                    fixture.borrow_mut().dummy = Some(number(fields[3]));
+            "fixture" => match fields[1] {
+                "dummy-page" => fixture.borrow_mut().dummy = Some(number(fields[3])),
+                "graphics-info-stub" => fixture.borrow_mut().graphics_info_stub = true,
+                "context-bound" => {
+                    node.classes.channels.set_context_bound(
+                        0xc1d0_0001,
+                        number(fields[2]) as u32,
+                        true,
+                    );
                 }
-            }
+                _ => {}
+            },
             "op" => match fields[1] {
                 "dup_address_space" => {
                     dup_space = (number(fields[3]) as u32, number(fields[4]) as u32);
@@ -756,6 +865,7 @@ fn compare_original_channel() {
                 let control_node = fields[1] == "ctl";
                 let caller = Caller {
                     owner: 0x1000 + number(fields[2]),
+                    pid: pid as u32,
                     admin,
                     gpu_access: 1,
                     pinned: false,
@@ -925,10 +1035,13 @@ fn compare_original_channel() {
                                     u8::from(channel.context_bound),
                                     channel.instance.address,
                                     channel.userd,
-                                    if params.len() >= 0x88 {
+                                    if fields[0] == "A"
+                                        && word(&request, 12) == 0xc36f
+                                        && params.len() >= 0x88
+                                    {
                                         word(&params, 0x84)
                                     } else {
-                                        channel.cid
+                                        0
                                     }
                                 )
                             }),

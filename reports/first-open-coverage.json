@@ -5,58 +5,80 @@
  "counts_by_pass": {
   "PreInit": {
    "rows": 22,
-   "connected": 4,
+   "connected": 29,
    "verified-blocked": 0,
-   "part": 2,
-   "none": 24,
+   "part": 0,
+   "none": 1,
    "instances": 30
   },
   "Init": {
    "rows": 56,
-   "connected": 9,
-   "verified-blocked": 1,
-   "part": 4,
-   "none": 62,
+   "connected": 73,
+   "verified-blocked": 0,
+   "part": 0,
+   "none": 3,
    "instances": 76
   },
   "PreLoad": {
    "rows": 5,
-   "connected": 0,
+   "connected": 13,
    "verified-blocked": 0,
    "part": 0,
-   "none": 13,
+   "none": 0,
    "instances": 13
   },
   "Load": {
    "rows": 40,
-   "connected": 7,
-   "verified-blocked": 5,
+   "connected": 47,
+   "verified-blocked": 2,
    "part": 1,
-   "none": 37,
+   "none": 0,
    "instances": 50
   },
   "PostLoad": {
    "rows": 23,
-   "connected": 3,
+   "connected": 22,
    "verified-blocked": 0,
    "part": 1,
-   "none": 19,
+   "none": 0,
    "instances": 23
   }
  },
  "total": {
   "rows": 146,
   "instances": 192,
-  "connected": 23,
-  "verified-blocked": 6,
-  "part": 8,
-  "none": 155
+  "connected": 184,
+  "verified-blocked": 2,
+  "part": 2,
+  "none": 4
  },
  "connected": [
+  "OBJVBIOS PreInitLocked _nv060193rm",
+  "OBJBIF PreInitLocked _nv017796rm",
+  "Pmgr PreInitLocked _nv051784rm",
   "OBJMC PreInitUnlocked _nv043631rm",
   "Intr PreInitLocked _nv037777rm",
   "OBJTMR PreInitLocked _nv059666rm",
+  "MemorySystem PreInitUnlocked _nv045897rm",
+  "MemorySystem PreInitLocked _nv045895rm",
+  "KernelMemorySystem PreInitLocked _nv041691rm",
+  "MemoryManager PreInitLocked _nv044123rm",
+  "Nvlink PreInitLocked _nv047702rm",
   "OBJBUS PreInitLocked _nv018656rm",
+  "KernelBus PreInitLocked _nv039599rm",
+  "Graphics PreInitLocked _nv033667rm",
+  "OBJLSFM PreInitLocked _nv043239rm",
+  "OBJACR PreInitLocked _nv016961rm",
+  "Pmu PreInitLocked _nv052516rm",
+  "Lpwr PreInitLocked _nv043154rm",
+  "OBJCIPHER PreInitUnlocked _nv019420rm",
+  "OBJCE PreInitLocked _nv019109rm",
+  "OBJBIF InitLocked _nv017792rm",
+  "KernelBif InitLocked _nv039251rm",
+  "NvDebugDump InitLocked _nv046909rm",
+  "ClockManager InitUnlocked _nv021153rm",
+  "ClockManager InitLocked _nv021152rm",
+  "Pmgr InitLocked _nv051782rm",
   "OBJMC InitUnlocked _nv043629rm",
   "OBJMC InitLocked _nv043628rm",
   "KernelMc InitLocked _nv041564rm",
@@ -64,41 +86,113 @@
   "Intr InitLocked _nv037772rm",
   "OBJTMR InitUnlocked _nv059664rm",
   "OBJTMR InitLocked _nv059663rm",
+  "Therm InitLocked _nv059396rm",
   "OBJHSHUBMANAGER InitLocked _nv035792rm",
+  "Hshub InitLocked _nv035860rm",
+  "MemorySystem InitUnlocked _nv045883rm",
+  "MemorySystem InitLocked _nv045882rm",
+  "KernelMemorySystem InitLocked _nv041688rm",
+  "MemoryManager InitLocked _nv044120rm",
+  "OBJHDACODEC InitLocked _nv034705rm",
+  "OBJGMMU InitLocked _nv029562rm",
+  "KernelGmmu InitLocked _nv040957rm",
   "OBJBUS InitLocked _nv018653rm",
+  "KernelBus InitLocked _nv039595rm",
+  "OBJFBFLCN InitUnlocked _nv027308rm",
+  "OBJFBFLCN InitLocked _nv027306rm",
+  "VirtMemAllocator InitLocked _nv026118rm",
+  "Fan InitLocked _nv027162rm",
+  "GraphicsManager InitLocked _nv034082rm",
+  "MIGManager InitLocked _nv046207rm",
+  "KernelMIGManager InitLocked _nv041881rm",
+  "Graphics InitLocked _nv033663rm",
+  "KernelGraphics InitLocked _nv041066rm",
+  "OBJLSFM InitLocked _nv043236rm",
+  "OBJACR InitLocked _nv016955rm",
+  "Pmu InitLocked _nv051858rm",
+  "KernelPmu InitLocked _nv042134rm",
+  "Perf InitLocked _nv050986rm",
+  "KernelPerf InitLocked _nv042120rm",
+  "OBJBSP InitUnlocked _nv018407rm",
+  "OBJBSP InitLocked _nv018405rm",
+  "OBJCE InitUnlocked _nv019107rm",
+  "KernelCE InitLocked _nv039835rm",
+  "OBJMSENC InitUnlocked _nv046438rm",
+  "OBJMSENC InitLocked _nv046437rm",
+  "OBJSEC2 InitUnlocked _nv055926rm",
+  "KernelFifo InitLocked _nv040424rm",
+  "OBJFIFO InitLocked _nv028307rm",
+  "OBJDPAUX InitLocked _nv026428rm",
+  "OBJUVM InitUnlocked _nv059806rm",
+  "KernelHwpm InitUnlocked _nv041551rm",
+  "OBJHWPM InitUnlocked _nv036573rm",
+  "KernelMemorySystem PreLoad _nv041692rm",
+  "KernelBus PreLoad _nv039600rm",
+  "Lpwr PreLoad _nv043155rm",
+  "GCX PreLoad _nv029252rm",
+  "OBJCE PreLoad _nv019113rm",
+  "OBJBIF Load _nv017793rm",
+  "KernelBif Load _nv039252rm",
+  "ClockManager Load _nv021154rm",
+  "Pmgr Load _nv051783rm",
+  "OBJVOLT Load _nv060810rm",
   "OBJMC Load _nv043630rm",
   "KernelMc Load _nv041565rm",
   "Intr Load _nv037775rm",
   "OBJTMR Load _nv059665rm",
+  "Therm Load _nv059397rm",
+  "Hshub Load _nv035861rm",
+  "KernelMemorySystem Load _nv041689rm",
+  "MemoryManager Load _nv044121rm",
+  "Nvlink Load _nv047699rm",
+  "OBJHDACODEC Load _nv034708rm",
+  "OBJGMMU Load _nv029563rm",
+  "KernelGmmu Load _nv040958rm",
   "OBJBUS Load _nv018654rm",
+  "KernelBus Load _nv039596rm",
+  "OBJLSFM Load _nv043238rm",
+  "OBJFBFLCN Load _nv027311rm",
+  "Lpwr Load _nv043151rm",
+  "Perf Load _nv050987rm",
+  "KernelPerf Load _nv042121rm",
+  "Graphics Load _nv033665rm",
+  "KernelGraphics Load _nv041067rm",
+  "OBJINFOROM Load _nv037346rm",
+  "OBJBSP Load _nv018410rm",
+  "Fan Load _nv027165rm",
+  "KernelCE Load _nv039837rm",
+  "OBJMSENC Load _nv046443rm",
+  "OBJSEC2 Load _nv055933rm",
   "KernelFifo Load _nv040425rm",
+  "OBJFIFO Load _nv028309rm",
   "OBJDPAUX Load _nv026431rm",
+  "OBJHWPM Load _nv036574rm",
+  "OBJBIF PostLoad _nv017795rm",
+  "KernelBif PostLoad _nv039254rm",
+  "MemorySystem PostLoad _nv045894rm",
+  "KernelMemorySystem PostLoad _nv041690rm",
+  "MemoryManager PostLoad _nv044122rm",
+  "Nvlink PostLoad _nv047700rm",
+  "OBJGMMU PostLoad _nv029564rm",
+  "KernelGmmu PostLoad _nv040959rm",
   "OBJBUS PostLoad _nv018655rm",
+  "KernelBus PostLoad _nv039597rm",
+  "Pmu PostLoad _nv051861rm",
+  "OBJFBFLCN PostLoad _nv027312rm",
+  "Lpwr PostLoad _nv043152rm",
+  "GCX PostLoad _nv029251rm",
+  "Perf PostLoad _nv050988rm",
   "VirtMemAllocator PostLoad _nv026119rm",
-  "OBJSEC2 PostLoad _nv055934rm"
+  "GraphicsManager PostLoad _nv034083rm",
+  "OBJINFOROM PostLoad _nv037348rm",
+  "OBJSEC2 PostLoad _nv055934rm",
+  "KernelFifo PostLoad _nv040427rm",
+  "OBJFIFO PostLoad _nv028310rm",
+  "KernelNvlink PreInitLocked _nv042087rm",
+  "KernelNvlink Load _nv042082rm",
+  "KernelNvlink PostLoad _nv042085rm"
  ],
  "verified_blocked": [
-  {
-   "class": "OBJACR",
-   "class_id": "db32a1",
-   "slot": "InitLocked",
-   "pass": "Init",
-   "body": "_nv016955rm",
-   "instances": 1,
-   "first_position": 65,
-   "status": "verified-blocked",
-   "rust": "gpu/acr_load.rs",
-   "oracle": "gpu-acr-load-validation.json",
-   "blocked_by": [
-    "OBJACR ConstructEngine",
-    "OBJACR PreInitLocked",
-    "OBJLSFM ConstructEngine",
-    "OBJLSFM PreInitLocked",
-    "OBJLSFM InitLocked",
-    "MemoryManager InitLocked"
-   ],
-   "inputs": "the region requests OBJLSFM InitLocked registers, the constructor's properties (OBJACR+37f, +385, +388), the placement of the region descriptors in framebuffer memory"
-  },
   {
    "class": "OBJACR",
    "class_id": "db32a1",
@@ -138,134 +232,9 @@
     "KernelBus InitLocked"
    ],
    "inputs": "instance block and surface of Pmu InitLocked, the authenticated image descriptor (boot vector, OS word), BAR2, the Lpwr and GCX children"
-  },
-  {
-   "class": "Graphics",
-   "class_id": "d334df",
-   "slot": "Load",
-   "pass": "Load",
-   "body": "_nv033665rm",
-   "instances": 1,
-   "first_position": 145,
-   "status": "verified-blocked",
-   "rust": "gpu/gr_load_sequence.rs, gr_load.rs, gr_zbc.rs, memsys_zbc.rs",
-   "oracle": "gpu-graphics-load-validation.json",
-   "blocked_by": [
-    "Graphics ConstructEngine",
-    "Graphics PreInitLocked",
-    "Graphics InitLocked",
-    "GraphicsManager InitLocked",
-    "KernelGraphics InitLocked"
-   ],
-   "inputs": "Graphics+15a2/+50/+188c and the GRinfo record (InitLocked and GraphicsManager), the netlist lists, GPU+911 (pre-stage step 5d); the survey run also stops in a MemorySystem callee (_nv045272rm), whose producer is not established"
-  },
-  {
-   "class": "OBJSEC2",
-   "class_id": "28c408",
-   "slot": "Load",
-   "pass": "Load",
-   "body": "_nv055933rm",
-   "instances": 1,
-   "first_position": 162,
-   "status": "verified-blocked",
-   "rust": "gpu/falcon_ls_start.rs",
-   "oracle": "gpu-falcon-ls-start-validation.json",
-   "blocked_by": [
-    "OBJSEC2 ConstructEngine",
-    "OBJSEC2 InitUnlocked",
-    "OBJLSFM InitLocked",
-    "OBJACR Load",
-    "Pmu Load"
-   ],
-   "inputs": "the light-secure registration, the image the HS ACR authenticated, the PMU command transport"
-  },
-  {
-   "class": "OBJFIFO",
-   "class_id": "b02365",
-   "slot": "Load",
-   "pass": "Load",
-   "body": "_nv028309rm",
-   "instances": 1,
-   "first_position": 164,
-   "status": "verified-blocked",
-   "rust": "fifo/load.rs",
-   "oracle": "gpu-fifo-load-validation.json",
-   "blocked_by": [
-    "OBJFIFO ConstructEngine",
-    "OBJFIFO InitLocked",
-    "KernelFifo ConstructEngine",
-    "KernelFifo InitLocked"
-   ],
-   "inputs": "the KernelFifo engine table and PBDMA count, the channel-id managers and runlist owner buffers of OBJFIFO InitLocked, the context-switch timeout of the constructor, the GPU override table GPU+6a38 (pre-stage)"
   }
  ],
  "part": [
-  {
-   "class": "Graphics",
-   "class_id": "d334df",
-   "slot": "PreInitLocked",
-   "pass": "PreInit",
-   "body": "_nv033667rm",
-   "instances": 1,
-   "first_position": 13,
-   "status": "part",
-   "part": "gpu/clock_gating.rs + clock_gating_providers.rs: the callee _nv033505rm"
-  },
-  {
-   "class": "OBJLSFM",
-   "class_id": "9a25e4",
-   "slot": "PreInitLocked",
-   "pass": "PreInit",
-   "body": "_nv043239rm",
-   "instances": 1,
-   "first_position": 14,
-   "status": "part",
-   "part": "gpu/lsfm_mask.rs: the mask at OBJLSFM+198"
-  },
-  {
-   "class": "KernelBus",
-   "class_id": "d2ac57",
-   "slot": "InitLocked",
-   "pass": "Init",
-   "body": "_nv039595rm",
-   "instances": 1,
-   "first_position": 54,
-   "status": "part",
-   "part": "mmu/bar2_setup.rs + mmu/placement.rs: the BAR2 part _nv039592rm"
-  },
-  {
-   "class": "Graphics",
-   "class_id": "d334df",
-   "slot": "InitLocked",
-   "pass": "Init",
-   "body": "_nv033663rm",
-   "instances": 1,
-   "first_position": 62,
-   "status": "part",
-   "part": "gpu/gr_init.rs: geometry, tile map, SM ids, 0x400100"
-  },
-  {
-   "class": "OBJLSFM",
-   "class_id": "9a25e4",
-   "slot": "InitLocked",
-   "pass": "Init",
-   "body": "_nv043236rm",
-   "instances": 1,
-   "first_position": 64,
-   "status": "part",
-   "part": "gpu/wpr_blob.rs, lsf_entry.rs: the region image"
-  },
-  {
-   "class": "Pmu",
-   "class_id": "f3d722",
-   "slot": "InitLocked",
-   "pass": "Init",
-   "body": "_nv051858rm",
-   "instances": 1,
-   "first_position": 66,
-   "status": "part",
-   "part": "gpu/pmu_surface_size.rs, pmu_bar2.rs: surface and instance block"
-  },
   {
    "class": "MemorySystem",
    "class_id": "174e21",
@@ -298,7 +267,7 @@
    "body": "_nv060193rm",
    "instances": 1,
    "first_position": 0,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBIF",
@@ -308,7 +277,7 @@
    "body": "_nv017796rm",
    "instances": 1,
    "first_position": 1,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Pmgr",
@@ -318,7 +287,7 @@
    "body": "_nv051784rm",
    "instances": 1,
    "first_position": 2,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJMC",
@@ -358,7 +327,7 @@
    "body": "_nv045897rm",
    "instances": 1,
    "first_position": 6,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemorySystem",
@@ -368,7 +337,7 @@
    "body": "_nv045895rm",
    "instances": 1,
    "first_position": 7,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelMemorySystem",
@@ -378,7 +347,7 @@
    "body": "_nv041691rm",
    "instances": 1,
    "first_position": 8,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemoryManager",
@@ -388,7 +357,7 @@
    "body": "_nv044123rm",
    "instances": 1,
    "first_position": 9,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Nvlink",
@@ -398,7 +367,7 @@
    "body": "_nv047702rm",
    "instances": 1,
    "first_position": 10,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBUS",
@@ -418,7 +387,7 @@
    "body": "_nv039599rm",
    "instances": 1,
    "first_position": 12,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Graphics",
@@ -428,7 +397,7 @@
    "body": "_nv033667rm",
    "instances": 1,
    "first_position": 13,
-   "status": "part",
+   "status": "connected",
    "part": "gpu/clock_gating.rs + clock_gating_providers.rs: the callee _nv033505rm"
   },
   {
@@ -439,7 +408,7 @@
    "body": "_nv043239rm",
    "instances": 1,
    "first_position": 14,
-   "status": "part",
+   "status": "connected",
    "part": "gpu/lsfm_mask.rs: the mask at OBJLSFM+198"
   },
   {
@@ -450,7 +419,7 @@
    "body": "_nv016961rm",
    "instances": 1,
    "first_position": 15,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJINFOROM",
@@ -470,7 +439,7 @@
    "body": "_nv052516rm",
    "instances": 1,
    "first_position": 17,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Lpwr",
@@ -480,7 +449,7 @@
    "body": "_nv043154rm",
    "instances": 1,
    "first_position": 18,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJCIPHER",
@@ -490,7 +459,7 @@
    "body": "_nv019420rm",
    "instances": 1,
    "first_position": 19,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJCE",
@@ -500,7 +469,7 @@
    "body": "_nv019109rm",
    "instances": 9,
    "first_position": 20,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBIF",
@@ -510,7 +479,7 @@
    "body": "_nv017792rm",
    "instances": 1,
    "first_position": 29,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelBif",
@@ -520,7 +489,7 @@
    "body": "_nv039251rm",
    "instances": 1,
    "first_position": 30,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "NvDebugDump",
@@ -530,7 +499,7 @@
    "body": "_nv046909rm",
    "instances": 1,
    "first_position": 31,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "ClockManager",
@@ -540,7 +509,7 @@
    "body": "_nv021153rm",
    "instances": 1,
    "first_position": 32,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "ClockManager",
@@ -550,7 +519,7 @@
    "body": "_nv021152rm",
    "instances": 1,
    "first_position": 33,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Pmgr",
@@ -560,7 +529,7 @@
    "body": "_nv051782rm",
    "instances": 1,
    "first_position": 34,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJVOLT",
@@ -650,7 +619,7 @@
    "body": "_nv059396rm",
    "instances": 1,
    "first_position": 43,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJHSHUBMANAGER",
@@ -670,7 +639,7 @@
    "body": "_nv035860rm",
    "instances": 1,
    "first_position": 45,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemorySystem",
@@ -680,7 +649,7 @@
    "body": "_nv045883rm",
    "instances": 1,
    "first_position": 46,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemorySystem",
@@ -690,7 +659,7 @@
    "body": "_nv045882rm",
    "instances": 1,
    "first_position": 47,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelMemorySystem",
@@ -700,7 +669,7 @@
    "body": "_nv041688rm",
    "instances": 1,
    "first_position": 48,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemoryManager",
@@ -710,7 +679,7 @@
    "body": "_nv044120rm",
    "instances": 1,
    "first_position": 49,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJHDACODEC",
@@ -720,7 +689,7 @@
    "body": "_nv034705rm",
    "instances": 1,
    "first_position": 50,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJGMMU",
@@ -730,7 +699,7 @@
    "body": "_nv029562rm",
    "instances": 1,
    "first_position": 51,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelGmmu",
@@ -740,7 +709,7 @@
    "body": "_nv040957rm",
    "instances": 1,
    "first_position": 52,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBUS",
@@ -760,7 +729,7 @@
    "body": "_nv039595rm",
    "instances": 1,
    "first_position": 54,
-   "status": "part",
+   "status": "connected",
    "part": "mmu/bar2_setup.rs + mmu/placement.rs: the BAR2 part _nv039592rm"
   },
   {
@@ -771,7 +740,7 @@
    "body": "_nv027308rm",
    "instances": 1,
    "first_position": 55,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJFBFLCN",
@@ -781,7 +750,7 @@
    "body": "_nv027306rm",
    "instances": 1,
    "first_position": 56,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "VirtMemAllocator",
@@ -791,7 +760,7 @@
    "body": "_nv026118rm",
    "instances": 1,
    "first_position": 57,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Fan",
@@ -801,7 +770,7 @@
    "body": "_nv027162rm",
    "instances": 1,
    "first_position": 58,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "GraphicsManager",
@@ -811,7 +780,7 @@
    "body": "_nv034082rm",
    "instances": 1,
    "first_position": 59,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MIGManager",
@@ -821,7 +790,7 @@
    "body": "_nv046207rm",
    "instances": 1,
    "first_position": 60,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelMIGManager",
@@ -831,7 +800,7 @@
    "body": "_nv041881rm",
    "instances": 1,
    "first_position": 61,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Graphics",
@@ -841,7 +810,7 @@
    "body": "_nv033663rm",
    "instances": 1,
    "first_position": 62,
-   "status": "part",
+   "status": "connected",
    "part": "gpu/gr_init.rs: geometry, tile map, SM ids, 0x400100"
   },
   {
@@ -852,7 +821,7 @@
    "body": "_nv041066rm",
    "instances": 1,
    "first_position": 63,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJLSFM",
@@ -862,7 +831,7 @@
    "body": "_nv043236rm",
    "instances": 1,
    "first_position": 64,
-   "status": "part",
+   "status": "connected",
    "part": "gpu/wpr_blob.rs, lsf_entry.rs: the region image"
   },
   {
@@ -873,7 +842,7 @@
    "body": "_nv016955rm",
    "instances": 1,
    "first_position": 65,
-   "status": "verified-blocked",
+   "status": "connected",
    "rust": "gpu/acr_load.rs",
    "oracle": "gpu-acr-load-validation.json",
    "blocked_by": [
@@ -894,7 +863,7 @@
    "body": "_nv051858rm",
    "instances": 1,
    "first_position": 66,
-   "status": "part",
+   "status": "connected",
    "part": "gpu/pmu_surface_size.rs, pmu_bar2.rs: surface and instance block"
   },
   {
@@ -905,7 +874,7 @@
    "body": "_nv042134rm",
    "instances": 1,
    "first_position": 67,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Lpwr",
@@ -935,7 +904,7 @@
    "body": "_nv050986rm",
    "instances": 1,
    "first_position": 70,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelPerf",
@@ -945,7 +914,7 @@
    "body": "_nv042120rm",
    "instances": 1,
    "first_position": 71,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBSP",
@@ -955,7 +924,7 @@
    "body": "_nv018407rm",
    "instances": 1,
    "first_position": 72,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBSP",
@@ -965,7 +934,7 @@
    "body": "_nv018405rm",
    "instances": 1,
    "first_position": 73,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJCE",
@@ -975,7 +944,7 @@
    "body": "_nv019107rm",
    "instances": 9,
    "first_position": 74,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelCE",
@@ -985,7 +954,7 @@
    "body": "_nv039835rm",
    "instances": 9,
    "first_position": 83,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJMSENC",
@@ -995,7 +964,7 @@
    "body": "_nv046438rm",
    "instances": 3,
    "first_position": 92,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJMSENC",
@@ -1005,7 +974,7 @@
    "body": "_nv046437rm",
    "instances": 3,
    "first_position": 93,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJSEC2",
@@ -1015,7 +984,7 @@
    "body": "_nv055926rm",
    "instances": 1,
    "first_position": 98,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelFifo",
@@ -1025,7 +994,7 @@
    "body": "_nv040424rm",
    "instances": 1,
    "first_position": 99,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJFIFO",
@@ -1035,7 +1004,7 @@
    "body": "_nv028307rm",
    "instances": 1,
    "first_position": 100,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJDPAUX",
@@ -1045,7 +1014,7 @@
    "body": "_nv026428rm",
    "instances": 1,
    "first_position": 101,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJUVM",
@@ -1055,7 +1024,7 @@
    "body": "_nv059806rm",
    "instances": 1,
    "first_position": 102,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelHwpm",
@@ -1065,7 +1034,7 @@
    "body": "_nv041551rm",
    "instances": 1,
    "first_position": 103,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJHWPM",
@@ -1075,7 +1044,7 @@
    "body": "_nv036573rm",
    "instances": 1,
    "first_position": 104,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelMemorySystem",
@@ -1085,7 +1054,7 @@
    "body": "_nv041692rm",
    "instances": 1,
    "first_position": 105,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelBus",
@@ -1095,7 +1064,7 @@
    "body": "_nv039600rm",
    "instances": 1,
    "first_position": 106,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Lpwr",
@@ -1105,7 +1074,7 @@
    "body": "_nv043155rm",
    "instances": 1,
    "first_position": 107,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "GCX",
@@ -1115,7 +1084,7 @@
    "body": "_nv029252rm",
    "instances": 1,
    "first_position": 108,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJCE",
@@ -1125,7 +1094,7 @@
    "body": "_nv019113rm",
    "instances": 9,
    "first_position": 109,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBIF",
@@ -1135,7 +1104,7 @@
    "body": "_nv017793rm",
    "instances": 1,
    "first_position": 118,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelBif",
@@ -1145,7 +1114,7 @@
    "body": "_nv039252rm",
    "instances": 1,
    "first_position": 119,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "ClockManager",
@@ -1155,7 +1124,7 @@
    "body": "_nv021154rm",
    "instances": 1,
    "first_position": 120,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Pmgr",
@@ -1165,7 +1134,7 @@
    "body": "_nv051783rm",
    "instances": 1,
    "first_position": 121,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJVOLT",
@@ -1175,7 +1144,7 @@
    "body": "_nv060810rm",
    "instances": 1,
    "first_position": 122,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJMC",
@@ -1225,7 +1194,7 @@
    "body": "_nv059397rm",
    "instances": 1,
    "first_position": 127,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Hshub",
@@ -1235,7 +1204,7 @@
    "body": "_nv035861rm",
    "instances": 1,
    "first_position": 128,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemorySystem",
@@ -1256,7 +1225,7 @@
    "body": "_nv041689rm",
    "instances": 1,
    "first_position": 130,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemoryManager",
@@ -1266,7 +1235,7 @@
    "body": "_nv044121rm",
    "instances": 1,
    "first_position": 131,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Nvlink",
@@ -1276,7 +1245,7 @@
    "body": "_nv047699rm",
    "instances": 1,
    "first_position": 132,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJHDACODEC",
@@ -1286,7 +1255,7 @@
    "body": "_nv034708rm",
    "instances": 1,
    "first_position": 133,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJGMMU",
@@ -1296,7 +1265,7 @@
    "body": "_nv029563rm",
    "instances": 1,
    "first_position": 134,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelGmmu",
@@ -1306,7 +1275,7 @@
    "body": "_nv040958rm",
    "instances": 1,
    "first_position": 135,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBUS",
@@ -1326,7 +1295,7 @@
    "body": "_nv039596rm",
    "instances": 1,
    "first_position": 137,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJLSFM",
@@ -1336,7 +1305,7 @@
    "body": "_nv043238rm",
    "instances": 1,
    "first_position": 138,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJACR",
@@ -1386,7 +1355,7 @@
    "body": "_nv027311rm",
    "instances": 1,
    "first_position": 141,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Lpwr",
@@ -1396,7 +1365,7 @@
    "body": "_nv043151rm",
    "instances": 1,
    "first_position": 142,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Perf",
@@ -1406,7 +1375,7 @@
    "body": "_nv050987rm",
    "instances": 1,
    "first_position": 143,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelPerf",
@@ -1416,7 +1385,7 @@
    "body": "_nv042121rm",
    "instances": 1,
    "first_position": 144,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Graphics",
@@ -1426,7 +1395,7 @@
    "body": "_nv033665rm",
    "instances": 1,
    "first_position": 145,
-   "status": "verified-blocked",
+   "status": "connected",
    "rust": "gpu/gr_load_sequence.rs, gr_load.rs, gr_zbc.rs, memsys_zbc.rs",
    "oracle": "gpu-graphics-load-validation.json",
    "blocked_by": [
@@ -1446,7 +1415,7 @@
    "body": "_nv041067rm",
    "instances": 1,
    "first_position": 146,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJINFOROM",
@@ -1456,7 +1425,7 @@
    "body": "_nv037346rm",
    "instances": 1,
    "first_position": 147,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBSP",
@@ -1466,7 +1435,7 @@
    "body": "_nv018410rm",
    "instances": 1,
    "first_position": 148,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Fan",
@@ -1476,7 +1445,7 @@
    "body": "_nv027165rm",
    "instances": 1,
    "first_position": 149,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelCE",
@@ -1486,7 +1455,7 @@
    "body": "_nv039837rm",
    "instances": 9,
    "first_position": 150,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJMSENC",
@@ -1496,7 +1465,7 @@
    "body": "_nv046443rm",
    "instances": 3,
    "first_position": 159,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJSEC2",
@@ -1506,7 +1475,7 @@
    "body": "_nv055933rm",
    "instances": 1,
    "first_position": 162,
-   "status": "verified-blocked",
+   "status": "connected",
    "rust": "gpu/falcon_ls_start.rs",
    "oracle": "gpu-falcon-ls-start-validation.json",
    "blocked_by": [
@@ -1536,7 +1505,7 @@
    "body": "_nv028309rm",
    "instances": 1,
    "first_position": 164,
-   "status": "verified-blocked",
+   "status": "connected",
    "rust": "fifo/load.rs",
    "oracle": "gpu-fifo-load-validation.json",
    "blocked_by": [
@@ -1565,7 +1534,7 @@
    "body": "_nv036574rm",
    "instances": 1,
    "first_position": 166,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBIF",
@@ -1575,7 +1544,7 @@
    "body": "_nv017795rm",
    "instances": 1,
    "first_position": 167,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelBif",
@@ -1585,7 +1554,7 @@
    "body": "_nv039254rm",
    "instances": 1,
    "first_position": 168,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemorySystem",
@@ -1595,7 +1564,7 @@
    "body": "_nv045894rm",
    "instances": 1,
    "first_position": 169,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelMemorySystem",
@@ -1605,7 +1574,7 @@
    "body": "_nv041690rm",
    "instances": 1,
    "first_position": 170,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "MemoryManager",
@@ -1615,7 +1584,7 @@
    "body": "_nv044122rm",
    "instances": 1,
    "first_position": 171,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Nvlink",
@@ -1625,7 +1594,7 @@
    "body": "_nv047700rm",
    "instances": 1,
    "first_position": 172,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJGMMU",
@@ -1635,7 +1604,7 @@
    "body": "_nv029564rm",
    "instances": 1,
    "first_position": 173,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelGmmu",
@@ -1645,7 +1614,7 @@
    "body": "_nv040959rm",
    "instances": 1,
    "first_position": 174,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJBUS",
@@ -1665,7 +1634,7 @@
    "body": "_nv039597rm",
    "instances": 1,
    "first_position": 176,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Pmu",
@@ -1675,7 +1644,7 @@
    "body": "_nv051861rm",
    "instances": 1,
    "first_position": 177,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJFBFLCN",
@@ -1685,7 +1654,7 @@
    "body": "_nv027312rm",
    "instances": 1,
    "first_position": 178,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Lpwr",
@@ -1695,7 +1664,7 @@
    "body": "_nv043152rm",
    "instances": 1,
    "first_position": 179,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "GCX",
@@ -1705,7 +1674,7 @@
    "body": "_nv029251rm",
    "instances": 1,
    "first_position": 180,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "Perf",
@@ -1715,7 +1684,7 @@
    "body": "_nv050988rm",
    "instances": 1,
    "first_position": 181,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "VirtMemAllocator",
@@ -1735,7 +1704,7 @@
    "body": "_nv034083rm",
    "instances": 1,
    "first_position": 183,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelGraphics",
@@ -1756,7 +1725,7 @@
    "body": "_nv037348rm",
    "instances": 1,
    "first_position": 185,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJSEC2",
@@ -1776,7 +1745,7 @@
    "body": "_nv040427rm",
    "instances": 1,
    "first_position": 187,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "OBJFIFO",
@@ -1786,7 +1755,7 @@
    "body": "_nv028310rm",
    "instances": 1,
    "first_position": 188,
-   "status": "none"
+   "status": "connected"
   },
   {
    "class": "KernelNvlink",
@@ -1796,7 +1765,7 @@
    "body": "_nv042087rm",
    "instances": 1,
    "first_position": null,
-   "status": "none",
+   "status": "connected",
    "note": "no object in the emulated attach; present on a physical V100"
   },
   {
@@ -1807,7 +1776,7 @@
    "body": "_nv042082rm",
    "instances": 1,
    "first_position": null,
-   "status": "none",
+   "status": "connected",
    "note": "no object in the emulated attach; present on a physical V100"
   },
   {
@@ -1818,7 +1787,7 @@
    "body": "_nv042085rm",
    "instances": 1,
    "first_position": null,
-   "status": "none",
+   "status": "connected",
    "note": "no object in the emulated attach; present on a physical V100"
   }
  ],
@@ -1845,80 +1814,10 @@
   "KernelGraphics"
  ],
  "first_missing_in_walk": [
-  "MemorySystem PreInitUnlocked _nv045897rm (position 6)",
-  "MemorySystem PreInitLocked _nv045895rm (position 7)",
-  "KernelMemorySystem PreInitLocked _nv041691rm (position 8)",
-  "MemoryManager PreInitLocked _nv044123rm (position 9)",
-  "KernelBus PreInitLocked _nv039599rm (position 12)",
-  "Graphics PreInitLocked _nv033667rm (position 13)",
-  "OBJLSFM PreInitLocked _nv043239rm (position 14)",
-  "OBJACR PreInitLocked _nv016961rm (position 15)",
-  "Pmu PreInitLocked _nv052516rm (position 17)",
-  "MemorySystem InitUnlocked _nv045883rm (position 46)",
-  "MemorySystem InitLocked _nv045882rm (position 47)",
-  "KernelMemorySystem InitLocked _nv041688rm (position 48)",
-  "MemoryManager InitLocked _nv044120rm (position 49)",
-  "OBJGMMU InitLocked _nv029562rm (position 51)",
-  "KernelGmmu InitLocked _nv040957rm (position 52)",
-  "KernelBus InitLocked _nv039595rm (position 54)",
-  "GraphicsManager InitLocked _nv034082rm (position 59)",
-  "Graphics InitLocked _nv033663rm (position 62)",
-  "KernelGraphics InitLocked _nv041066rm (position 63)",
-  "OBJLSFM InitLocked _nv043236rm (position 64)",
-  "Pmu InitLocked _nv051858rm (position 66)",
-  "OBJSEC2 InitUnlocked _nv055926rm (position 98)",
-  "KernelFifo InitLocked _nv040424rm (position 99)",
-  "OBJFIFO InitLocked _nv028307rm (position 100)",
-  "KernelMemorySystem PreLoad _nv041692rm (position 105)",
-  "KernelBus PreLoad _nv039600rm (position 106)",
   "MemorySystem Load _nv045893rm (position 129)",
-  "KernelMemorySystem Load _nv041689rm (position 130)",
-  "MemoryManager Load _nv044121rm (position 131)",
-  "OBJGMMU Load _nv029563rm (position 134)",
-  "KernelGmmu Load _nv040958rm (position 135)",
-  "KernelBus Load _nv039596rm (position 137)",
-  "OBJLSFM Load _nv043238rm (position 138)",
-  "KernelGraphics Load _nv041067rm (position 146)",
-  "MemorySystem PostLoad _nv045894rm (position 169)",
-  "KernelMemorySystem PostLoad _nv041690rm (position 170)",
-  "MemoryManager PostLoad _nv044122rm (position 171)",
-  "OBJGMMU PostLoad _nv029564rm (position 173)",
-  "KernelGmmu PostLoad _nv040959rm (position 174)",
-  "KernelBus PostLoad _nv039597rm (position 176)",
-  "Pmu PostLoad _nv051861rm (position 177)",
-  "GraphicsManager PostLoad _nv034083rm (position 183)",
-  "KernelGraphics PostLoad _nv041068rm (position 184)",
-  "KernelFifo PostLoad _nv040427rm (position 187)",
-  "OBJFIFO PostLoad _nv028310rm (position 188)"
+  "KernelGraphics PostLoad _nv041068rm (position 184)"
  ],
  "ranking": [
-  {
-   "class": "OBJACR",
-   "slot": "ConstructEngine",
-   "body": "_nv016731rm",
-   "body_bytes": 2277,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "OBJACR InitLocked",
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 88,
-    "bytes": 17151,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 1
-  },
   {
    "class": "OBJLSFM",
    "slot": "ConstructEngine",
@@ -1930,10 +1829,13 @@
    "blocks": [
     "OBJACR InitLocked",
     "OBJACR Load",
+    "OBJLSFM InitLocked",
+    "OBJLSFM Load",
+    "OBJLSFM PreInitLocked",
     "OBJSEC2 Load",
     "Pmu Load"
    ],
-   "blocks_count": 4,
+   "blocks_count": 7,
    "verified_after_in_walk": null,
    "call_tree": {
     "functions": 8,
@@ -1944,336 +1846,7 @@
    },
    "survey": null,
    "transcript": null,
-   "rank": 2
-  },
-  {
-   "class": "OBJSEC2",
-   "slot": "ConstructEngine",
-   "body": "_nv055607rm",
-   "body_bytes": 2054,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "OBJSEC2 PostLoad",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 35,
-    "bytes": 7669,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 3
-  },
-  {
-   "class": "OBJTMR",
-   "slot": "ConstructEngine",
-   "body": "_nv059547rm",
-   "body_bytes": 198,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "OBJTMR InitLocked",
-    "OBJTMR InitUnlocked",
-    "OBJTMR Load",
-    "OBJTMR PreInitLocked"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 12,
-    "bytes": 1383,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 4
-  },
-  {
-   "class": "OBJLSFM",
-   "slot": "PreInitLocked",
-   "body": "_nv043239rm",
-   "body_bytes": 116,
-   "status": "part",
-   "part": "gpu/lsfm_mask.rs: the mask at OBJLSFM+198",
-   "first_position": 14,
-   "blocks": [
-    "OBJACR InitLocked",
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": 22,
-   "call_tree": {
-    "functions": 2,
-    "bytes": 179,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 2,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [
-     "21434",
-     "1373a0"
-    ],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 5
-  },
-  {
-   "class": "OBJACR",
-   "slot": "PreInitLocked",
-   "body": "_nv016961rm",
-   "body_bytes": 145,
-   "status": "none",
-   "part": null,
-   "first_position": 15,
-   "blocks": [
-    "OBJACR InitLocked",
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": 22,
-   "call_tree": {
-    "functions": 275,
-    "bytes": 78898,
-    "registers_read": [
-     "0x0",
-     "0x100cd4",
-     "0x840100"
-    ],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac",
-     "0x100cd4"
-    ],
-    "unresolved_hal_slots": [
-     "0x388",
-     "0x390",
-     "0x3d0",
-     "0x480"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "1f"
-    ],
-    "stopped": null,
-    "reads": 5,
-    "writes": 4,
-    "callee_calls": 4,
-    "body_state_changes": 0,
-    "registers_read": [
-     "100cd4",
-     "10ac08"
-    ],
-    "registers_written": [
-     "100cd4"
-    ]
-   },
-   "transcript": {
-    "first_line": 37713,
-    "last_line": 37722,
-    "segments": [
-     15
-    ],
-    "confidence": [
-     "verified_disassembly"
-    ]
-   },
-   "rank": 6
-  },
-  {
-   "class": "MemoryManager",
-   "slot": "InitLocked",
-   "body": "_nv044120rm",
-   "body_bytes": 2879,
-   "status": "none",
-   "part": null,
-   "first_position": 49,
-   "blocks": [
-    "OBJACR InitLocked",
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 365,
-    "bytes": 119644,
-    "registers_read": [],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac"
-    ],
-    "unresolved_hal_slots": [
-     "0x58",
-     "0x480"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "1f"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 3,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 73938,
-    "last_line": 74913,
-    "segments": [
-     31
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 7
-  },
-  {
-   "class": "OBJLSFM",
-   "slot": "InitLocked",
-   "body": "_nv043236rm",
-   "body_bytes": 1896,
-   "status": "part",
-   "part": "gpu/wpr_blob.rs, lsf_entry.rs: the region image",
-   "first_position": 64,
-   "blocks": [
-    "OBJACR InitLocked",
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": 14,
-   "call_tree": {
-    "functions": 282,
-    "bytes": 90385,
-    "registers_read": [],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac"
-    ],
-    "unresolved_hal_slots": [
-     "0xb0",
-     "0xc0",
-     "0x1c8",
-     "0x1d8",
-     "0x1e0",
-     "0x1f0",
-     "0x210",
-     "0x220",
-     "0x278",
-     "0x280",
-     "0x2f8",
-     "0x3b8"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 13,
-    "writes": 0,
-    "callee_calls": 36,
-    "body_state_changes": 1,
-    "registers_read": [
-     "21644",
-     "10ac08"
-    ],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 8
-  },
-  {
-   "class": "OBJSEC2",
-   "slot": "InitUnlocked",
-   "body": "_nv055926rm",
-   "body_bytes": 512,
-   "status": "none",
-   "part": null,
-   "first_position": 98,
-   "blocks": [
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "OBJSEC2 PostLoad",
-    "Pmu Load"
-   ],
-   "blocks_count": 4,
-   "verified_after_in_walk": 13,
-   "call_tree": {
-    "functions": 264,
-    "bytes": 76733,
-    "registers_read": [
-     "0x8712c"
-    ],
-    "registers_written": [
-     "0xf0ac",
-     "0xf0c8",
-     "0x8f0ac",
-     "0x8f0c8"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 5,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 138782,
-    "last_line": 138793,
-    "segments": [
-     43
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 9
+   "rank": 1
   },
   {
    "class": "Pmu",
@@ -2286,807 +1859,17 @@
    "blocks": [
     "OBJACR Load",
     "OBJSEC2 Load",
-    "Pmu Load"
+    "Pmu InitLocked",
+    "Pmu Load",
+    "Pmu PostLoad",
+    "Pmu PreInitLocked"
    ],
-   "blocks_count": 3,
+   "blocks_count": 6,
    "verified_after_in_walk": null,
    "call_tree": null,
    "survey": null,
    "transcript": null,
-   "rank": 10
-  },
-  {
-   "class": "KernelBus",
-   "slot": "InitLocked",
-   "body": "_nv039595rm",
-   "body_bytes": 695,
-   "status": "part",
-   "part": "mmu/bar2_setup.rs + mmu/placement.rs: the BAR2 part _nv039592rm",
-   "first_position": 54,
-   "blocks": [
-    "OBJACR Load",
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 3,
-   "verified_after_in_walk": 14,
-   "call_tree": {
-    "functions": 459,
-    "bytes": 148559,
-    "registers_read": [
-     "0x0",
-     "0x1700",
-     "0x1710",
-     "0x1714",
-     "0xf020",
-     "0x8f020",
-     "0x700000"
-    ],
-    "registers_written": [
-     "0x1700",
-     "0x1714",
-     "0xf020",
-     "0xf058",
-     "0xf0ac",
-     "0x8f020",
-     "0x8f058",
-     "0x8f0ac"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x1014e859 _nv039592rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 74914,
-    "last_line": 138650,
-    "segments": [
-     32,
-     33,
-     34,
-     35,
-     36,
-     37,
-     38,
-     39,
-     40
-    ],
-    "confidence": [
-     "inferred_register_meaning",
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 11
-  },
-  {
-   "class": "KernelFifo",
-   "slot": "ConstructEngine",
-   "body": "_nv040243rm",
-   "body_bytes": 457,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "KernelFifo Load",
-    "OBJFIFO Load"
-   ],
-   "blocks_count": 2,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 5,
-    "bytes": 910,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 12
-  },
-  {
-   "class": "Pmu",
-   "slot": "InitLocked",
-   "body": "_nv051858rm",
-   "body_bytes": 2121,
-   "status": "part",
-   "part": "gpu/pmu_surface_size.rs, pmu_bar2.rs: surface and instance block",
-   "first_position": 66,
-   "blocks": [
-    "OBJSEC2 Load",
-    "Pmu Load"
-   ],
-   "blocks_count": 2,
-   "verified_after_in_walk": 13,
-   "call_tree": null,
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x1004b474 _nv034563rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 13
-  },
-  {
-   "class": "KernelFifo",
-   "slot": "InitLocked",
-   "body": "_nv040424rm",
-   "body_bytes": 413,
-   "status": "none",
-   "part": null,
-   "first_position": 99,
-   "blocks": [
-    "KernelFifo Load",
-    "OBJFIFO Load"
-   ],
-   "blocks_count": 2,
-   "verified_after_in_walk": 13,
-   "call_tree": {
-    "functions": 74,
-    "bytes": 15245,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 1,
-    "writes": 0,
-    "callee_calls": 6,
-    "body_state_changes": 0,
-    "registers_read": [
-     "2008"
-    ],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 138782,
-    "last_line": 138793,
-    "segments": [
-     43
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 14
-  },
-  {
-   "class": "Graphics",
-   "slot": "ConstructEngine",
-   "body": "_nv031719rm",
-   "body_bytes": 2181,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "Graphics Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 114,
-    "bytes": 55606,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x70",
-     "0x108"
-    ]
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 15
-  },
-  {
-   "class": "OBJFIFO",
-   "slot": "ConstructEngine",
-   "body": "_nv027761rm",
-   "body_bytes": 905,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [
-    "OBJFIFO Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 23,
-    "bytes": 5324,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 16
-  },
-  {
-   "class": "Graphics",
-   "slot": "PreInitLocked",
-   "body": "_nv033667rm",
-   "body_bytes": 717,
-   "status": "part",
-   "part": "gpu/clock_gating.rs + clock_gating_providers.rs: the callee _nv033505rm",
-   "first_position": 13,
-   "blocks": [
-    "Graphics Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 22,
-   "call_tree": {
-    "functions": 81,
-    "bytes": 16211,
-    "registers_read": [
-     "0x200"
-    ],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x108"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 2,
-    "writes": 31,
-    "callee_calls": 9,
-    "body_state_changes": 1,
-    "registers_read": [
-     "200"
-    ],
-    "registers_written": [
-     "13c820",
-     "13c920",
-     "13cbe0",
-     "13dc04",
-     "4041f0",
-     "4041f4",
-     "405860",
-     "405864",
-     "40590c",
-     "405910",
-     "405bf0",
-     "405bf4",
-     "406000",
-     "406004",
-     "407000",
-     "407004",
-     "4078c0",
-     "4078c4",
-     "408040",
-     "408044",
-     "408810",
-     "408814",
-     "4089a8",
-     "4089ac",
-     "408a24",
-     "408a80",
-     "408a84",
-     "40917c",
-     "409890",
-     "409894",
-     "4098b0"
-    ]
-   },
-   "transcript": {
-    "first_line": 37610,
-    "last_line": 37712,
-    "segments": [
-     14
-    ],
-    "confidence": [
-     "verified_disassembly"
-    ]
-   },
-   "rank": 17
-  },
-  {
-   "class": "Pmu",
-   "slot": "PreInitLocked",
-   "body": "_nv052516rm",
-   "body_bytes": 123,
-   "status": "none",
-   "part": null,
-   "first_position": 17,
-   "blocks": [
-    "Pmu Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 22,
-   "call_tree": null,
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 18
-  },
-  {
-   "class": "GraphicsManager",
-   "slot": "InitLocked",
-   "body": "_nv034082rm",
-   "body_bytes": 1632,
-   "status": "none",
-   "part": null,
-   "first_position": 59,
-   "blocks": [
-    "Graphics Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 14,
-   "call_tree": {
-    "functions": 28,
-    "bytes": 8869,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 26,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 19
-  },
-  {
-   "class": "Graphics",
-   "slot": "InitLocked",
-   "body": "_nv033663rm",
-   "body_bytes": 869,
-   "status": "part",
-   "part": "gpu/gr_init.rs: geometry, tile map, SM ids, 0x400100",
-   "first_position": 62,
-   "blocks": [
-    "Graphics Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 14,
-   "call_tree": {
-    "functions": 224,
-    "bytes": 85198,
-    "registers_read": [
-     "0x200",
-     "0xf004",
-     "0xf00c",
-     "0xf018",
-     "0x8f004",
-     "0x8f00c",
-     "0x8f018"
-    ],
-    "registers_written": [
-     "0xf000",
-     "0xf004",
-     "0xf008",
-     "0xf010",
-     "0xf014",
-     "0xf01c",
-     "0x8f000",
-     "0x8f004",
-     "0x8f008",
-     "0x8f010",
-     "0x8f014",
-     "0x8f01c"
-    ],
-    "unresolved_hal_slots": [
-     "0x18",
-     "0x20",
-     "0x90",
-     "0x98",
-     "0x108"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "register 0x1070 has no transcript value",
-    "reads": 1,
-    "writes": 1,
-    "callee_calls": 3,
-    "body_state_changes": 2,
-    "registers_read": [
-     "200"
-    ],
-    "registers_written": [
-     "400100"
-    ]
-   },
-   "transcript": null,
-   "rank": 20
-  },
-  {
-   "class": "KernelGraphics",
-   "slot": "InitLocked",
-   "body": "_nv041066rm",
-   "body_bytes": 386,
-   "status": "none",
-   "part": null,
-   "first_position": 63,
-   "blocks": [
-    "Graphics Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 14,
-   "call_tree": {
-    "functions": 15,
-    "bytes": 5301,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 1,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 21
-  },
-  {
-   "class": "OBJFIFO",
-   "slot": "InitLocked",
-   "body": "_nv028307rm",
-   "body_bytes": 577,
-   "status": "none",
-   "part": null,
-   "first_position": 100,
-   "blocks": [
-    "OBJFIFO Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 13,
-   "call_tree": {
-    "functions": 75,
-    "bytes": 12347,
-    "registers_read": [
-     "0x2008"
-    ],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x90",
-     "0x98"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x105112c0 _nv040234rm",
-    "reads": 1,
-    "writes": 2,
-    "callee_calls": 2,
-    "body_state_changes": 0,
-    "registers_read": [
-     "9140"
-    ],
-    "registers_written": [
-     "9100",
-     "9140"
-    ]
-   },
-   "transcript": {
-    "first_line": 138782,
-    "last_line": 138793,
-    "segments": [
-     43
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 22
-  },
-  {
-   "class": "Pmu",
-   "slot": "PostLoad",
-   "body": "_nv051861rm",
-   "body_bytes": 417,
-   "status": "none",
-   "part": null,
-   "first_position": 177,
-   "blocks": [
-    "Pmu Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 1,
-   "call_tree": null,
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 23
-  },
-  {
-   "class": "KernelFifo",
-   "slot": "PostLoad",
-   "body": "_nv040427rm",
-   "body_bytes": 747,
-   "status": "none",
-   "part": null,
-   "first_position": 187,
-   "blocks": [
-    "KernelFifo Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 0,
-   "call_tree": {
-    "functions": 560,
-    "bytes": 171190,
-    "registers_read": [
-     "0x0",
-     "0xf004",
-     "0xf00c",
-     "0xf018",
-     "0xf028",
-     "0xf03c",
-     "0x8f004",
-     "0x8f00c",
-     "0x8f018",
-     "0x8f028",
-     "0x8f03c"
-    ],
-    "registers_written": [
-     "0x2254",
-     "0x2634",
-     "0xf000",
-     "0xf004",
-     "0xf008",
-     "0xf010",
-     "0xf014",
-     "0xf01c",
-     "0xf028",
-     "0xf03c",
-     "0xf0ac",
-     "0xf0c8",
-     "0x8f000",
-     "0x8f004",
-     "0x8f008",
-     "0x8f010",
-     "0x8f014",
-     "0x8f01c",
-     "0x8f028",
-     "0x8f03c",
-     "0x8f0ac",
-     "0x8f0c8",
-     "0x810090"
-    ],
-    "unresolved_hal_slots": [
-     "0x18",
-     "0x20",
-     "0x28",
-     "0x48",
-     "0x58",
-     "0x78",
-     "0x80",
-     "0x90",
-     "0x98",
-     "0xa8",
-     "0xb0",
-     "0xb8",
-     "0xc0",
-     "0xd0",
-     "0xd8",
-     "0xe0",
-     "0xf0",
-     "0xf8",
-     "0x2f0",
-     "0x2f8",
-     "0x300",
-     "0x308",
-     "0x318",
-     "0x320",
-     "0x330",
-     "0x338",
-     "0x348",
-     "0x358",
-     "0x360",
-     "0x388",
-     "0x390",
-     "0x398",
-     "0x3a8",
-     "0x3b0",
-     "0x3b8",
-     "0x3c0",
-     "0x3d0",
-     "0x3e0",
-     "0x3e8",
-     "0x400",
-     "0x408",
-     "0x410",
-     "0x428",
-     "0x430",
-     "0x438",
-     "0x448",
-     "0x450",
-     "0x458",
-     "0x460",
-     "0x478",
-     "0x480",
-     "0x488",
-     "0x4a0",
-     "0x4c0",
-     "0x4c8",
-     "0x4d0",
-     "0x4e0",
-     "0x4f0",
-     "0x4f8",
-     "0x500",
-     "0x510",
-     "0x520",
-     "0x530",
-     "0x540",
-     "0x548",
-     "0x550",
-     "0x570",
-     "0x578",
-     "0x590",
-     "0x598",
-     "0x5a0",
-     "0x5b0",
-     "0x5c0",
-     "0x5c8",
-     "0x5d0",
-     "0x5d8",
-     "0x5e0",
-     "0x5e8",
-     "0x5f0",
-     "0x5f8",
-     "0x600",
-     "0x610",
-     "0x618",
-     "0x630",
-     "0x638",
-     "0x640",
-     "0x650",
-     "0x660",
-     "0x680"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x105112c0 _nv040234rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 167098,
-    "last_line": 167361,
-    "segments": [
-     76
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 24
-  },
-  {
-   "class": "OBJFIFO",
-   "slot": "PostLoad",
-   "body": "_nv028310rm",
-   "body_bytes": 436,
-   "status": "none",
-   "part": null,
-   "first_position": 188,
-   "blocks": [
-    "OBJFIFO Load"
-   ],
-   "blocks_count": 1,
-   "verified_after_in_walk": 0,
-   "call_tree": {
-    "functions": 110,
-    "bytes": 20113,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "51"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 3,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 167098,
-    "last_line": 167361,
-    "segments": [
-     76
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 25
-  },
-  {
-   "class": "GraphicsManager",
-   "slot": "ConstructEngine",
-   "body": "_nv033946rm",
-   "body_bytes": 579,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 4,
-    "bytes": 722,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 26
+   "rank": 2
   },
   {
    "class": "KernelBus",
@@ -3096,8 +1879,14 @@
    "status": "constructor without a Rust body",
    "part": null,
    "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
+   "blocks": [
+    "KernelBus InitLocked",
+    "KernelBus Load",
+    "KernelBus PostLoad",
+    "KernelBus PreInitLocked",
+    "KernelBus PreLoad"
+   ],
+   "blocks_count": 5,
    "verified_after_in_walk": null,
    "call_tree": {
     "functions": 15,
@@ -3108,51 +1897,7 @@
    },
    "survey": null,
    "transcript": null,
-   "rank": 27
-  },
-  {
-   "class": "KernelGmmu",
-   "slot": "ConstructEngine",
-   "body": "_nv040666rm",
-   "body_bytes": 1304,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 15,
-    "bytes": 4756,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 28
-  },
-  {
-   "class": "KernelGraphics",
-   "slot": "ConstructEngine",
-   "body": "_nv041005rm",
-   "body_bytes": 922,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 9,
-    "bytes": 1718,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 29
+   "rank": 3
   },
   {
    "class": "KernelMemorySystem",
@@ -3162,8 +1907,14 @@
    "status": "constructor without a Rust body",
    "part": null,
    "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
+   "blocks": [
+    "KernelMemorySystem InitLocked",
+    "KernelMemorySystem Load",
+    "KernelMemorySystem PostLoad",
+    "KernelMemorySystem PreInitLocked",
+    "KernelMemorySystem PreLoad"
+   ],
+   "blocks_count": 5,
    "verified_after_in_walk": null,
    "call_tree": {
     "functions": 312,
@@ -3188,29 +1939,7 @@
    },
    "survey": null,
    "transcript": null,
-   "rank": 30
-  },
-  {
-   "class": "MemoryManager",
-   "slot": "ConstructEngine",
-   "body": "_nv043850rm",
-   "body_bytes": 426,
-   "status": "constructor without a Rust body",
-   "part": null,
-   "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": null,
-   "call_tree": {
-    "functions": 11,
-    "bytes": 1904,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": null,
-   "transcript": null,
-   "rank": 31
+   "rank": 4
   },
   {
    "class": "MemorySystem",
@@ -3220,8 +1949,14 @@
    "status": "constructor without a Rust body",
    "part": null,
    "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
+   "blocks": [
+    "MemorySystem InitLocked",
+    "MemorySystem InitUnlocked",
+    "MemorySystem PostLoad",
+    "MemorySystem PreInitLocked",
+    "MemorySystem PreInitUnlocked"
+   ],
+   "blocks_count": 5,
    "verified_after_in_walk": null,
    "call_tree": {
     "functions": 25,
@@ -3234,647 +1969,63 @@
    },
    "survey": null,
    "transcript": null,
-   "rank": 32
+   "rank": 5
   },
   {
-   "class": "OBJGMMU",
+   "class": "OBJACR",
    "slot": "ConstructEngine",
-   "body": "_nv029403rm",
-   "body_bytes": 162,
+   "body": "_nv016731rm",
+   "body_bytes": 2277,
    "status": "constructor without a Rust body",
    "part": null,
    "first_position": null,
-   "blocks": [],
-   "blocks_count": 0,
+   "blocks": [
+    "OBJACR InitLocked",
+    "OBJACR Load",
+    "OBJACR PreInitLocked",
+    "OBJSEC2 Load",
+    "Pmu Load"
+   ],
+   "blocks_count": 5,
    "verified_after_in_walk": null,
    "call_tree": {
-    "functions": 4,
-    "bytes": 458,
+    "functions": 88,
+    "bytes": 17151,
     "registers_read": [],
     "registers_written": [],
     "unresolved_hal_slots": []
    },
    "survey": null,
    "transcript": null,
-   "rank": 33
+   "rank": 6
   },
   {
-   "class": "MemorySystem",
-   "slot": "PreInitUnlocked",
-   "body": "_nv045897rm",
-   "body_bytes": 1897,
-   "status": "none",
+   "class": "OBJSEC2",
+   "slot": "ConstructEngine",
+   "body": "_nv055607rm",
+   "body_bytes": 2054,
+   "status": "constructor without a Rust body",
    "part": null,
-   "first_position": 6,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 23,
+   "first_position": null,
+   "blocks": [
+    "OBJACR Load",
+    "OBJSEC2 InitUnlocked",
+    "OBJSEC2 Load",
+    "OBJSEC2 PostLoad",
+    "Pmu Load"
+   ],
+   "blocks_count": 5,
+   "verified_after_in_walk": null,
    "call_tree": {
-    "functions": 15,
-    "bytes": 5780,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x90",
-     "0x98"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 3,
-    "writes": 0,
-    "callee_calls": 45,
-    "body_state_changes": 4,
-    "registers_read": [
-     "21c14",
-     "2243c",
-     "1373a0"
-    ],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 37526,
-    "last_line": 37590,
-    "segments": [
-     11
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 34
-  },
-  {
-   "class": "MemorySystem",
-   "slot": "PreInitLocked",
-   "body": "_nv045895rm",
-   "body_bytes": 850,
-   "status": "none",
-   "part": null,
-   "first_position": 7,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 23,
-   "call_tree": {
-    "functions": 77,
-    "bytes": 26559,
-    "registers_read": [
-     "0x100800",
-     "0x100b14",
-     "0x100b18",
-     "0x12006c",
-     "0x120074"
-    ],
-    "registers_written": [
-     "0x100800"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 59,
-    "writes": 0,
-    "callee_calls": 18,
-    "body_state_changes": 3,
-    "registers_read": [
-     "21228",
-     "2167c",
-     "21c00",
-     "21c14",
-     "21c18",
-     "2243c",
-     "100b14",
-     "100b18",
-     "100ce0",
-     "118fb0",
-     "12006c",
-     "120074",
-     "1373a0",
-     "17e000",
-     "17e27c",
-     "17e3f4",
-     "409660",
-     "9a016c",
-     "9a0470",
-     "9a050c",
-     "9a0590"
-    ],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 37526,
-    "last_line": 37590,
-    "segments": [
-     11
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 35
-  },
-  {
-   "class": "KernelMemorySystem",
-   "slot": "PreInitLocked",
-   "body": "_nv041691rm",
-   "body_bytes": 210,
-   "status": "none",
-   "part": null,
-   "first_position": 8,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 23,
-   "call_tree": {
-    "functions": 3,
-    "bytes": 486,
+    "functions": 35,
+    "bytes": 7669,
     "registers_read": [],
     "registers_written": [],
     "unresolved_hal_slots": []
    },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 46,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 1,
-    "registers_read": [
-     "21c00",
-     "21c14",
-     "2243c",
-     "12006c",
-     "120074",
-     "1373a0",
-     "14058c",
-     "17e000",
-     "17e27c",
-     "17e480",
-     "9a016c"
-    ],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 37526,
-    "last_line": 37590,
-    "segments": [
-     11
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 36
-  },
-  {
-   "class": "MemoryManager",
-   "slot": "PreInitLocked",
-   "body": "_nv044123rm",
-   "body_bytes": 226,
-   "status": "none",
-   "part": null,
-   "first_position": 9,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 23,
-   "call_tree": {
-    "functions": 25,
-    "bytes": 6847,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x6d0"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x104cc78e _nv044123rm",
-    "reads": 7,
-    "writes": 2,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [
-     "2008",
-     "100a0c",
-     "100e34",
-     "100e48",
-     "104028"
-    ],
-    "registers_written": [
-     "100e34",
-     "100e48"
-    ]
-   },
+   "survey": null,
    "transcript": null,
-   "rank": 37
-  },
-  {
-   "class": "KernelBus",
-   "slot": "PreInitLocked",
-   "body": "_nv039599rm",
-   "body_bytes": 167,
-   "status": "none",
-   "part": null,
-   "first_position": 12,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 22,
-   "call_tree": {
-    "functions": 22,
-    "bytes": 5817,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 4,
-    "writes": 0,
-    "callee_calls": 4,
-    "body_state_changes": 0,
-    "registers_read": [
-     "1708",
-     "8860c",
-     "88610",
-     "10100c"
-    ],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 37604,
-    "last_line": 37609,
-    "segments": [
-     13
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 38
-  },
-  {
-   "class": "MemorySystem",
-   "slot": "InitUnlocked",
-   "body": "_nv045883rm",
-   "body_bytes": 2797,
-   "status": "none",
-   "part": null,
-   "first_position": 46,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 69,
-    "bytes": 25677,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 3,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 73826,
-    "last_line": 73937,
-    "segments": [
-     30
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 39
-  },
-  {
-   "class": "MemorySystem",
-   "slot": "InitLocked",
-   "body": "_nv045882rm",
-   "body_bytes": 714,
-   "status": "none",
-   "part": null,
-   "first_position": 47,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 246,
-    "bytes": 59691,
-    "registers_read": [
-     "0x200",
-     "0x22438",
-     "0x22450",
-     "0x22458",
-     "0x2245c",
-     "0x100c80",
-     "0x12006c",
-     "0x9a038c"
-    ],
-    "registers_written": [
-     "0x200",
-     "0x100c80"
-    ],
-    "unresolved_hal_slots": [
-     "0x48"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Unhandled CPU exception (UC_ERR_EXCEPTION) at 0x1048ea7d _nv044284rm",
-    "reads": 4,
-    "writes": 3,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [
-     "200",
-     "100c80",
-     "12006c",
-     "17e2b0"
-    ],
-    "registers_written": [
-     "200",
-     "100c80",
-     "17e2b0"
-    ]
-   },
-   "transcript": {
-    "first_line": 73826,
-    "last_line": 73937,
-    "segments": [
-     30
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 40
-  },
-  {
-   "class": "KernelMemorySystem",
-   "slot": "InitLocked",
-   "body": "_nv041688rm",
-   "body_bytes": 565,
-   "status": "none",
-   "part": null,
-   "first_position": 48,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 321,
-    "bytes": 103470,
-    "registers_read": [
-     "0x100c10"
-    ],
-    "registers_written": [
-     "0x26f0",
-     "0xf0ac",
-     "0x8f0ac",
-     "0x100c10"
-    ],
-    "unresolved_hal_slots": [
-     "0x278",
-     "0x280",
-     "0x2f8",
-     "0x348",
-     "0x398",
-     "0x3b8"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "1f"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 3,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 41
-  },
-  {
-   "class": "OBJGMMU",
-   "slot": "InitLocked",
-   "body": "_nv029562rm",
-   "body_bytes": 933,
-   "status": "none",
-   "part": null,
-   "first_position": 51,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 346,
-    "bytes": 107208,
-    "registers_read": [
-     "0x100a2c"
-    ],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac",
-     "0x100a2c"
-    ],
-    "unresolved_hal_slots": [
-     "0x178",
-     "0x480"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "1f"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 7,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 42
-  },
-  {
-   "class": "KernelGmmu",
-   "slot": "InitLocked",
-   "body": "_nv040957rm",
-   "body_bytes": 464,
-   "status": "none",
-   "part": null,
-   "first_position": 52,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 15,
-   "call_tree": {
-    "functions": 299,
-    "bytes": 91826,
-    "registers_read": [
-     "0x100e34"
-    ],
-    "registers_written": [
-     "0x100e34"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "1f"
-    ],
-    "stopped": null,
-    "reads": 6,
-    "writes": 3,
-    "callee_calls": 5,
-    "body_state_changes": 1,
-    "registers_read": [
-     "100e34",
-     "100e48"
-    ],
-    "registers_written": [
-     "100e34",
-     "100e48"
-    ]
-   },
-   "transcript": {
-    "first_line": 107705,
-    "last_line": 107713,
-    "segments": [
-     34
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 43
-  },
-  {
-   "class": "KernelMemorySystem",
-   "slot": "PreLoad",
-   "body": "_nv041692rm",
-   "body_bytes": 98,
-   "status": "none",
-   "part": null,
-   "first_position": 105,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 13,
-   "call_tree": {
-    "functions": 4,
-    "bytes": 291,
-    "registers_read": [
-     "0x100c10"
-    ],
-    "registers_written": [
-     "0x100c10"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 1,
-    "writes": 1,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [
-     "100c10"
-    ],
-    "registers_written": [
-     "100c10"
-    ]
-   },
-   "transcript": {
-    "first_line": 138803,
-    "last_line": 138824,
-    "segments": [
-     45
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 44
-  },
-  {
-   "class": "KernelBus",
-   "slot": "PreLoad",
-   "body": "_nv039600rm",
-   "body_bytes": 219,
-   "status": "none",
-   "part": null,
-   "first_position": 106,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 13,
-   "call_tree": {
-    "functions": 80,
-    "bytes": 24284,
-    "registers_read": [
-     "0x1700"
-    ],
-    "registers_written": [
-     "0x1700"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 138803,
-    "last_line": 138824,
-    "segments": [
-     45
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 45
+   "rank": 7
   },
   {
    "class": "MemorySystem",
@@ -3884,9 +2035,15 @@
    "status": "part",
    "part": "gpu/nvdec_hs_run.rs + nvdec_hs_inputs.rs: the NVDEC HS step _nv045171rm",
    "first_position": 129,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 9,
+   "blocks": [
+    "MemorySystem InitLocked",
+    "MemorySystem InitUnlocked",
+    "MemorySystem PostLoad",
+    "MemorySystem PreInitLocked",
+    "MemorySystem PreInitUnlocked"
+   ],
+   "blocks_count": 5,
+   "verified_after_in_walk": 26,
    "call_tree": {
     "functions": 376,
     "bytes": 106090,
@@ -3961,683 +2118,245 @@
      "matched_pseudocode"
     ]
    },
-   "rank": 46
+   "rank": 8
   },
   {
-   "class": "KernelMemorySystem",
-   "slot": "Load",
-   "body": "_nv041689rm",
-   "body_bytes": 115,
-   "status": "none",
+   "class": "KernelFifo",
+   "slot": "ConstructEngine",
+   "body": "_nv040243rm",
+   "body_bytes": 457,
+   "status": "constructor without a Rust body",
    "part": null,
-   "first_position": 130,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 9,
-   "call_tree": {
-    "functions": 209,
-    "bytes": 66557,
-    "registers_read": [],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 47
-  },
-  {
-   "class": "MemoryManager",
-   "slot": "Load",
-   "body": "_nv044121rm",
-   "body_bytes": 75,
-   "status": "none",
-   "part": null,
-   "first_position": 131,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 9,
-   "call_tree": {
-    "functions": 7,
-    "bytes": 1553,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 48
-  },
-  {
-   "class": "OBJGMMU",
-   "slot": "Load",
-   "body": "_nv029563rm",
-   "body_bytes": 363,
-   "status": "none",
-   "part": null,
-   "first_position": 134,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 9,
-   "call_tree": {
-    "functions": 383,
-    "bytes": 114446,
-    "registers_read": [
-     "0x0",
-     "0x100a2c"
-    ],
-    "registers_written": [
-     "0xf0ac",
-     "0x8f0ac",
-     "0x100a2c"
-    ],
-    "unresolved_hal_slots": [
-     "0x178",
-     "0x480"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 1,
-    "writes": 1,
-    "callee_calls": 8,
-    "body_state_changes": 0,
-    "registers_read": [
-     "100a2c"
-    ],
-    "registers_written": [
-     "100a2c"
-    ]
-   },
-   "transcript": null,
-   "rank": 49
-  },
-  {
-   "class": "KernelGmmu",
-   "slot": "Load",
-   "body": "_nv040958rm",
-   "body_bytes": 162,
-   "status": "none",
-   "part": null,
-   "first_position": 135,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 9,
-   "call_tree": {
-    "functions": 447,
-    "bytes": 136199,
-    "registers_read": [
-     "0xf004",
-     "0xf00c",
-     "0xf018",
-     "0x8f004",
-     "0x8f00c",
-     "0x8f018",
-     "0x100a18",
-     "0x100a20",
-     "0x100a2c",
-     "0x100a34",
-     "0x100c80",
-     "0x100e34",
-     "0x100e4c",
-     "0x100e50",
-     "0x100e54",
-     "0x100e58",
-     "0x100e5c",
-     "0x100e60"
-    ],
-    "registers_written": [
-     "0xf000",
-     "0xf004",
-     "0xf008",
-     "0xf010",
-     "0xf014",
-     "0xf01c",
-     "0x8f000",
-     "0x8f004",
-     "0x8f008",
-     "0x8f010",
-     "0x8f014",
-     "0x8f01c",
-     "0x100a2c",
-     "0x100a34",
-     "0x100a38",
-     "0x100cb8",
-     "0x100cbc",
-     "0x100cec",
-     "0x100e34",
-     "0x100e60"
-    ],
-    "unresolved_hal_slots": [
-     "0x18",
-     "0x20",
-     "0x28",
-     "0x48",
-     "0x58",
-     "0x78",
-     "0x80",
-     "0x90",
-     "0x98",
-     "0xa8",
-     "0xb0",
-     "0xb8",
-     "0xc0",
-     "0xd0",
-     "0xd8",
-     "0xe0",
-     "0xf0",
-     "0xf8",
-     "0x108",
-     "0x478",
-     "0x480",
-     "0x488",
-     "0x4a0",
-     "0x4c0",
-     "0x4c8",
-     "0x4d0",
-     "0x4e0",
-     "0x4f0",
-     "0x4f8",
-     "0x500",
-     "0x510",
-     "0x520",
-     "0x530",
-     "0x540",
-     "0x548",
-     "0x550",
-     "0x570",
-     "0x578",
-     "0x590",
-     "0x598",
-     "0x5a0",
-     "0x5b0",
-     "0x5c0",
-     "0x5c8",
-     "0x5d0",
-     "0x5d8",
-     "0x5e0",
-     "0x5e8",
-     "0x5f0",
-     "0x5f8",
-     "0x600",
-     "0x610",
-     "0x618",
-     "0x630",
-     "0x638",
-     "0x640",
-     "0x650",
-     "0x660",
-     "0x680",
-     "0xe58"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x105c1ac0 _nv043720rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 140553,
-    "last_line": 140572,
-    "segments": [
-     55
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 50
-  },
-  {
-   "class": "KernelBus",
-   "slot": "Load",
-   "body": "_nv039596rm",
-   "body_bytes": 405,
-   "status": "none",
-   "part": null,
-   "first_position": 137,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 8,
-   "call_tree": {
-    "functions": 85,
-    "bytes": 24702,
-    "registers_read": [
-     "0x1710"
-    ],
-    "registers_written": [
-     "0x1704"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 140591,
-    "last_line": 140620,
-    "segments": [
-     57
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 51
-  },
-  {
-   "class": "OBJLSFM",
-   "slot": "Load",
-   "body": "_nv043238rm",
-   "body_bytes": 501,
-   "status": "none",
-   "part": null,
-   "first_position": 138,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 8,
-   "call_tree": {
-    "functions": 2,
-    "bytes": 576,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 140591,
-    "last_line": 140620,
-    "segments": [
-     57
-    ],
-    "confidence": [
-     "inferred_register_meaning"
-    ]
-   },
-   "rank": 52
-  },
-  {
-   "class": "KernelGraphics",
-   "slot": "Load",
-   "body": "_nv041067rm",
-   "body_bytes": 187,
-   "status": "none",
-   "part": null,
-   "first_position": 146,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 5,
-   "call_tree": {
-    "functions": 104,
-    "bytes": 33677,
-    "registers_read": [
-     "0x409044"
-    ],
-    "registers_written": [
-     "0x409044"
-    ],
-    "unresolved_hal_slots": [
-     "0x480"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 3,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": {
-    "first_line": 156714,
-    "last_line": 158348,
-    "segments": [
-     66
-    ],
-    "confidence": [
-     "matched_pseudocode"
-    ]
-   },
-   "rank": 53
-  },
-  {
-   "class": "MemorySystem",
-   "slot": "PostLoad",
-   "body": "_nv045894rm",
-   "body_bytes": 907,
-   "status": "none",
-   "part": null,
-   "first_position": 169,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 2,
-   "call_tree": {
-    "functions": 1207,
-    "bytes": 392429,
-    "registers_read": [
-     "0x22458",
-     "0x2245c",
-     "0x12006c"
-    ],
-    "registers_written": [],
-    "unresolved_hal_slots": [
-     "0x28",
-     "0x108",
-     "0x138"
-    ]
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 54
-  },
-  {
-   "class": "KernelMemorySystem",
-   "slot": "PostLoad",
-   "body": "_nv041690rm",
-   "body_bytes": 236,
-   "status": "none",
-   "part": null,
-   "first_position": 170,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 2,
-   "call_tree": {
-    "functions": 354,
-    "bytes": 98657,
-    "registers_read": [
-     "0x70004",
-     "0x100c10",
-     "0x100ce0"
-    ],
-    "registers_written": [
-     "0x100c10"
-    ],
-    "unresolved_hal_slots": [
-     "0x28",
-     "0xf90"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "unexpected external nv_get_device_memory_config",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 55
-  },
-  {
-   "class": "MemoryManager",
-   "slot": "PostLoad",
-   "body": "_nv044122rm",
-   "body_bytes": 518,
-   "status": "none",
-   "part": null,
-   "first_position": 171,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 2,
-   "call_tree": {
-    "functions": 2,
-    "bytes": 539,
-    "registers_read": [],
-    "registers_written": [],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 0,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
-   "transcript": null,
-   "rank": 56
-  },
-  {
-   "class": "OBJGMMU",
-   "slot": "PostLoad",
-   "body": "_nv029564rm",
-   "body_bytes": 79,
-   "status": "none",
-   "part": null,
-   "first_position": 173,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 2,
+   "first_position": null,
+   "blocks": [
+    "KernelFifo InitLocked",
+    "KernelFifo Load",
+    "KernelFifo PostLoad",
+    "OBJFIFO Load"
+   ],
+   "blocks_count": 4,
+   "verified_after_in_walk": null,
    "call_tree": {
     "functions": 5,
-    "bytes": 499,
-    "registers_read": [
-     "0x122454",
-     "0x8f0a3c"
-    ],
-    "registers_written": [
-     "0x8f0a3c"
-    ],
-    "unresolved_hal_slots": []
-   },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 3,
-    "writes": 2,
-    "callee_calls": 1,
-    "body_state_changes": 0,
-    "registers_read": [
-     "122454",
-     "8f0a3c"
-    ],
-    "registers_written": [
-     "8f0a3c"
-    ]
-   },
-   "transcript": null,
-   "rank": 57
-  },
-  {
-   "class": "KernelGmmu",
-   "slot": "PostLoad",
-   "body": "_nv040959rm",
-   "body_bytes": 366,
-   "status": "none",
-   "part": null,
-   "first_position": 174,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 2,
-   "call_tree": {
-    "functions": 35,
-    "bytes": 4138,
+    "bytes": 910,
     "registers_read": [],
     "registers_written": [],
     "unresolved_hal_slots": []
    },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x1004b474 _nv034563rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
+   "survey": null,
    "transcript": null,
-   "rank": 58
+   "rank": 9
   },
   {
-   "class": "KernelBus",
-   "slot": "PostLoad",
-   "body": "_nv039597rm",
-   "body_bytes": 1397,
-   "status": "none",
+   "class": "MemoryManager",
+   "slot": "ConstructEngine",
+   "body": "_nv043850rm",
+   "body_bytes": 426,
+   "status": "constructor without a Rust body",
    "part": null,
-   "first_position": 176,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 1,
+   "first_position": null,
+   "blocks": [
+    "MemoryManager InitLocked",
+    "MemoryManager Load",
+    "MemoryManager PostLoad",
+    "MemoryManager PreInitLocked"
+   ],
+   "blocks_count": 4,
+   "verified_after_in_walk": null,
    "call_tree": {
-    "functions": 592,
-    "bytes": 185440,
-    "registers_read": [
-     "0x1710",
-     "0x1714"
-    ],
-    "registers_written": [
-     "0x1704",
-     "0x1714"
-    ],
-    "unresolved_hal_slots": [
-     "0x28"
-    ]
-   },
-   "survey": {
-    "completed": false,
-    "statuses": [],
-    "stopped": "Invalid memory read (UC_ERR_READ_UNMAPPED) at 0x1004b474 _nv034563rm",
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 1,
-    "body_state_changes": 0,
+    "functions": 11,
+    "bytes": 1904,
     "registers_read": [],
-    "registers_written": []
+    "registers_written": [],
+    "unresolved_hal_slots": []
    },
-   "transcript": {
-    "first_line": 165442,
-    "last_line": 166379,
-    "segments": [
-     74
-    ],
-    "confidence": [
-     "matched_pseudocode"
+   "survey": null,
+   "transcript": null,
+   "rank": 10
+  },
+  {
+   "class": "OBJTMR",
+   "slot": "ConstructEngine",
+   "body": "_nv059547rm",
+   "body_bytes": 198,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "OBJTMR InitLocked",
+    "OBJTMR InitUnlocked",
+    "OBJTMR Load",
+    "OBJTMR PreInitLocked"
+   ],
+   "blocks_count": 4,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 12,
+    "bytes": 1383,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": []
+   },
+   "survey": null,
+   "transcript": null,
+   "rank": 11
+  },
+  {
+   "class": "Graphics",
+   "slot": "ConstructEngine",
+   "body": "_nv031719rm",
+   "body_bytes": 2181,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "Graphics InitLocked",
+    "Graphics Load",
+    "Graphics PreInitLocked"
+   ],
+   "blocks_count": 3,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 114,
+    "bytes": 55606,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": [
+     "0x70",
+     "0x108"
     ]
    },
-   "rank": 59
+   "survey": null,
+   "transcript": null,
+   "rank": 12
+  },
+  {
+   "class": "KernelGmmu",
+   "slot": "ConstructEngine",
+   "body": "_nv040666rm",
+   "body_bytes": 1304,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "KernelGmmu InitLocked",
+    "KernelGmmu Load",
+    "KernelGmmu PostLoad"
+   ],
+   "blocks_count": 3,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 15,
+    "bytes": 4756,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": []
+   },
+   "survey": null,
+   "transcript": null,
+   "rank": 13
+  },
+  {
+   "class": "OBJFIFO",
+   "slot": "ConstructEngine",
+   "body": "_nv027761rm",
+   "body_bytes": 905,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "OBJFIFO InitLocked",
+    "OBJFIFO Load",
+    "OBJFIFO PostLoad"
+   ],
+   "blocks_count": 3,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 23,
+    "bytes": 5324,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": []
+   },
+   "survey": null,
+   "transcript": null,
+   "rank": 14
+  },
+  {
+   "class": "OBJGMMU",
+   "slot": "ConstructEngine",
+   "body": "_nv029403rm",
+   "body_bytes": 162,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "OBJGMMU InitLocked",
+    "OBJGMMU Load",
+    "OBJGMMU PostLoad"
+   ],
+   "blocks_count": 3,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 4,
+    "bytes": 458,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": []
+   },
+   "survey": null,
+   "transcript": null,
+   "rank": 15
   },
   {
    "class": "GraphicsManager",
-   "slot": "PostLoad",
-   "body": "_nv034083rm",
-   "body_bytes": 314,
-   "status": "none",
+   "slot": "ConstructEngine",
+   "body": "_nv033946rm",
+   "body_bytes": 579,
+   "status": "constructor without a Rust body",
    "part": null,
-   "first_position": 183,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 1,
+   "first_position": null,
+   "blocks": [
+    "GraphicsManager InitLocked",
+    "GraphicsManager PostLoad"
+   ],
+   "blocks_count": 2,
+   "verified_after_in_walk": null,
    "call_tree": {
     "functions": 4,
-    "bytes": 359,
+    "bytes": 722,
     "registers_read": [],
     "registers_written": [],
     "unresolved_hal_slots": []
    },
-   "survey": {
-    "completed": true,
-    "statuses": [
-     "0"
-    ],
-    "stopped": null,
-    "reads": 0,
-    "writes": 0,
-    "callee_calls": 2,
-    "body_state_changes": 0,
-    "registers_read": [],
-    "registers_written": []
-   },
+   "survey": null,
    "transcript": null,
-   "rank": 60
+   "rank": 16
+  },
+  {
+   "class": "KernelGraphics",
+   "slot": "ConstructEngine",
+   "body": "_nv041005rm",
+   "body_bytes": 922,
+   "status": "constructor without a Rust body",
+   "part": null,
+   "first_position": null,
+   "blocks": [
+    "KernelGraphics InitLocked",
+    "KernelGraphics Load"
+   ],
+   "blocks_count": 2,
+   "verified_after_in_walk": null,
+   "call_tree": {
+    "functions": 9,
+    "bytes": 1718,
+    "registers_read": [],
+    "registers_written": [],
+    "unresolved_hal_slots": []
+   },
+   "survey": null,
+   "transcript": null,
+   "rank": 17
   },
   {
    "class": "KernelGraphics",
@@ -4647,9 +2366,12 @@
    "status": "part",
    "part": "gpu/gr_fecs_start.rs: _nv033633rm",
    "first_position": 184,
-   "blocks": [],
-   "blocks_count": 0,
-   "verified_after_in_walk": 1,
+   "blocks": [
+    "KernelGraphics InitLocked",
+    "KernelGraphics Load"
+   ],
+   "blocks_count": 2,
+   "verified_after_in_walk": 3,
    "call_tree": {
     "functions": 314,
     "bytes": 93630,
@@ -4719,7 +2441,7 @@
      "matched_pseudocode"
     ]
    },
-   "rank": 61
+   "rank": 18
   }
  ]
 }

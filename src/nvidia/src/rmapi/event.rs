@@ -15,6 +15,7 @@
 //! caller's descriptor number) by the kernel address of its event record and returns it to
 //! userspace. Here the reply is an opaque non-zero cookie (the serial number of the OS
 //! event record).
+use crate::rmapi::slab::{DefaultAlloc, RmAlloc, Slab};
 use crate::rmapi::status;
 use nv_rs_abi::NvStatus;
 
@@ -40,8 +41,8 @@ pub const FLAG_WITHOUT_EVENT_DATA: u32 = 0x1000_0000;
 pub const FLAG_SUBDEVICE_SPECIFIC: u32 = 0x2000_0000;
 pub const FLAG_BROADCAST: u32 = 0x8000_0000;
 
-pub const OS_EVENTS: usize = 256;
-pub const EVENTS: usize = 256;
+pub const OS_EVENTS: usize = 512;
+pub const EVENTS: usize = 512;
 
 /// One record of the open layer's event list (`nv_event_t`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,13 +79,13 @@ pub struct Event {
     pub nonstall: bool,
 }
 
-pub struct Table {
-    pub os: [Option<OsEvent>; OS_EVENTS],
-    pub events: [Option<Event>; EVENTS],
+pub struct Table<A: RmAlloc = DefaultAlloc> {
+    pub os: Slab<OsEvent, 0, A>,
+    pub events: Slab<Event, 0, A>,
     serial: u64,
 }
 
-impl Default for Table {
+impl<A: RmAlloc> Default for Table<A> {
     fn default() -> Self {
         Self::new()
     }
@@ -161,11 +162,11 @@ pub struct Request<'a> {
     pub params: &'a mut [u8],
 }
 
-impl Table {
+impl<A: RmAlloc> Table<A> {
     pub const fn new() -> Self {
         Self {
-            os: [None; OS_EVENTS],
-            events: [None; EVENTS],
+            os: Slab::new(),
+            events: Slab::new(),
             serial: 0,
         }
     }
@@ -203,7 +204,7 @@ impl Table {
         let result = if self.record(client, fd).is_some() {
             status::INSUFFICIENT_RESOURCES
         } else {
-            match self.os.iter_mut().find(|slot| slot.is_none()) {
+            match self.os.ensure_slot() {
                 Some(slot) => {
                     self.serial += 1;
                     *slot = Some(OsEvent {
@@ -316,7 +317,7 @@ impl Table {
                 return status::NOT_SUPPORTED;
             }
         }
-        let Some(slot) = self.events.iter_mut().find(|slot| slot.is_none()) else {
+        let Some(slot) = self.events.ensure_slot() else {
             return status::INSUFFICIENT_RESOURCES;
         };
         *slot = Some(Event {

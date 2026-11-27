@@ -35,11 +35,15 @@
 //! entries of this option made sparse again and the PRAMIN window register
 //! restored. The instance block page and the eight heap pages keep what was
 //! written last (zeros, the instance block words 0x200..0x20c).
-use crate::{gpu::LockedGpuRegisters, nvdec_bringup::Storage};
+use crate::{dma::LinuxDma, gpu::LockedGpuRegisters, nvdec_bringup::Storage};
 use core::ffi::c_void;
 use nv_rs_abi::NvStatus;
 use nv_rs_core::{
-    gpu::registers::RegisterIo,
+    dma::Backend,
+    gpu::{
+        acr_inputs::{FLUSH_ADDRESS_REGISTER, FLUSH_ADDRESS_SHIFT, FLUSH_BYTES},
+        registers::RegisterIo,
+    },
     mmu::{
         bar1_setup::{self, LevelRequest, Mapping, PageSize, Space},
         bar2_setup, placement,
@@ -48,6 +52,7 @@ use nv_rs_core::{
 
 extern "C" {
     fn nv_rs_bringup_note(pci: *mut c_void, code: u32, value: u32);
+    fn nv_rs_pci_bus_master(pci: *mut c_void, enabled: bool) -> i32;
     fn nv_rs_pci_bar2_read32(pci: *mut c_void, offset: u64, value: *mut u32) -> i32;
     fn nv_rs_pci_bar2_write32(pci: *mut c_void, offset: u64, value: u32) -> i32;
     fn nv_rs_pci_bar1_bytes(pci: *mut c_void, bytes: *mut u64) -> i32;
@@ -55,6 +60,9 @@ extern "C" {
     fn nv_rs_pci_bar1_unmap(pci: *mut c_void);
     fn nv_rs_pci_bar1_read32(pci: *mut c_void, offset: u64, value: *mut u32) -> i32;
     fn nv_rs_pci_bar1_write32(pci: *mut c_void, offset: u64, value: u32) -> i32;
+    #[cfg(not(nv_rs_edu_guest))]
+    fn nv_rs_runtime_park_wait(pci: *mut c_void) -> i32;
+    fn nv_rs_runtime_gr_reset_complete(pci: *mut c_void, rc: i32);
 }
 
 /// Note codes of this option. tools/run_hardware_first_open.py names them.
@@ -136,6 +144,8 @@ struct Bar1Io<'a> {
     used: [bool; POOL],
     /// BAR2 offsets handed out.
     placed: u32,
+    /// First BAR2 offset used by this instance (`BAR2_BASE` or `BAR2_BASE_RUNTIME`).
+    bar2_base: u32,
 }
 impl Bar1Io<'_> {
     fn pci(&self) -> *mut c_void {
@@ -269,7 +279,7 @@ impl bar1_setup::Io for Bar1Io<'_> {
         if u64::from(bytes) != PAGE || self.placed >= BAR2_SLOTS {
             return Err(NvStatus::NOT_SUPPORTED);
         }
-        let offset = BAR2_BASE + self.placed * PAGE as u32;
+        let offset = self.bar2_base + self.placed * PAGE as u32;
         self.placed += 1;
         Ok(offset)
     }
@@ -373,14 +383,17 @@ pub(crate) fn run(
     note(NOTE_BLOCK_BEFORE, before);
     let data_page = pages[POOL - 1];
     note(NOTE_DATA_PAGE, (data_page >> 12) as u32);
+    let mut used = [false; POOL];
+    // The last page is the proof's data page, never a level.
+    used[POOL - 1] = true;
     let mut io = Bar1Io {
         registers: guard,
         default_us,
         deadline_ns: 0,
         pool: pages,
-        // The last page is the proof's data page, never a level.
-        used: [false, false, false, false, false, false, false, true],
+        used,
         placed: 0,
+        bar2_base: BAR2_BASE,
     };
     // The space lives in zeroed kernel storage: it is too large for a
     // stack frame of this module.
@@ -408,6 +421,67 @@ pub(crate) fn run(
         note(NOTE_STAGE, STAGE_INPUTS | 1);
         note(NOTE_RESULT, RESULT_INPUTS);
         return Err(-95);
+    }
+    // Space::map / unmap issue NV_PFB_PRI_MMU_INVALIDATE with SYS_MEMBAR_TRUE
+    // (0x8000_00c5), which requires a live sysmem flush page at 0x100c10 and
+    // PCI bus mastering to complete on hardware. Program our own 32-bit DMA
+    // flush page before enabling bus mastering, and restore both before
+    // releasing the page.
+    const PCI_COMMAND: u32 = 0x88004;
+    const PCI_BUS_MASTER: u32 = 0x4;
+    let Ok(mut dma) = (unsafe { LinuxDma::from_owned_pci(pci, 32) }) else {
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-12);
+    };
+    let Ok(flush_backing) = dma.allocate(FLUSH_BYTES, PAGE) else {
+        let _ = dma.close_in_place();
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-12);
+    };
+    let Ok(flush_mapping) = dma.map(&flush_backing) else {
+        let _ = dma.release(&flush_backing);
+        let _ = dma.close_in_place();
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-12);
+    };
+    let Ok(saved_flush) = io.registers.read32(FLUSH_ADDRESS_REGISTER) else {
+        let _ = dma.unmap(&flush_backing, &flush_mapping);
+        let _ = dma.release(&flush_backing);
+        let _ = dma.close_in_place();
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-5);
+    };
+    if io
+        .registers
+        .write32(
+            FLUSH_ADDRESS_REGISTER,
+            (flush_mapping.address >> FLUSH_ADDRESS_SHIFT) as u32,
+        )
+        .is_err()
+    {
+        let _ = dma.unmap(&flush_backing, &flush_mapping);
+        let _ = dma.release(&flush_backing);
+        let _ = dma.close_in_place();
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-5);
+    }
+    let master_was_on = io
+        .registers
+        .read32(PCI_COMMAND)
+        .is_ok_and(|cmd| cmd & PCI_BUS_MASTER != 0);
+    if !master_was_on && unsafe { nv_rs_pci_bus_master(pci, true) } != 0 {
+        let _ = io.registers.write32(FLUSH_ADDRESS_REGISTER, saved_flush);
+        let _ = dma.unmap(&flush_backing, &flush_mapping);
+        let _ = dma.release(&flush_backing);
+        let _ = dma.close_in_place();
+        note(NOTE_STAGE, STAGE_INPUTS | 1);
+        note(NOTE_RESULT, RESULT_INPUTS);
+        return Err(-5);
     }
     let mut result = RESULT_PASS;
     // KernelBus InitLocked tail: the instance block's zero fill.
@@ -563,10 +637,119 @@ pub(crate) fn run(
     if cleaned.is_err() && result == RESULT_PASS {
         result = RESULT_TEARDOWN;
     }
+    if !master_was_on {
+        let _ = unsafe { nv_rs_pci_bus_master(pci, false) };
+    }
+    let _ = io.registers.write32(FLUSH_ADDRESS_REGISTER, saved_flush);
+    let _ = dma.unmap(&flush_backing, &flush_mapping);
+    let _ = dma.release(&flush_backing);
+    let _ = dma.close_in_place();
     note(NOTE_RESULT, result);
     if result == RESULT_PASS {
         Ok(())
     } else {
         Err(-5)
+    }
+}
+
+/// Persistent BAR1 bring-up + runtime hold inside Level 9 (`runtime_engines=1`).
+/// Uses BAR2 offsets starting at `0x10_0000` (1 MiB) so PMU's low BAR2 mappings
+/// remain untouched. Maps a 128 MiB 1:1 identity window (`0..0x0800_0000`) with
+/// 2 MiB huge pages so CPU `mmap` of `0x40` VRAM allocations works directly.
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+pub(crate) fn run_runtime_hold(
+    guard: &mut LockedGpuRegisters,
+    plan: &bar2_setup::Plan,
+    computed: &placement::Placement,
+    default_us: u32,
+    main_ctx_size: u64,
+    golden: &nv_rs_core::gpu::gr_golden::GoldenRegions<'_>,
+    on_gr_reset: &mut dyn FnMut(&mut LockedGpuRegisters) -> bool,
+) {
+    const BAR2_BASE_RUNTIME: u32 = 0x10_0000;
+    const IDENTITY_BYTES: u64 = 0x7fe0_0000; // 2 GiB - 2 MiB (4 PDE0s starting at VA 0x20_0000)
+    let pci = guard.pci_token();
+    let mut aperture = 0u64;
+    if unsafe { nv_rs_pci_bar1_bytes(pci, &mut aperture) } != 0 || aperture == 0 {
+        return;
+    }
+    let Some(pages) = pool(computed) else {
+        return;
+    };
+    let mut io = Bar1Io {
+        registers: guard,
+        default_us,
+        deadline_ns: 0,
+        pool: pages,
+        used: [false; POOL],
+        placed: 0,
+        bar2_base: BAR2_BASE_RUNTIME,
+    };
+    let Some(storage) = Storage::zeroed(core::mem::size_of::<Space>())
+        .filter(|storage| storage.aligned_for::<Space>())
+    else {
+        return;
+    };
+    let space = unsafe { &mut *storage.pointer.cast::<Space>().as_ptr() };
+    let inputs = space.set_inputs(bar1_setup::Inputs {
+        aperture: bar1_setup::aperture_bytes(aperture, None),
+        instance_block: computed.bar1_instance_block(),
+        mailbox: bar1_setup::mailbox_reserved(false, false, 0),
+    });
+    if inputs.is_err() {
+        return;
+    }
+    let mapped_va = if space.instance_block_zero(&mut io, plan).is_ok()
+        && space.init(&mut io, plan) == Ok(NvStatus::OK)
+    {
+        let map_bytes = IDENTITY_BYTES.min(aperture / 2);
+        let mapped = space
+            .map(
+                &mut io,
+                plan,
+                Mapping {
+                    address: 0,
+                    bytes: map_bytes,
+                    page: PageSize::Huge,
+                    downward: false,
+                    read_only: false,
+                },
+            )
+            .ok()
+            .and_then(Result::ok);
+        io.note(
+            NOTE_MAP,
+            mapped.map_or(u32::MAX, |va| (va >> 12) as u32),
+        );
+        unsafe {
+            crate::rmapi_node::activate_runtime(pci, main_ctx_size, mapped.unwrap_or(0), golden);
+            while nv_rs_runtime_park_wait(pci) != 0 {
+                let ok = on_gr_reset(io.registers);
+                nv_rs_runtime_gr_reset_complete(pci, if ok { 0 } else { -5 });
+            }
+            crate::rmapi_node::deactivate_runtime(pci);
+        }
+        mapped
+    } else {
+        None
+    };
+    if let Some(va) = mapped_va {
+        let _ = space.unmap(&mut io, plan, va);
+    }
+    if space.root().is_some() {
+        let _ = space.destroy(&mut io, plan);
+    }
+    let _ = bar1_setup::unbind(&mut io);
+    space.unbound();
+    for slot in 0..io.placed {
+        let offset = u64::from(BAR2_BASE_RUNTIME) + u64::from(slot) * PAGE;
+        if let Ok(at) = plan.entry_offset(offset) {
+            let _ = bar1_setup::Io::bar2_write64(&mut io, at, bar2_setup::SPARSE_PTE);
+        }
+    }
+    if io.placed != 0 {
+        let _ = bar2_setup::flush_page_read(&mut io, plan)
+            .and_then(|()| bar2_setup::invalidate_bar(&mut io, plan));
     }
 }
