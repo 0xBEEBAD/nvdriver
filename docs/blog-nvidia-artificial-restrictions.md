@@ -1,12 +1,26 @@
-# Inside `nv-kernel.o_binary`: Every Artificial Restriction NVIDIA Built Into Driver 580.178.04 — And How We Reversed and Unlocked Them in Rust
+# You Paid for the Silicon. NVIDIA's Driver Locked It Away.
 
-When you buy a flagship consumer GPU like an RTX 3090, 4090, or 5090 — or run a datacenter GPU inside a KVM virtual machine — you might assume that if a feature is disabled in NVIDIA's driver, it's because the silicon doesn't support it.
+*Inside `nv-kernel.o_binary`: every artificial restriction NVIDIA built into driver 580.178.04 — and how we reversed and unlocked them in [`QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver).*
 
-While building **[nvdriver](https://github.com/QuixiAI/nvdriver)** — a clean-room `#![no_std]` Rust reconstruction of NVIDIA's Linux kernel driver (`580.178.04`) — we performed a systematic static reverse-engineering audit of NVIDIA's closed-source kernel binary (`nv-kernel.o_binary`, ELF64 x86_64, SHA-256 `5269a23ffba19a17fe16f076463e7ad4151254659441d1711bee6c6221ff6f4b`).
+---
 
-What we found isn't a handful of isolated hardware quirks. It is a **centralized, multi-layered software gating architecture** embedded directly inside the kernel Resource Manager (RM) that intentionally restricts PCIe P2P, BAR1 P2P, Resizable BAR1, GPUDirect RDMA, virtualization/VFIO passthrough, cloud-provider GPUs, pre-GSP architectures, NVENC encoding, and even PCIe/OpenGL/performance tuning — completely independently of what the hardware can do.
+If you bought a flagship consumer GPU like an RTX 3090, 4090, or 5090 — or built a multi-GPU AI workstation out of used datacenter cards — you probably assumed that once the hardware is bolted into your motherboard, you can use everything the silicon is physically capable of doing.
 
-Every claim below is backed by exact function symbols, virtual addresses, struct offsets, `.rodata` tables, and disassembly from `nv-kernel.o_binary` (full technical appendix: [`reports/nvidia-580-artificial-restrictions-rea.md`](../reports/nvidia-580-artificial-restrictions-rea.md)).
+You can't.
+
+When we built **[`QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver)** — a clean-room `#![no_std]` Rust reconstruction of NVIDIA's Linux kernel driver (`580.178.04`) — we didn't just reimplement the hardware protocols. We systematically reverse-engineered NVIDIA's closed-source kernel binary (`nv-kernel.o_binary`, ELF64 x86_64, SHA-256 `5269a23ffba19a17fe16f076463e7ad4151254659441d1711bee6c6221ff6f4b`) to see what it was actually doing under the hood.
+
+What we uncovered is not a handful of obscure hardware errata. It is a **deliberate, centralized software-locking system** designed to segment the market by crippling features your GPU's silicon already supports:
+
+- **Blocking GPU-to-GPU (PCIe P2P) transfers on RTX 3090 / 4090 / 5090:** Even if two consumer cards sit behind the exact same enterprise PCIe switch, NVIDIA's driver has a hardcoded rule at the very top of its lookup table that shuts off direct GPU-to-GPU communication — forcing your multi-GPU AI workloads to bounce through CPU RAM.
+- **Starving VRAM access with a tiny 256 MiB BAR1 window:** Even when your card and motherboard support full-VRAM Resizable BAR (16–32 GiB), the driver leaves it off by default on consumer cards.
+- **Cutting off older GPUs from the open-source driver:** Maxwell, Pascal, and Volta (like the Tesla V100) are excluded by a single hardcoded architecture-number check (`arch <= 0x15`), while newer datacenter cards are blocked from the proprietary driver on vGPU hosts — artificially splitting generations apart.
+- **Detecting your VM, your cloud provider, and running a 20-minute throttle timer:** The driver inspects CPUID for hypervisors like KVM (`KVMKVMKVM`), enforces a hardcoded per-cloud-provider PCI ID allowlist, blocks P2P inside VFIO virtual machines unless you paid for a Quadro, and runs hardcoded 20-minute and 24-hour timers that deliberately throttle unlicensed virtual GPUs.
+- **Capping video encoding & quietly downgrading consumer cards:** The kernel driver strips brand capabilities to feed consumer NVENC session caps, hides encoder telemetry, masks OpenGL/workstation capabilities, skips PCIe tuning, disables a performance mode, and strips frame-sync support on GeForce cards.
+
+**The takeaway is simple:** NVIDIA was artificially limiting what your hardware can do in software — and you can use **[`QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver)** to bypass those limitations. `nvdriver` is a drop-in, clean-room Rust driver that runs unmodified CUDA, PyTorch, cuDNN, NCCL, `llama.cpp`, and H.264/HEVC video encode/decode at **bit-for-bit 0-diff parity** with stock 580.178.04 — with every single one of those artificial software locks removed.
+
+Below are the exact receipts from inside `nv-kernel.o_binary` (every function symbol, memory address, `.rodata` table, and disassembly snippet), followed by how we reversed and verified it side-by-side against NVIDIA's own driver (full technical appendix: [`reports/nvidia-580-artificial-restrictions-rea.md`](../reports/nvidia-580-artificial-restrictions-rea.md)).
 
 ---
 
@@ -181,14 +195,29 @@ Whenever a side-by-side VM run produces even a **single differing bit** — a mi
 
 ## 9. Unlocking Every Gate in `nvdriver`
 
-At every single artificial gate we uncovered in `nv-kernel.o_binary`, **`nvdriver` intentionally chooses the hardware over the product tier**:
+And at every single artificial gate we uncovered in `nv-kernel.o_binary`, **`nvdriver` intentionally chooses the hardware over the product tier**:
 - **PCIe P2P & BAR1 P2P:** Enabled across all GPUs, chipsets, PCIe switches, and VFIO passthrough VMs (`p2p_get_caps_v2` in `src/nvidia/src/rmapi/client.rs`).
 - **Resizable BAR1:** Automatically expanded to the largest supported ReBAR aperture on probe (`enable_resizable_bar=1` default-on in `kernel-open/nvidia/pci_adapter.c`).
 - **GPUDirect RDMA (`0x503c`):** Unlocked with no brand, CC/APM, or OS-flag `0x2f7/0x2f8` rejection.
 - **Pre-GSP & GSP-RM Architectures:** Native clean-room Rust RM for Maxwell/Pascal/Volta alongside Turing–Blackwell GSP-RM — no artificial `arch <= 0x15` or `arch <= 0x17` cutoffs.
 - **No Hypervisor CPUID Blocks, No Per-CSP PCI ID Allowlists, No 20-Min/24-Hr GRID Throttling, No NVENC Session Caps, and No GeForce GR/PCIe/Perf Downgrades.**
 
-If your GPU's silicon can do it, your driver shouldn't stand in the way.
+---
+
+## 10. Why This Matters — And How to Use `nvdriver`
+
+For years, the GPU ecosystem has treated NVIDIA's kernel driver like an untouchable black box. If NVIDIA decided your RTX 4090 shouldn't talk to another RTX 4090 over PCIe, or that your Tesla V100 shouldn't be supported by the open kernel module, or that passing a GPU into a Linux VM required an enterprise license server, your only options were to pay 5×–10× for a datacenter SKU or rely on brittle binary patches that broke on every release.
+
+That era doesn't have to continue.
+
+With modern reverse engineering, CPU-emulated binary oracles, and disposable VFIO test harnesses, a clean-room, open-source Rust kernel driver can match NVIDIA's exact hardware behavior **down to the bit** — while refusing to enforce a single artificial software lock. You don't have to sacrifice CUDA, PyTorch, cuDNN, NCCL, `llama.cpp`, or hardware video acceleration to escape vendor gating: `nvdriver` runs the exact same unmodified userspace stack you already use, just without the artificial handcuffs.
+
+### What You Can Do Today
+- **Try or inspect the code:** Check out **[`github.com/QuixiAI/nvdriver`](https://github.com/QuixiAI/nvdriver)** — it is live, buildable, and verified end-to-end on 8× Tesla V100-SXM2-32GB (256 GiB VRAM), with Maxwell, Pascal, and Turing–Blackwell HALs & GSP-RM paths ported and verified offline against `nv-kernel.o_binary` in Unicorn.
+- **Read the full forensic audit:** Every hex dump, symbol, and `.rodata` offset is published in [`reports/nvidia-580-artificial-restrictions-rea.md`](../reports/nvidia-580-artificial-restrictions-rea.md).
+- **Help bring up more GPUs:** If you have Maxwell, Pascal, Turing, Ampere, Ada, Hopper, or Blackwell silicon (especially RTX 3090 / 4090 / 5090 multi-GPU rigs or display-attached cards), we'd love live hardware test reports and PRs.
+
+If you bought the silicon, you should own what it can do.
 
 ---
 
