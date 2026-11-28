@@ -1074,7 +1074,10 @@ static int nv_rs_rmapi_mmap(struct file *file, struct vm_area_struct *vma)
             vma->vm_flags &= ~(VM_WRITE | VM_MAYWRITE);
             vma->vm_page_prot = vm_get_page_prot(vma->vm_flags);
         }
-        vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
+        if (mapping->caching == 2)
+            vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+        else
+            vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
         vma->vm_flags |= VM_IO | VM_PFNMAP | VM_DONTEXPAND | VM_DONTDUMP;
         return remap_pfn_range(vma, vma->vm_start, mapping->io_phys >> PAGE_SHIFT,
                                size, vma->vm_page_prot);
