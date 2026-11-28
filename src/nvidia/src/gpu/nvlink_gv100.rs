@@ -88,9 +88,9 @@ pub const DLCMD_INITOPTIMIZE: u32 = 0x0e;
 pub const DLCMD_POST_INITOPTIMIZE: u32 = 0x0f;
 /// GV100 TX clock switch to PLL (`_nv038544rm`, called between `INITPLL` and `INITPHY`).
 pub const DLCMD_TXCLKSWITCH_PLL: u32 = 0x14;
-/// GV100 25.78125 Gbps NVLink 2.0 PLL init (`_nv047367rm`: `default (0) / 25.78125G (3) -> 0x21`,
-/// `20G (8) -> 0x20`, `25G (9) -> 0x26`).
-pub const DLCMD_INITPLL: u32 = 0x21;
+/// GV100 25.78125 Gbps NVLink 2.0 PLL init (`_nv047367rm` + `nvrm_registry.h:1934-1941`:
+/// `SPEED_25_78125G (8) -> 0x20`, `SPEED_20G (3) -> 0x21`, `SPEED_25_00000G (9) -> 0x26`).
+pub const DLCMD_INITPLL: u32 = 0x20;
 
 /// Per-link BAR0 bases (`link` in `0..6`, stride `0x8000`).
 pub const DLPL_BASE: u32 = 0x00a1_0000;
