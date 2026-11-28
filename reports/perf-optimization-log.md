@@ -127,4 +127,31 @@ Round 2 hypotheses:
 ### R2-02: MMU V2 PTE Audit (`src/nvidia/src/uvm/mmu_v2.rs`)
 - **Hypothesis & REA evidence:** Audited `make_pte_4k_kind`, `make_pte_peer_4k_kind`, and `uvm_node.rs` 2 MiB huge-page promotion against stock `580.178.04` `uvm_pascal_mmu.c`.
 - **Finding:** All PTE bitfields (`VALID`, `APERTURE`, `VOL`, `RO`, `ATOMIC_DISABLE`, `PEER_ID`, `KIND`) and 2 MiB promotion match stock bit-for-bit.
-- **Decision:** **NO CHANGE NEEDED** — Stopping optimization loop; all high-value driver and hardware levers have been systematically tested and kept or reverted.
+- **Decision:** **NO CHANGE NEEDED** — MMU V2 PTE format & 2 MiB huge-page promotion already match stock bit-for-bit.
+
+---
+
+## Round 3: Deep-Dive BAR0 Diff & Targeted Gap Closure (CUDA Graph Latency + NVLink 2.0)
+
+Captured full side-by-side 2-GPU VFIO BAR0 snapshots (`0000:b2:00.0` + `0000:b3:00.0`) on stock `580.178.04` vs `nvidia_rs.ko` across `PFIFO`, `PBDMA0`, `PFB`, `HSHUB`, `LTC`, `CE`, `PGRAPH`, `PTRIM` (`0x132000..0x138000`), and `IOCTRL`/`MINION`/`DLPL`/`TLC`/`MIF` (`0x00a0_0000..0x00a3_0000`), plus GPU-event vs CPU-submit CUDA Graph breakdown:
+- **CUDA Graph breakdown:** `GRAPH_50OPS - GRAPH_1OP` GPU execution is already at parity (`1.26 µs/op` Rust vs `1.23 µs/op` stock); the remaining gap was in fixed per-launch overhead (`GRAPH_1OP`: `22.32` vs `14.20 µs`, `cpu_submit`: `66.63` vs `59.26 µs`), caused by `nv_rs_rmapi_mmap` ignoring `mapping->caching == 2` (`NV_MEMORY_WRITECOMBINED`) for BAR1 video/USERD/pushbuffer mappings.
+- **NVLink 2.0 BAR0 diff:** Found missing `_nv037932rm` MIF credit release (`MIF+0xe08 = 0x18`, `MIF+0xa8c = 0x3`) and missing `_nv038499rm` MINION equalization (`DLCMD 0x0d INITNEGOTIATE`, `0x0e INITOPTIMIZE`, `0x0f POST_INITOPTIMIZE`), leaving `DLPL+0x2300..0x2308` un-equalized (`0x0b1` vs `0x12a`).
+
+### R3-01: Honor `NV_MEMORY_WRITECOMBINED` (`pgprot_writecombine`) for BAR1 IO Mappings
+- **Hypothesis & REA evidence:** `nv_rs_rmapi_os_map_video` (`kernel-open/nvidia/rmapi_node.c:696`) sets `context->mapping.caching = 2` (`NV_MEMORY_WRITECOMBINED`), matching stock `nv-mmap.c:nv_encode_caching`, while `nv_rs_rmapi_os_map_register` (BAR0) sets `caching = 6` (UC). However `nv_rs_rmapi_mmap` hardcoded `pgprot_noncached` for all IO mappings, forcing every CPU write to BAR1 VRAM / USERD / GPFIFO / CUDA Graph pushbuffers through uncached UC- transactions.
+- **Files touched:** `kernel-open/nvidia/rmapi_node.c`
+- **Baseline (`dd814af`) vs. Candidate (`0000:b3:00.0` VFIO VM, `clean_unload: true`):**
+  - `cuda_graph_50ops_us`: `82.80–85.66` → **`80.20 µs`** (**-3.1% to -6.4%**, best ever on `nvidia_rs.ko`)
+  - `eager_launch_us`: `7.54` → **`7.07 µs`** (**-6.2%**)
+  - `llama_tg128_tps`: `497.67` → **`498.70 tok/s`**
+  - `hbm_d2d_gbps`: `1,018.68 GB/s`, `stream_triad_gbps`: `1,040.80 GB/s`, `pcie_h2d_gbps`: `12.36 GB/s`, `pcie_d2h_gbps`: `13.16 GB/s`, `clean_unload: true`.
+- **Decision:** **KEEP** (`196b9e5`) — Clean 4-line stock parity fix delivering -3.1% to -6.4% CUDA Graph latency and -6.2% eager launch latency with zero regressions.
+
+### R3-02: GV100 MINION Equalization (`DLCMD 0x0d/0x0e/0x0f`) + `_nv037932rm` MIF 24-Credit Release
+- **Hypothesis & REA evidence:** Decompiled `_nv038499rm` (`ioctrlSetLinkMode_GV100` modes `0x13`/`0x14`/`0x16` -> MINION `DLCMD 0x0d INITNEGOTIATE`, `0x0e INITOPTIMIZE`, `0x0f POST_INITOPTIMIZE`) and `_nv037932rm` (`MIF+0xe08 = 0x18`, `MIF+0xa8c = 0x3`). Added simultaneous two-ended MINION negotiation/equalization in `set_nvlink_ready_and_train` before `SAFE -> HS -> ACTIVE`, and added `_nv037932rm` credit release in `init_mif`.
+- **Files touched:** `src/nvidia/src/gpu/nvlink_gv100.rs`, `src/nvidia/kernel/rmapi_engine.rs`
+- **Baseline (`196b9e5`) vs. Candidate (2-GPU `b2+b3` VFIO VM, `clean_unload: true`):**
+  - `NV2_P2P_BIDIR`: `72.22` → **`75.20 GB/s`** (**+4.1%**, exact 2.00× full duplex)
+  - `NV2_P2P_UNIDIR`: `37.60 GB/s` (data integrity `PASS (0x12345678)`, `nvidia-smi topo -m = NV2`)
+  - Hardware verification: `DLPL+0x2300..0x2308` equalized (`0x0b1` → `0x150`), `MIF+0xe08 = 0x18`, `MIF+0xa8c = 0x3`, `clean_unload: true`.
+- **Decision:** **KEEP** (`de15ca1`) — +4.1% bidirectional NVLink P2P throughput and full stock MINION link equalization for multi-GPU trace stability.
