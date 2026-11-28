@@ -77,11 +77,15 @@ pub const MINION_DL_CMD_BASE: u32 = 0x00a0_6900;
 const DL_CMD_READY: u32 = 0x8000_0000;
 const DL_CMD_FAULT: u32 = 0x4000_0000;
 
-/// MINION DLCMD opcodes on GV100 (`_nv047367rm`, `_nv038279rm`, `_nv038544rm`, `_nv037898rm`, `_nv038309rm`).
+/// MINION DLCMD opcodes on GV100 (`_nv047367rm`, `_nv038279rm`, `_nv038544rm`, `_nv037898rm`, `_nv038309rm`, `_nv038499rm`).
 pub const DLCMD_INITPHY: u32 = 0x01;
 pub const DLCMD_INITLANEENABLE: u32 = 0x03;
 pub const DLCMD_INITDLPL: u32 = 0x04;
 pub const DLCMD_INITRXTERM: u32 = 0x05;
+/// GV100 MINION link negotiation & equalization opcodes (`_nv038499rm` modes `0x13`/`0x14`/`0x16`).
+pub const DLCMD_INITNEGOTIATE: u32 = 0x0d;
+pub const DLCMD_INITOPTIMIZE: u32 = 0x0e;
+pub const DLCMD_POST_INITOPTIMIZE: u32 = 0x0f;
 /// GV100 TX clock switch to PLL (`_nv038544rm`, called between `INITPLL` and `INITPHY`).
 pub const DLCMD_TXCLKSWITCH_PLL: u32 = 0x14;
 /// GV100 25.78125 Gbps NVLink 2.0 PLL init (`_nv047367rm`: `default (0) / 25.78125G (3) -> 0x21`,
@@ -351,10 +355,30 @@ const GV100_TLC_GPU_REGINIT: [(u32, u32); 32] = [
     (0x0a1c, 0x01ff_017f),
 ];
 
+/// Issues a non-blocking MINION DLCMD to `link` (for simultaneous two-ended link negotiation
+/// such as `DLCMD_INITNEGOTIATE`/`DLCMD_INITOPTIMIZE`/`DLCMD_POST_INITOPTIMIZE`).
+pub fn start_dlcmd<R: RegisterIo>(regs: &mut R, link: u8, cmd: u32) {
+    if usize::from(link) >= GV100_MAX_LINKS {
+        return;
+    }
+    let reg = MINION_DL_CMD_BASE + (link as u32) * 4;
+    wr(regs, reg, (cmd & 0xff) | DL_CMD_FAULT);
+}
+
+/// Returns `true` when `link`'s MINION DLCMD register reports `READY` (bit 31).
+pub fn dlcmd_is_ready<R: RegisterIo>(regs: &mut R, link: u8) -> bool {
+    if usize::from(link) >= GV100_MAX_LINKS {
+        return true;
+    }
+    let reg = MINION_DL_CMD_BASE + (link as u32) * 4;
+    (rd(regs, reg) & DL_CMD_READY) != 0
+}
+
 /// Initializes per-link NVLMIF credits and RX/TX `BUFFER_READY` on `link`
-/// (`_nv038151rm` / `ioctrlInitializeMif_GV100` at `0x6958b00`).
+/// (`_nv038151rm` / `ioctrlInitializeMif_GV100` at `0x6958b00` + `_nv037932rm` at `0x6958ca0`).
 /// MIF bridges HSHUB to NVLTLC; without `+0xdfc=1` and `+0xa7c=1`, `FBFLUSH`
-/// stalls permanently once `HSHUB_CONFIG0` routes a peer over NVLink.
+/// stalls permanently once `HSHUB_CONFIG0` routes a peer over NVLink, and without
+/// `_nv037932rm` (`+0xe08=0x18`, `+0xa8c=0x3`) MIF stays at 4 credits instead of 24.
 pub fn init_mif<R: RegisterIo>(regs: &mut R, link: u8) {
     if usize::from(link) >= GV100_MAX_LINKS {
         return;
@@ -362,8 +386,10 @@ pub fn init_mif<R: RegisterIo>(regs: &mut R, link: u8) {
     let base = link_mif_base(link);
     wr(regs, base + 0x0e0c, 0x0000_0018);
     wr(regs, base + 0x0e04, 0x0000_0018);
+    wr(regs, base + 0x0e08, 0x0000_0018);
     wr(regs, base + 0x0a90, 0x0000_0003);
     wr(regs, base + 0x0a88, 0x0000_0003);
+    wr(regs, base + 0x0a8c, 0x0000_0003);
     wr(regs, base + 0x0dfc, 0x0000_0001);
     wr(regs, base + 0x0a7c, 0x0000_0001);
 }

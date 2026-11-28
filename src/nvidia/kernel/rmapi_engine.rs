@@ -3216,6 +3216,47 @@ impl LiveEnginePool {
             return;
         }
 
+        // 3b. Run GV100 MINION link negotiation & equalization (`_nv038499rm` modes
+        //     0x13/0x14/0x16 -> DLCMD 0x0d INITNEGOTIATE, 0x0e INITOPTIMIZE, 0x0f POST_INITOPTIMIZE)
+        //     simultaneously across both ends of all newly discovered links before SAFE -> HS.
+        for &dlcmd in &[
+            nvl::DLCMD_INITNEGOTIATE,
+            nvl::DLCMD_INITOPTIMIZE,
+            nvl::DLCMD_POST_INITOPTIMIZE,
+        ] {
+            for eng in self.engines.iter_mut() {
+                if !(eng.active && eng.nvlink_ready) {
+                    continue;
+                }
+                for link in 0..6u8 {
+                    let info = eng.nvlink_links[link as usize];
+                    if !info.active && info.remote_gpu_id != 0 {
+                        nvl::start_dlcmd(eng, link, dlcmd);
+                    }
+                }
+            }
+            for _ in 0..500u32 {
+                let mut all_ready = true;
+                for eng in self.engines.iter_mut() {
+                    if !(eng.active && eng.nvlink_ready) {
+                        continue;
+                    }
+                    for link in 0..6u8 {
+                        let info = eng.nvlink_links[link as usize];
+                        if !info.active && info.remote_gpu_id != 0 {
+                            if !nvl::dlcmd_is_ready(eng, link) {
+                                all_ready = false;
+                            }
+                        }
+                    }
+                }
+                if all_ready {
+                    break;
+                }
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+        }
+
         // 4a. Issue NON-BLOCKING sublink SAFE -> HS (0x04) simultaneously on all discovered links.
         for eng in self.engines.iter_mut() {
             if !(eng.active && eng.nvlink_ready) {
