@@ -155,3 +155,20 @@ Captured full side-by-side 2-GPU VFIO BAR0 snapshots (`0000:b2:00.0` + `0000:b3:
   - `NV2_P2P_UNIDIR`: `37.60 GB/s` (data integrity `PASS (0x12345678)`, `nvidia-smi topo -m = NV2`)
   - Hardware verification: `DLPL+0x2300..0x2308` equalized (`0x0b1` → `0x150`), `MIF+0xe08 = 0x18`, `MIF+0xa8c = 0x3`, `clean_unload: true`.
 - **Decision:** **KEEP** (`de15ca1`) — +4.1% bidirectional NVLink P2P throughput and full stock MINION link equalization for multi-GPU trace stability.
+
+### R3-03: Fix GV100 `DLCMD_INITPLL` Opcode (`0x21` 20 Gbps → `0x20` 25.78125 Gbps)
+- **Hypothesis & REA evidence:** 1-CE vs. 2-CE same-direction NV2 P2P test (`1_STREAM_PUSH = 37.59`, `1_STREAM_PULL = 37.40`, `2_CE_SAME_DIR = 37.51 GB/s`) proved the `37.60 GB/s` cap was the physical NVLink line rate (`37.59 / 40.0 = 93.98%` efficiency = `20.0 Gbps`). Cross-checking `_nv047367rm` / `_nv047368rm` against `nvrm_registry.h:1934-1940` revealed a swapped enum in `nvlink_gv100.rs`: `SPEED_20G (3) -> 0x21`, while **`SPEED_25_78125G (8) / DEFAULT (0) -> 0x20`**.
+- **Files touched:** `src/nvidia/src/gpu/nvlink_gv100.rs`
+- **Baseline (`de15ca1`) vs. Candidate (2-GPU `b2+b3` VFIO VM, `clean_unload: true`):**
+  - `NV2_P2P_UNIDIR`: `37.60` → **`40.05 GB/s`** (**+6.5%**, +10.5% over initial `36.24 GB/s` baseline)
+  - `NV2_P2P_BIDIR`: `75.20` → **`79.40 GB/s`** (**+5.6%**, +10.0% over initial `72.22 GB/s` baseline)
+  - `DATA_INTEGRITY: PASS (0x12345678)`, `nvidia-smi topo -m = NV2`, `clean_unload: true`.
+- **Decision:** **KEEP** (`03a3e5d`) — Clean 1-byte stock parity fix unlocking +6.5% unidir / +5.6% bidir NVLink 2.0 throughput.
+
+### R3-04: Dedicated-GRCE 2-PCE LCE Mapping, `MIF_BASE` (`0xa044c0..5f8`), & `NV_CE_LCE` (`0x104414 = 0x0a`)
+- **Hypothesis & REA evidence:** Tested dedicated-GRCE 2-PCE LCE mapping (`0x104040..0x104060 = [2,3,4,4,0,1,0xf,0xf,0xf]`, `grce = [0,0]`), `MIF_BASE` (`0xa044c0/c8=3, 0xa045b0/f8=6`), and `NV_CE_LCE+0x14` (`0x104414..0x104814 = 0x0a`) on top of `03a3e5d`.
+- **Measured (2-GPU `b2+b3` VFIO VM, `clean_unload: true`):**
+  - 2-PCE LCE: `40.06 GB/s` unidir / `79.24 GB/s` bidir (`2_CE_SAME_DIR = 39.95 GB/s`) — zero gain.
+  - `MIF_BASE`: `40.05 GB/s` — zero gain.
+  - `0x104414 = 0x0a`: `40.05 GB/s` — zero gain.
+- **Decision:** **REVERT** — Zero measured gain; reverted cleanly to `03a3e5d`.
