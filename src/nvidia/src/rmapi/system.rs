@@ -312,6 +312,26 @@ impl SystemView for GpuTable {
     fn force_p2p(&self) -> u32 {
         self.force_p2p
     }
+    fn nvlink_link_mask(&self, local_gpu: u32, remote_gpu: u32) -> u8 {
+        let Some(gpu) = self
+            .gpus
+            .iter()
+            .flatten()
+            .find(|g| g.card.gpu_id == local_gpu)
+        else {
+            return 0;
+        };
+        let Some(facts) = gpu.facts.as_ref() else {
+            return 0;
+        };
+        let mut mask = 0u8;
+        for (idx, link) in facts.nvlink_links.iter().enumerate() {
+            if link.active && link.remote_gpu_id == remote_gpu {
+                mask |= 1u8 << idx;
+            }
+        }
+        mask
+    }
     fn fabric(&self) -> [bool; 3] {
         self.props.fabric
     }

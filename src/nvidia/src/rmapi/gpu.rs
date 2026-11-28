@@ -2455,6 +2455,8 @@ pub struct GpuFacts {
     /// Active GV100 NVLink link bitmask from `NV_PNVL_LINK_STATE` (`0xa10000 + 0x8000 * i`,
     /// bits `[7:0] == 3` ACTIVE). 0 on single-GPU VFIO / PCIe; 0x3f on 8-GPU SXM2 NVLink.
     pub active_nvlink_mask: u32,
+    /// Per-link live GV100 NVLink 2.0 topology (`active`, `remote_gpu_id`, `remote_link`).
+    pub nvlink_links: [crate::gpu::nvlink::NvlinkLiveLinkInfo; 6],
     /// GPU core temperature in Celsius from `NV_THERM_I2CS_SENSOR_00` (`0x20400`).
     pub temp_celsius: i32,
     /// `gpu+0x915` (GPU initialized / attached on hardware, used by `0x208001b2` `_nv057839rm`).
@@ -2571,6 +2573,11 @@ impl GpuFacts {
             gr_fs: None,
             ecc_enabled: false,
             active_nvlink_mask: 0,
+            nvlink_links: [crate::gpu::nvlink::NvlinkLiveLinkInfo {
+                active: false,
+                remote_gpu_id: 0,
+                remote_link: 0,
+            }; 6],
             temp_celsius: 30,
             gpu_initialized: false,
             uuid: [0; 16],
@@ -5276,11 +5283,7 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 crate::gpu::nvlink::encode_caps(profile, link_mask, link_mask, params)
             }
             CMD_NVLINK_STATUS => {
-                let profile = crate::gpu::nvlink::NvlinkProfile::for_family(
-                    crate::gpu::chip_arch::ArchFamily::Volta,
-                );
-                let link_mask = (1u64 << profile.max_links) - 1;
-                crate::gpu::nvlink::encode_status(link_mask, params)
+                crate::gpu::nvlink::encode_status_gv100(entry.gpu_id, &gpu.nvlink_links, params)
             }
             // 0x20809001 `_nv057541rm` [A][O]: NV2080_CTRL_CMD_CLK_GET_DOMAINS (8 bytes).
             CMD_CLK_GET_DOMAINS => {

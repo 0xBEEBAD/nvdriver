@@ -280,6 +280,22 @@ pub(crate) unsafe fn p2p_peer_ids(_gpu_a: u32, _gpu_b: u32) -> Option<(u8, u8)> 
     None
 }
 
+/// Returns the number of ACTIVE NVLink 2.0 links from `gpu_a` to `gpu_b` (0 if PCIe-only).
+#[cfg(not(nv_rs_edu_guest))]
+pub(crate) unsafe fn nvlink_link_count(gpu_a: u32, gpu_b: u32) -> u32 {
+    if gpu_a == 0 || gpu_b == 0 || gpu_a == gpu_b {
+        return 0;
+    }
+    (*ptr::addr_of!(LIVE_ENGINES))
+        .nvlink_mask_between(gpu_a, gpu_b)
+        .count_ones()
+}
+
+#[cfg(nv_rs_edu_guest)]
+pub(crate) unsafe fn nvlink_link_count(_gpu_a: u32, _gpu_b: u32) -> u32 {
+    0
+}
+
 /// Programs (or increments refcount on) the bidirectional GV100 hardware PCIe P2P Mailbox
 /// between `gpu_a` and `gpu_b`, returning `(peer_a_to_b, peer_b_to_a)`.
 #[cfg(not(nv_rs_edu_guest))]
@@ -515,6 +531,7 @@ pub(crate) unsafe fn activate_runtime(
     pci: *mut core::ffi::c_void,
     main_ctx_size: u64,
     bar1_base: u64,
+    nvlink_ready: bool,
     golden: &nv_rs_core::gpu::gr_golden::GoldenRegions<'_>,
 ) {
     extern "C" {
@@ -537,6 +554,18 @@ pub(crate) unsafe fn activate_runtime(
         });
     }
     (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).activate(gpu_id, pci, main_ctx_size, bar1_base, golden);
+    if nvlink_ready {
+        let engines = &mut *ptr::addr_of_mut!(LIVE_ENGINES);
+        engines.set_nvlink_ready_and_train(gpu_id);
+        engines.for_each_nvlink_state(|gid, mask, links| {
+            if let Some(f) = node.gpus.facts_mut(gid) {
+                f.active_nvlink_mask = mask;
+                for (i, link) in links.iter().enumerate() {
+                    f.nvlink_links[i] = *link;
+                }
+            }
+        });
+    }
     if let Some(f) = node.gpus.facts_mut(gpu_id) {
         let rd = |off: u64| -> u32 {
             let mut v = 0u32;

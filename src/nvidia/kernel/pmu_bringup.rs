@@ -86,6 +86,17 @@ extern "C" {
     fn nv_rs_hbm_clock_log(from_khz: u32, to_khz: u32, from_ndiv: u32, to_ndiv: u32, lock_us: u32);
     fn nv_rs_v100_p0_gpc_ndiv() -> u32;
     fn nv_rs_p0_boost_log(gpc_from_khz: u32, gpc_to_khz: u32, xbar_to_khz: u32);
+    fn nv_rs_nvlink_enabled() -> bool;
+    fn nv_rs_nvlink_boot_log(
+        gpu_id: u32,
+        booted: bool,
+        status: u32,
+        dlcmd_mask: u32,
+        safe_mask: u32,
+        cmd0_pll: u32,
+        cmd0_phy: u32,
+    );
+    fn nv_rs_pci_gpu_id(pci: *mut c_void) -> u32;
 }
 
 /// Note codes of this level. tools/run_hardware_first_open.py names them.
@@ -2142,6 +2153,92 @@ fn runtime_nvenc_boot_one(
 
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
+fn runtime_nvlink_boot(regs: &mut LockedGpuRegisters, firmware: &LoadedPack) -> bool {
+    use nv_rs_core::gpu::nvlink_gv100;
+    if !unsafe { nv_rs_nvlink_enabled() } {
+        return false;
+    }
+    if !nvlink_gv100::has_nvlink_ioctrl(regs) {
+        return false;
+    }
+    let Ok(pack) = firmware.pack() else {
+        return false;
+    };
+    let (Some(hdr_rec), Some(img_rec)) = (
+        pack.descriptor(nvlink_gv100::MINION_HEADER_DESC),
+        pack.descriptor(nvlink_gv100::MINION_UCODE_DESC),
+    ) else {
+        return false;
+    };
+    let Some(ws_store) =
+        Storage::zeroed(core::mem::size_of::<Workspace>()).filter(|s| s.aligned_for::<Workspace>())
+    else {
+        return false;
+    };
+    let workspace = unsafe { &mut *ws_store.pointer.cast::<Workspace>().as_ptr() };
+    let hdr_len = hdr_rec.header.decoded_size as usize;
+    let img_len = img_rec.header.decoded_size as usize;
+    let Some(hdr_store) = Storage::zeroed(hdr_len.max(64)) else {
+        return false;
+    };
+    let hdr_buf =
+        unsafe { core::slice::from_raw_parts_mut(hdr_store.pointer.cast::<u8>().as_ptr(), hdr_len) };
+    if firmware_unpack::unpack(
+        hdr_rec.header,
+        hdr_rec.stored,
+        hdr_buf,
+        workspace,
+        firmware_unpack::Limits {
+            max_output: hdr_len,
+            max_blocks: 4096,
+            max_symbols: 1 << 24,
+        },
+    )
+    .is_err()
+        || hdr_len < 44
+    {
+        return false;
+    }
+    let Some(img_store) = Storage::zeroed(img_len.max(4096)) else {
+        return false;
+    };
+    let img_buf =
+        unsafe { core::slice::from_raw_parts_mut(img_store.pointer.cast::<u8>().as_ptr(), img_len) };
+    if firmware_unpack::unpack(
+        img_rec.header,
+        img_rec.stored,
+        img_buf,
+        workspace,
+        firmware_unpack::Limits {
+            max_output: img_len,
+            max_blocks: 4096,
+            max_symbols: 1 << 24,
+        },
+    )
+    .is_err()
+    {
+        return false;
+    }
+    let rep = nvlink_gv100::boot_minion_and_init_links(regs, hdr_buf, img_buf, |us| unsafe {
+        nv_rs_os_busy_us(us);
+    });
+    let gpu_id = unsafe { nv_rs_pci_gpu_id(regs.pci_token()) };
+    unsafe {
+        nv_rs_nvlink_boot_log(
+            gpu_id,
+            rep.minion_booted,
+            rep.minion_status,
+            u32::from(rep.dlcmd_ok_mask),
+            u32::from(rep.safe_mask),
+            rep.diag_cmd0_pll,
+            rep.diag_cmd0_phy,
+        );
+    }
+    rep.minion_booted
+}
+
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
 fn runtime_nvenc_boot_all(regs: &mut LockedGpuRegisters, firmware: &LoadedPack) {
     let notes = Notes(regs.pci_token());
     let Ok(pack) = firmware.pack() else {
@@ -2349,15 +2446,23 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                 if let Some(nvdec_wpr_addr) = self.nvdec_wpr_addr {
                                     runtime_nvdec_boot(&mut io, nvdec_wpr_addr);
                                 }
+                                let mut nvlink_ready = false;
                                 if let Some(firmware) = self.firmware {
                                     runtime_nvenc_boot_all(io.registers, firmware);
+                                    nvlink_ready = runtime_nvlink_boot(io.registers, firmware);
                                 }
                                 let main_ctx_size = u64::from(field!(io, sizes).sizes[0]);
                                 let plan = io.parts.plan;
                                 let computed = io.parts.computed;
                                 let default_us = io.parts.fixed.default_us;
+                                let parts_ptr: *mut Parts<'_> = io.parts;
                                 let mut on_gr_reset = |regs: &mut LockedGpuRegisters| {
-                                    runtime_gr_reset_and_reload(regs, io.parts, loaded, reload)
+                                    runtime_gr_reset_and_reload(
+                                        regs,
+                                        unsafe { &mut *parts_ptr },
+                                        loaded,
+                                        reload,
+                                    )
                                 };
                                 let mut p0_restore = {
                                     let target_gpc = unsafe { nv_rs_v100_p0_gpc_ndiv() }.min(511) as u16;
@@ -2419,16 +2524,145 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                         );
                                     }
                                 };
+                                let mut on_hshub_update = |regs: &mut LockedGpuRegisters,
+                                                           c0: u32,
+                                                           c1: u32,
+                                                           c2: u32,
+                                                           c6: u32|
+                                 -> bool {
+                                    // 0) Program `NV_PFB_FBHUB_PCIE_FLUSH_SYSMEM_ADDR (0x100c10)`
+                                    // (`_nv041625rm`), HSHUB/FBHUB CG prod (`0x1facb0`, `0x100c98`),
+                                    // and sync HSHUB MMU from FBHUB MMU (`_nv045984rm`).
+                                    for (src, dst) in [
+                                        (0x0010_0c80u32, 0x001f_ac80u32),
+                                        (0x0010_0cc4u32, 0x001f_acc4u32),
+                                        (0x0010_0cc8u32, 0x001f_acc8u32),
+                                        (0x0010_0cccu32, 0x001f_acccu32),
+                                    ] {
+                                        if let Ok(v) = regs.read32(src) {
+                                            let _ = regs.write32(dst, v);
+                                        }
+                                    }
+                                    let _ = regs.write32(0x001f_acb0, 0x0000_4242);
+                                    let _ = regs.write32(0x001f_acb4, 0x0000_0000);
+                                    let _ = regs.write32(0x0010_0c98, 0x0000_4242);
+                                    let _ = regs.write32(0x0010_0c9c, 0x0000_0000);
+
+                                    let cur_ltcs = regs.read32(0x0010_0800).unwrap_or(0x10);
+                                    let cur_ltcs2 = regs.read32(0x0010_0804).unwrap_or(0);
+                                    let nvlink_peer_mask = (!c0 >> 16) & 0xff;
+                                    let new_ltcs = (cur_ltcs & 0xff00_ffff) | (nvlink_peer_mask << 16);
+
+                                    let mut tmp_io = PmuIo {
+                                        registers: regs,
+                                        parts: unsafe { &mut *parts_ptr },
+                                    };
+                                    if let Some((_, mapping)) = *field!(tmp_io, buffer) {
+                                        if tmp_io.registers.read32(0x0010_0c10).unwrap_or(0) == 0 {
+                                            let _ = tmp_io.registers.write32(
+                                                0x0010_0c10,
+                                                (mapping.address >> 8) as u32,
+                                            );
+                                        }
+                                    }
+                                    let saved_budget = *field!(tmp_io, budget);
+                                    *field!(tmp_io, budget) = None;
+
+                                    // 1) `_nv058089rm` step 1 (`_nv035877rm` -> `_nv047574rm`):
+                                    // Update `HSHUB_CONFIG6/1/2/0` (`0x1fbc18`, `0x1fbc04..0x1fbc08`,
+                                    // `0x1fbc00`) via PMU `unit=0x0f, func=9` (`va 0x2bb2d`).
+                                    let mut rpc = [0u8; 0x20];
+                                    rpc[0] = 0x00;
+                                    rpc[1] = 0x0f; // RM_PMU_UNIT_CMDMGMT
+                                    rpc[2] = 0x09; // HSHUB_UPDATE
+                                    let vals = [c0, c1, c2, c6];
+                                    for (i, &v) in vals.iter().enumerate() {
+                                        let b = v.to_le_bytes();
+                                        let base = 0x10 + i * 4;
+                                        for j in 0..4 {
+                                            unsafe {
+                                                core::ptr::write_volatile(&mut rpc[base + j], b[j]);
+                                            }
+                                        }
+                                    }
+                                    let transport = field!(tmp_io, transport);
+                                    let hshub_ok = matches!(
+                                        transport.execute(&mut tmp_io, &mut rpc),
+                                        Ok(NvStatus::OK)
+                                    );
+
+                                    // 2) `_nv058089rm` step 5 (`_nv045546rm` + `_nv045547rm` + `_nv045423rm`):
+                                    // Update `0x100ec0` bits `23:16` and Level-2 `FBHUB/HSHUB_NUM_ACTIVE_LTCS`
+                                    // (`0x100800`/`0x1fbc20`) via PMU Sequencer RPC (`RM_PMU_UNIT_SEQ`,
+                                    // opcodes `0x41`/`0x42`/`0x16`, super-surface `0x206f60`).
+                                    if let Ok(ec0) = tmp_io.registers.read32(0x0010_0ec0) {
+                                        let _ = tmp_io.registers.write32(
+                                            0x0010_0ec0,
+                                            (ec0 & 0xff00_ffff) | (nvlink_peer_mask << 16),
+                                        );
+                                    }
+                                    let words: [u32; 6] = [
+                                        0x0002_0041, // LTCS (opcode 0x41, size=2 dwords)
+                                        new_ltcs,
+                                        0x0002_0042, // LTCS2 (opcode 0x42, size=2 dwords)
+                                        cur_ltcs2,
+                                        0x0002_0016, // EXIT (opcode 0x16, size=2 dwords)
+                                        0,
+                                    ];
+                                    let wrote = hshub_ok
+                                        && tmp_io
+                                            .surface_at(0x0020_6f60, 24)
+                                            .and_then(|at| {
+                                                tmp_io.bar2_bytes(at, 24, |idx| {
+                                                    let w = words[idx >> 2];
+                                                    ((w >> ((idx & 3) * 8)) & 0xff) as u8
+                                                })
+                                            })
+                                            .is_ok();
+                                    let seq_ok = if wrote {
+                                        let mut seq_rpc = [0u8; 0x20];
+                                        seq_rpc[0] = 0x00;
+                                        seq_rpc[1] = 0x02; // RM_PMU_UNIT_SEQ
+                                        seq_rpc[2] = 0x00;
+                                        seq_rpc[0x18] = 24;
+                                        let transport = field!(tmp_io, transport);
+                                        matches!(
+                                            transport.execute(&mut tmp_io, &mut seq_rpc),
+                                            Ok(NvStatus::OK)
+                                        )
+                                    } else {
+                                        false
+                                    };
+
+                                    *field!(tmp_io, budget) = saved_budget;
+                                    hshub_ok && seq_ok
+                                };
                                 crate::bar1_bringup::run_runtime_hold(
                                     io.registers,
                                     plan,
                                     computed,
                                     default_us,
                                     main_ctx_size,
+                                    nvlink_ready,
                                     &loaded.golden,
                                     &mut on_gr_reset,
                                     &mut on_tick,
+                                    &mut on_hshub_update,
                                 );
+                                if nvlink_ready
+                                    && io.registers.read32(0x001f_bc00).unwrap_or(
+                                        nv_rs_core::gpu::nvlink_gv100::HSHUB_CONFIG0_ALL_PCIE,
+                                    ) != nv_rs_core::gpu::nvlink_gv100::HSHUB_CONFIG0_ALL_PCIE
+                                {
+                                    let c6 = io.registers.read32(0x001f_bc18).unwrap_or(0);
+                                    let _ = on_hshub_update(
+                                        io.registers,
+                                        nv_rs_core::gpu::nvlink_gv100::HSHUB_CONFIG0_ALL_PCIE,
+                                        0,
+                                        0,
+                                        c6,
+                                    );
+                                }
                                 if let Some(orig_coeff) = hbm_restore {
                                     let _ = nv_rs_core::gpu::hbm_clock::restore_gv100_hbm(
                                         io.registers,

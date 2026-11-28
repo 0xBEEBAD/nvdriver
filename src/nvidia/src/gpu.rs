@@ -88,6 +88,7 @@ pub mod multi_gpu;
 pub mod nvdec_hs_inputs;
 pub mod nvdec_hs_run;
 pub mod nvlink;
+pub mod nvlink_gv100;
 pub mod pf;
 pub mod pf_construct;
 pub mod pmu_bar2;

@@ -234,7 +234,7 @@ pub fn boost_gv100_p0<R: RegisterIo, D: FnMut(u32)>(
     if target_gpc_ndiv == 0 {
         return P0BoostStatus::Disabled;
     }
-    if target_gpc_ndiv < MIN_SAFE_GPC_NDIV || target_gpc_ndiv > MAX_SAFE_GPC_NDIV {
+    if !(MIN_SAFE_GPC_NDIV..=MAX_SAFE_GPC_NDIV).contains(&target_gpc_ndiv) {
         return P0BoostStatus::InvalidTarget(target_gpc_ndiv);
     }
 
@@ -459,8 +459,14 @@ mod tests {
         };
         assert_eq!(rd(&mut gpu, VID0_PWM_0), P0_VID_PERIOD);
         assert_eq!(rd(&mut gpu, VID0_PWM_1), vid_duty_for_ndiv(190));
-        assert_eq!((rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 190);
-        assert_eq!((rd(&mut gpu, NAFLL_XBAR + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 176);
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            190
+        );
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_XBAR + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            176
+        );
 
         // Cool (40 C): no change
         assert_eq!(thermal_tick_gv100_p0(&mut gpu, &mut saved, |_| {}), None);
@@ -470,26 +476,38 @@ mod tests {
             thermal_tick_gv100_p0(&mut gpu, &mut saved, |_| {}),
             Some((76, 1_350_000))
         );
-        assert_eq!((rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 180);
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            180
+        );
         // Hot (82 C): step down to 1200 MHz
         gpu.regs.insert(THERM_TEMP_C, 82);
         assert_eq!(
             thermal_tick_gv100_p0(&mut gpu, &mut saved, |_| {}),
             Some((82, 1_200_000))
         );
-        assert_eq!((rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 160);
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            160
+        );
         // Cooldown (68 C): recover back to 1425 MHz
         gpu.regs.insert(THERM_TEMP_C, 68);
         assert_eq!(
             thermal_tick_gv100_p0(&mut gpu, &mut saved, |_| {}),
             Some((68, 1_425_000))
         );
-        assert_eq!((rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 190);
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            190
+        );
 
         restore_gv100_p0(&mut gpu, saved, |_| {});
         assert_eq!(rd(&mut gpu, VID0_PWM_0), 0x0000_0360);
         assert_eq!(rd(&mut gpu, VID0_PWM_1), 0x0000_0000);
-        assert_eq!((rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff, 74);
+        assert_eq!(
+            (rd(&mut gpu, NAFLL_GPC + NAFLL_OFF_SW_FREQ_REQ) >> 4) & 0x1ff,
+            74
+        );
     }
 
     #[test]

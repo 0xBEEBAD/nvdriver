@@ -157,6 +157,106 @@ pub fn encode_status(enabled_mask: u64, out: &mut [u8]) -> NvStatus {
     NvStatus::OK
 }
 
+/// Per-link live state for `encode_status_gv100`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NvlinkLiveLinkInfo {
+    pub active: bool,
+    pub remote_gpu_id: u32,
+    pub remote_link: u8,
+}
+
+/// Encodes full `NV2080_CTRL_CMD_NVLINK_GET_NVLINK_STATUS` (`0x20803002`, 13344 bytes)
+/// for GV100 NVLink 2.0, including per-link `NV2080_CTRL_NVLINK_LINK_STATUS_INFO`
+/// entries (`0xd0` bytes each starting at `+0x20`) so `nvidia-smi nvlink --status`,
+/// `nvidia-smi topo -m`, and UVM `gpu_ops::usable_links` see live active NV2/NV1 links.
+pub fn encode_status_gv100(
+    local_gpu_id: u32,
+    links: &[NvlinkLiveLinkInfo; 6],
+    out: &mut [u8],
+) -> NvStatus {
+    let st = encode_status(0x3f, out);
+    if st != NvStatus::OK {
+        return st;
+    }
+    let put32 = |buf: &mut [u8], off: usize, v: u32| {
+        buf[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    };
+    let put16 = |buf: &mut [u8], off: usize, v: u16| {
+        buf[off..off + 2].copy_from_slice(&v.to_le_bytes());
+    };
+    let put64 = |buf: &mut [u8], off: usize, v: u64| {
+        buf[off..off + 8].copy_from_slice(&v.to_le_bytes());
+    };
+    let local_domain = (local_gpu_id >> 16) & 0xffff;
+    let local_bus = ((local_gpu_id >> 8) & 0xff) as u16;
+    let local_dev = (local_gpu_id & 0xff) as u16;
+
+    for (idx, info) in links.iter().enumerate() {
+        let base = 0x20 + idx * 0xd0;
+        if base + 0xd0 > out.len() {
+            break;
+        }
+        // +0x00 capsTbl: VALID|ACTIVE|P2P|SYSMEM|P2P_ATOMICS|SYSMEM_ATOMICS
+        put32(out, base, 0x0000_01ff);
+        out[base + 0x04] = 1; // phyType = NVHS
+        out[base + 0x05] = 8; // subLinkWidth = 8 lanes (NVLink 2.0)
+                              // +0x08 linkState: 3 = ACTIVE, 0 = INIT
+        put32(out, base + 0x08, if info.active { 3 } else { 0 });
+        // +0x0c rxSublinkStatus, +0x0d txSublinkStatus: 0 = HS, 3 = OFF
+        out[base + 0x0c] = if info.active { 0 } else { 3 };
+        out[base + 0x0d] = if info.active { 0 } else { 3 };
+        out[base + 0x0e] = 0; // bLaneReversal
+        out[base + 0x0f] = 2; // nvlinkVersion = 2.0
+        out[base + 0x10] = 2; // nciVersion = 2.0
+        out[base + 0x11] = 2; // phyVersion = 2.0
+        if info.active {
+            // GV100 NVLink 2.0: 25.781 GB/s line rate, 25.000 GB/s data rate.
+            put32(out, base + 0x14, 25_781_000); // nvlinkLinkClockKHz
+            put32(out, base + 0x18, 156_250); // nvlinkCommonClockSpeedKHz
+            put32(out, base + 0x1c, 156_250); // nvlinkRefClkSpeedKHz
+            put32(out, base + 0x20, 156); // nvlinkCommonClockSpeedMhz
+            put32(out, base + 0x24, 25_781); // nvlinkLineRateMbps
+            put32(out, base + 0x28, 25_781); // nvlinkLinkClockMhz
+            out[base + 0x2c] = 1; // nvlinkRefClkType = NVHS
+            put32(out, base + 0x30, 25_000_000); // nvlinkLinkDataRateKiBps
+            put32(out, base + 0x34, 156); // nvlinkRefClkSpeedMhz
+            out[base + 0x38] = 1; // connected
+            out[base + 0x39] = 0; // loopProperty = NONE
+            out[base + 0x3a] = info.remote_link;
+            out[base + 0x3b] = idx as u8;
+
+            // remoteDeviceInfo at +0x60 (NV2080_CTRL_NVLINK_DEVICE_INFO, 0x30 bytes):
+            //   +0x00 deviceIdFlags (1 = PCI), +0x04 domain, +0x08 bus, +0x0a device,
+            //   +0x0c function, +0x10 pciDeviceId, +0x18 deviceType (2 = GPU)
+            let rem_base = base + 0x60;
+            let rem_domain = (info.remote_gpu_id >> 16) & 0xffff;
+            let rem_bus = ((info.remote_gpu_id >> 8) & 0xff) as u16;
+            let rem_dev = (info.remote_gpu_id & 0xff) as u16;
+            put32(out, rem_base, 1); // FLAGS_PCI
+            put32(out, rem_base + 0x04, rem_domain);
+            put16(out, rem_base + 0x08, rem_bus);
+            put16(out, rem_base + 0x0a, rem_dev);
+            put16(out, rem_base + 0x0c, 0);
+            put32(out, rem_base + 0x10, 0x1db5_10de);
+            put64(out, rem_base + 0x18, 2); // DEVICE_TYPE_GPU
+        } else {
+            out[base + 0x38] = 0;
+            out[base + 0x3b] = idx as u8;
+            put64(out, base + 0x60 + 0x18, 0xff); // DEVICE_TYPE_NONE
+        }
+        // localDeviceInfo at +0x90:
+        let loc_base = base + 0x90;
+        put32(out, loc_base, 1); // FLAGS_PCI
+        put32(out, loc_base + 0x04, local_domain);
+        put16(out, loc_base + 0x08, local_bus);
+        put16(out, loc_base + 0x0a, local_dev);
+        put16(out, loc_base + 0x0c, 0);
+        put32(out, loc_base + 0x10, 0x1db5_10de);
+        put64(out, loc_base + 0x18, 2); // DEVICE_TYPE_GPU
+    }
+    NvStatus::OK
+}
+
 /// Per-link stride (`0x108` bytes = `0x42` dwords) in `NV2080_CTRL_CMD_NVLINK_GET_ERR_INFO`
 /// (`0x20803003`, `_nv057754rm`).
 pub const ERR_INFO_LINK_STRIDE: usize = 0x108;

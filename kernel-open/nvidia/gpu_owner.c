@@ -32,12 +32,16 @@ struct nv_rs_gpu_owner {
     struct completion runtime_stop;
     struct completion runtime_stopped;
     struct completion runtime_gr_reset_done;
+    struct completion runtime_hshub_done;
     wait_queue_head_t runtime_wq;
     bool runtime_started;
     bool runtime_parked;
     bool runtime_stop_req;
     bool runtime_gr_reset_req;
     int runtime_gr_reset_rc;
+    bool runtime_hshub_req;
+    u32 runtime_hshub_cfg[4];
+    int runtime_hshub_rc;
     int runtime_error;
 };
 static DEFINE_SPINLOCK(registry_lock);
@@ -84,6 +88,26 @@ void nv_rs_p0_boost_log(u32 gpc_from_khz, u32 gpc_to_khz, u32 xbar_to_khz)
             gpc_from_khz / 1000, (gpc_from_khz % 1000) / 100,
             gpc_to_khz / 1000, (gpc_to_khz % 1000) / 100,
             xbar_to_khz / 1000, (xbar_to_khz % 1000) / 100);
+}
+static bool nvlink = true;
+module_param(nvlink, bool, 0444);
+MODULE_PARM_DESC(nvlink, "Automatically bring up GV100 NVLink 2.0 (MINION + AN0 discovery + ACTIVE + HSHUB) on all NVLink GPUs (default: 1)");
+bool nv_rs_nvlink_enabled(void) { return nvlink; }
+void nv_rs_nvlink_boot_log(u32 gpu_id, bool booted, u32 status, u32 dlcmd_mask, u32 safe_mask,
+                           u32 cmd0_pll, u32 cmd0_phy)
+{
+    pr_info("nvidia_rs: GV100 NVLink MINION gpu=0x%08x booted=%u status=0x%08x dlcmd_mask=0x%02x safe_mask=0x%02x pll0=0x%08x phy0=0x%08x\n",
+            gpu_id, booted ? 1u : 0u, status, dlcmd_mask, safe_mask, cmd0_pll, cmd0_phy);
+}
+void nv_rs_nvlink_link_log(u32 gpu_a, u32 link_a, u32 gpu_b, u32 link_b, u32 state_a, u32 state_b)
+{
+    pr_info("nvidia_rs: GV100 NVLink ACTIVE gpu=0x%08x:L%u <-> gpu=0x%08x:L%u (state=%u/%u)\n",
+            gpu_a, link_a, gpu_b, link_b, state_a, state_b);
+}
+void nv_rs_nvlink_hshub_log(u32 gpu_id, u32 peer_id, u32 link_mask, u32 cfg0, u32 cfg1, u32 cfg2)
+{
+    pr_info("nvidia_rs: GV100 NVLink HSHUB gpu=0x%08x peer=%u mask=0x%02x cfg0=0x%08x cfg1=0x%08x cfg2=0x%08x\n",
+            gpu_id, peer_id, link_mask, cfg0, cfg1, cfg2);
 }
 #define NV_RS_MAX_RUNTIME_OWNERS 32
 static DEFINE_MUTEX(runtime_owner_lock);
@@ -151,11 +175,17 @@ int nv_rs_runtime_park_wait(struct nv_rs_pci *pci)
         complete(&owner->runtime_ready);
     }
     wait_event_timeout(owner->runtime_wq,
-                       READ_ONCE(owner->runtime_stop_req) || READ_ONCE(owner->runtime_gr_reset_req),
+                       READ_ONCE(owner->runtime_stop_req) ||
+                           READ_ONCE(owner->runtime_gr_reset_req) ||
+                           READ_ONCE(owner->runtime_hshub_req),
                        msecs_to_jiffies(1000));
     if (READ_ONCE(owner->runtime_gr_reset_req) && !READ_ONCE(owner->runtime_stop_req)) {
         WRITE_ONCE(owner->runtime_gr_reset_req, false);
         return 1;
+    }
+    if (READ_ONCE(owner->runtime_hshub_req) && !READ_ONCE(owner->runtime_stop_req)) {
+        WRITE_ONCE(owner->runtime_hshub_req, false);
+        return 3;
     }
     if (!READ_ONCE(owner->runtime_stop_req))
         return 2;
@@ -169,7 +199,49 @@ void nv_rs_runtime_park(struct nv_rs_pci *pci)
     while ((ev = nv_rs_runtime_park_wait(pci)) != 0) {
         if (ev == 1)
             nv_rs_runtime_gr_reset_complete(pci, -ENOSYS);
+        else if (ev == 3)
+            nv_rs_runtime_hshub_complete(pci, -ENOSYS);
     }
+}
+
+void nv_rs_runtime_hshub_get_args(struct nv_rs_pci *pci, u32 *out_cfg4)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    if (!owner || !out_cfg4)
+        return;
+    out_cfg4[0] = owner->runtime_hshub_cfg[0];
+    out_cfg4[1] = owner->runtime_hshub_cfg[1];
+    out_cfg4[2] = owner->runtime_hshub_cfg[2];
+    out_cfg4[3] = owner->runtime_hshub_cfg[3];
+}
+
+void nv_rs_runtime_hshub_complete(struct nv_rs_pci *pci, int rc)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    if (!owner)
+        return;
+    owner->runtime_hshub_rc = rc;
+    complete(&owner->runtime_hshub_done);
+}
+
+int nv_rs_runtime_request_hshub_update(struct nv_rs_pci *pci, u32 cfg0, u32 cfg1, u32 cfg2, u32 cfg6)
+{
+    struct nv_rs_gpu_owner *owner = find_runtime_owner(pci);
+    unsigned long left;
+    if (!owner || !owner->runtime_parked || READ_ONCE(owner->runtime_stop_req))
+        return -ENODEV;
+    reinit_completion(&owner->runtime_hshub_done);
+    owner->runtime_hshub_cfg[0] = cfg0;
+    owner->runtime_hshub_cfg[1] = cfg1;
+    owner->runtime_hshub_cfg[2] = cfg2;
+    owner->runtime_hshub_cfg[3] = cfg6;
+    owner->runtime_hshub_rc = -EIO;
+    WRITE_ONCE(owner->runtime_hshub_req, true);
+    wake_up(&owner->runtime_wq);
+    left = wait_for_completion_timeout(&owner->runtime_hshub_done, msecs_to_jiffies(5000));
+    if (left == 0)
+        return -ETIMEDOUT;
+    return owner->runtime_hshub_rc;
 }
 
 void nv_rs_runtime_gr_reset_complete(struct nv_rs_pci *pci, int rc)
@@ -213,6 +285,7 @@ int nv_rs_gpu_owner_runtime_start(struct nv_rs_gpu_owner *owner)
     init_completion(&owner->runtime_stop);
     init_completion(&owner->runtime_stopped);
     init_completion(&owner->runtime_gr_reset_done);
+    init_completion(&owner->runtime_hshub_done);
     init_waitqueue_head(&owner->runtime_wq);
     owner->runtime_parked = false;
     owner->runtime_stop_req = false;

@@ -63,6 +63,8 @@ extern "C" {
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_runtime_park_wait(pci: *mut c_void) -> i32;
     fn nv_rs_runtime_gr_reset_complete(pci: *mut c_void, rc: i32);
+    fn nv_rs_runtime_hshub_get_args(pci: *mut c_void, out_cfg4: *mut u32);
+    fn nv_rs_runtime_hshub_complete(pci: *mut c_void, rc: i32);
 }
 
 /// Note codes of this option. tools/run_hardware_first_open.py names them.
@@ -664,9 +666,11 @@ pub(crate) fn run_runtime_hold(
     computed: &placement::Placement,
     default_us: u32,
     main_ctx_size: u64,
+    nvlink_ready: bool,
     golden: &nv_rs_core::gpu::gr_golden::GoldenRegions<'_>,
     on_gr_reset: &mut dyn FnMut(&mut LockedGpuRegisters) -> bool,
     on_tick: &mut dyn FnMut(&mut LockedGpuRegisters),
+    on_hshub_update: &mut dyn FnMut(&mut LockedGpuRegisters, u32, u32, u32, u32) -> bool,
 ) {
     const BAR2_BASE_RUNTIME: u32 = 0x10_0000;
     const IDENTITY_BYTES: u64 = 0x7fe0_0000; // 2 GiB - 2 MiB (4 PDE0s starting at VA 0x20_0000)
@@ -724,13 +728,25 @@ pub(crate) fn run_runtime_hold(
             mapped.map_or(u32::MAX, |va| (va >> 12) as u32),
         );
         unsafe {
-            crate::rmapi_node::activate_runtime(pci, main_ctx_size, mapped.unwrap_or(0), golden);
+            crate::rmapi_node::activate_runtime(
+                pci,
+                main_ctx_size,
+                mapped.unwrap_or(0),
+                nvlink_ready,
+                golden,
+            );
             loop {
                 match nv_rs_runtime_park_wait(pci) {
                     0 => break,
                     1 => {
                         let ok = on_gr_reset(io.registers);
                         nv_rs_runtime_gr_reset_complete(pci, if ok { 0 } else { -5 });
+                    }
+                    3 => {
+                        let mut cfg = [0u32; 4];
+                        nv_rs_runtime_hshub_get_args(pci, cfg.as_mut_ptr());
+                        let ok = on_hshub_update(io.registers, cfg[0], cfg[1], cfg[2], cfg[3]);
+                        nv_rs_runtime_hshub_complete(pci, if ok { 0 } else { -5 });
                     }
                     _ => {
                         on_tick(io.registers);

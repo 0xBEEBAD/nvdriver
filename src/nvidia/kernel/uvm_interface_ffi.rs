@@ -2499,24 +2499,33 @@ pub unsafe extern "C" fn nv_rs_uvm_iface_get_p2p_caps(
     }
     let _guard = LockGuard::acquire();
     let iface = iface_mut();
-    let (peer_a, peer_b) = match (iface.device_hw_ids(dev_a), iface.device_hw_ids(dev_b)) {
+    let (peer_a, peer_b, nvlink_links) = match (iface.device_hw_ids(dev_a), iface.device_hw_ids(dev_b)) {
         (Some((g_a, _)), Some((g_b, _))) if g_a != 0 && g_b != 0 && g_a != g_b => {
+            let nvl = crate::rmapi_node::nvlink_link_count(g_a, g_b);
             match crate::rmapi_node::p2p_peer_ids(g_a, g_b) {
-                Some((pa, pb)) => (u32::from(pa), u32::from(pb)),
-                None => (INVALID_PEER_ID, INVALID_PEER_ID),
+                Some((pa, pb)) => (u32::from(pa), u32::from(pb), nvl),
+                None => (INVALID_PEER_ID, INVALID_PEER_ID, nvl),
             }
         }
-        _ => (INVALID_PEER_ID, INVALID_PEER_ID),
+        _ => (INVALID_PEER_ID, INVALID_PEER_ID, 0),
     };
     let link = PeerLink {
-        link_type: UvmLinkType::Pcie,
+        link_type: if nvlink_links > 0 {
+            UvmLinkType::NvLink2
+        } else {
+            UvmLinkType::Pcie
+        },
         peer_id_a_to_b: peer_a,
         peer_id_b_to_a: peer_b,
         egm_peer_id_a_to_b: INVALID_PEER_ID,
         egm_peer_id_b_to_a: INVALID_PEER_ID,
         optimal_write_ce_a: 0,
         optimal_write_ce_b: 0,
-        total_line_rate_mbps: 16_000,
+        total_line_rate_mbps: if nvlink_links > 0 {
+            nvlink_links * 25_781
+        } else {
+            16_000
+        },
         bar1_dma_addr: [0; 2],
         bar1_dma_size: [0; 2],
     };

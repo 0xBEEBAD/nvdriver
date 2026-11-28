@@ -199,6 +199,10 @@ pub trait SystemView {
     fn force_p2p(&self) -> u32 {
         FORCE_P2P_DEFAULT
     }
+    /// 6-bit mask of active NVLink links from `local_gpu` to `remote_gpu` (0 if PCIe-only).
+    fn nvlink_link_mask(&self, _local_gpu: u32, _remote_gpu: u32) -> u8 {
+        0
+    }
     /// System properties +0x6c, +0x6d and +0x6e, which select the fabric status of 0x136.
     fn fabric(&self) -> [bool; 3] {
         [false; 3]
@@ -393,20 +397,39 @@ pub fn p2p_get_caps_v2<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus
             params[0x90 + i] = core::hint::black_box(b);
         }
     } else {
-        // Exact `_nv000117rm` PCIe BAR1 P2P path (`p2p_type == 1`):
-        // READ (0x1) | WRITE (0x2) | PCI (0x4) | BAR1 (0x40) = 0x47; no LOOPBACK (0x20).
-        // Opt-in `force_p2p=0x211` also sets ATOMICS_SUPPORTED (0x10 -> 0x57).
-        let atomics = (system.force_p2p() & FORCE_P2P_ATOMICS_BIT) != 0;
-        let peer_caps = 0x47
-            | if atomics {
-                P2P_CAPS_ATOMICS_SUPPORTED
-            } else {
-                0
-            };
-        put(params, 0x84, peer_caps);
-        const PEER_STATUS: [u8; 12] = [0, 0, 5, 5, 0, 5, 0, 5, 5, 0, 0, 0];
-        for (i, &b) in PEER_STATUS.iter().enumerate() {
-            params[0x90 + i] = core::hint::black_box(b);
+        let mut all_nvlink = true;
+        for a in 0..raw_count {
+            let id_a = get(params, 4 * a);
+            for b in 0..raw_count {
+                let id_b = get(params, 4 * b);
+                if id_a != id_b && system.nvlink_link_mask(id_a, id_b) == 0 {
+                    all_nvlink = false;
+                }
+            }
+        }
+        if all_nvlink {
+            // Active GV100 NVLink 2.0 P2P: READ (0x01) | WRITE (0x02) | NVLINK (0x08) | ATOMICS (0x10).
+            put(params, 0x84, 0x1b);
+            const NVLINK_STATUS: [u8; 12] = [0, 0, 0, 0, 0, 5, 0, 5, 5, 0, 0, 0];
+            for (i, &b) in NVLINK_STATUS.iter().enumerate() {
+                params[0x90 + i] = core::hint::black_box(b);
+            }
+        } else {
+            // Exact `_nv000117rm` PCIe BAR1 P2P path (`p2p_type == 1`):
+            // READ (0x1) | WRITE (0x2) | PCI (0x4) | BAR1 (0x40) = 0x47; no LOOPBACK (0x20).
+            // Opt-in `force_p2p=0x211` also sets ATOMICS_SUPPORTED (0x10 -> 0x57).
+            let atomics = (system.force_p2p() & FORCE_P2P_ATOMICS_BIT) != 0;
+            let peer_caps = 0x47
+                | if atomics {
+                    P2P_CAPS_ATOMICS_SUPPORTED
+                } else {
+                    0
+                };
+            put(params, 0x84, peer_caps);
+            const PEER_STATUS: [u8; 12] = [0, 0, 5, 5, 0, 5, 0, 5, 5, 0, 0, 0];
+            for (i, &b) in PEER_STATUS.iter().enumerate() {
+                params[0x90 + i] = core::hint::black_box(b);
+            }
         }
     }
     // 0x12b (`NV0000_CTRL_CMD_SYSTEM_GET_P2P_CAPS_V2`, 8348 bytes): fill busPeerIds (+0x9c)

@@ -54,7 +54,30 @@ extern "C" {
     fn nv_rs_uvm_fault_poll_start();
     fn nv_rs_uvm_fault_poll_stop();
     fn nv_rs_runtime_request_gr_reset(pci: *mut c_void) -> i32;
+    fn nv_rs_runtime_request_hshub_update(
+        pci: *mut c_void,
+        cfg0: u32,
+        cfg1: u32,
+        cfg2: u32,
+        cfg6: u32,
+    ) -> i32;
     fn nv_rs_rmapi_os_page_phys(token: u64, page_index: u64, phys: *mut u64) -> u32;
+    fn nv_rs_nvlink_link_log(
+        gpu_a: u32,
+        link_a: u32,
+        gpu_b: u32,
+        link_b: u32,
+        state_a: u32,
+        state_b: u32,
+    );
+    fn nv_rs_nvlink_hshub_log(
+        gpu_id: u32,
+        peer_id: u32,
+        link_mask: u32,
+        cfg0: u32,
+        cfg1: u32,
+        cfg2: u32,
+    );
 }
 
 static GOLDEN_SCRATCH_INST: AtomicU64 = AtomicU64::new(0);
@@ -186,12 +209,13 @@ pub struct TsgGrCtx {
     pub vram: u64,
 }
 
-/// One GV100 hardware PCIe P2P Mailbox peer slot (`peer_id` in `0..8`).
+/// One GV100 hardware P2P peer slot (`peer_id` in `0..8`, NVLink HSHUB or PCIe Mailbox).
 #[derive(Clone, Copy)]
 pub struct P2pPeerSlot {
     pub remote_gpu_id: u32,
     pub remote_peer_id: u8,
     pub refcount: u32,
+    pub is_nvlink: bool,
 }
 
 impl P2pPeerSlot {
@@ -200,6 +224,7 @@ impl P2pPeerSlot {
             remote_gpu_id: 0,
             remote_peer_id: 0,
             refcount: 0,
+            is_nvlink: false,
         }
     }
 }
@@ -281,9 +306,11 @@ pub struct LiveEngine {
     /// Persistent kernel UVM CE channel entries per runlist so RM user runlist
     /// rebuilds (`runlist_begin`) preserve stock `nvidia-uvm.ko`'s paging channels.
     pub uvm_rl_entries: [KernelVec<(u16, u16, u64, u64)>; MAX_RUNLISTS],
-    /// GV100 hardware PCIe P2P Mailbox peer table (`0..8`, `NV_P2P_*` at BAR0 `0x139000`
-    /// and BAR1 `[0, 0x80000)` reserved in 64 KiB slots).
+    /// GV100 hardware PCIe P2P Mailbox / NVLink HSHUB peer table (`0..8`).
     pub p2p_peers: [P2pPeerSlot; 8],
+    /// GV100 NVLink 2.0 MINION ready flag and per-link active peer topology.
+    pub nvlink_ready: bool,
+    pub nvlink_links: [nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo; 6],
     /// MIG / SMC partition manager (`KMIGMGR`: disabled on GV100/Maxwell/Pascal, enabled on Ampere+).
     pub mig_mgr: KernelMigManager,
     /// Dynamic PMU clock/P-state, power, thermal, and fan control loop state.
@@ -337,6 +364,12 @@ impl LiveEngine {
             fault_ring_entries: 0,
             uvm_rl_entries: [const { KernelVec::new() }; MAX_RUNLISTS],
             p2p_peers: [P2pPeerSlot::empty(); 8],
+            nvlink_ready: false,
+            nvlink_links: [nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo {
+                active: false,
+                remote_gpu_id: 0,
+                remote_link: 0,
+            }; 6],
             mig_mgr: KernelMigManager::gv100_disabled(),
             clock_perf: ClockPerfTable::gv100_default(),
             power_policy: PowerPolicyState::gv100_default(),
@@ -1594,14 +1627,32 @@ impl LiveEngine {
         }
         self.disarm_pgraph_irq();
         if !self.pci.is_null() {
-            for (peer_id, slot) in self.p2p_peers.iter().enumerate() {
+            for peer_id in 0..8usize {
+                let slot = self.p2p_peers[peer_id];
                 if slot.remote_gpu_id != 0 {
-                    self.destroy_p2p_mailbox_slot(peer_id as u8);
+                    if slot.is_nvlink {
+                        nv_rs_core::gpu::nvlink_gv100::clear_hshub_peer(self, peer_id as u8);
+                    } else {
+                        self.destroy_p2p_mailbox_slot(peer_id as u8);
+                    }
                 }
             }
         }
         for slot in self.p2p_peers.iter_mut() {
             unsafe { core::ptr::write_volatile(slot, P2pPeerSlot::empty()) };
+        }
+        self.nvlink_ready = false;
+        for link in self.nvlink_links.iter_mut() {
+            unsafe {
+                core::ptr::write_volatile(
+                    link,
+                    nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo {
+                        active: false,
+                        remote_gpu_id: 0,
+                        remote_link: 0,
+                    },
+                );
+            }
         }
         self.used_runlists = 0;
         self.clear_and_free();
@@ -2961,9 +3012,337 @@ impl LiveEnginePool {
     #[inline(never)]
     pub fn deactivate_gpu(&mut self, gpu_id: u32) {
         for eng in self.engines.iter_mut() {
+            if eng.active && eng.gpu_id != gpu_id {
+                for link in eng.nvlink_links.iter_mut() {
+                    if link.remote_gpu_id == gpu_id {
+                        link.active = false;
+                        link.remote_gpu_id = 0;
+                        link.remote_link = 0;
+                    }
+                }
+            }
+        }
+        for eng in self.engines.iter_mut() {
             if eng.gpu_id == gpu_id && (eng.active || !eng.pci.is_null()) {
                 eng.deactivate();
             }
+        }
+    }
+
+    /// Marks `gpu_id` as MINION-ready and automatically discovers & trains all GV100
+    /// NVLink 2.0 peer links across all currently active `nvlink_ready` GPUs.
+    #[inline(never)]
+    pub fn set_nvlink_ready_and_train(&mut self, gpu_id: u32) {
+        use nv_rs_core::gpu::nvlink_gv100 as nvl;
+        if let Some(eng) = self.by_gpu_mut(gpu_id) {
+            eng.nvlink_ready = true;
+        } else {
+            return;
+        }
+        let ready_count = self
+            .engines
+            .iter()
+            .filter(|e| e.active && e.nvlink_ready)
+            .count();
+        if ready_count < 2 {
+            return;
+        }
+
+        // 1a. Exact GV100 `_nv038279rm` (`ioctrlSetupLinkPlls_GV100`) order:
+        //     - Step 1 (`_nv047367rm`): INITPLL_1 (0x21) ONLY on PLL master links (0, 2, 4).
+        //     - Step 2 (`_nv037939rm`): IOCTRL+0x800 |= 0x40.
+        //     - Step 3 (`_nv038543rm` -> `_nv021147rm`): GV100 TX clock switch to PLL via
+        //       `0x132410 |= 0x1000`, `0x22424 = (rd & 0xffffc3f8) | 0x1c17`,
+        //       `0x132420 + link*0x10 &= !1`, poll `(0x132424 + link*0x10) & 0x20 == 0`.
+        //     - Step 4: INITPHY (1) on all non-active links.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for &master in &nvl::GV100_PLL_MASTER_LINKS {
+                let slave = master + 1;
+                let st_m = nvl::link_state(eng, master);
+                let st_s = nvl::link_state(eng, slave);
+                let need_pll = (!eng.nvlink_links[master as usize].active
+                    && st_m != nvl::LINK_STATE_SWCFG
+                    && st_m != nvl::LINK_STATE_ACTIVE)
+                    || (!eng.nvlink_links[slave as usize].active
+                        && st_s != nvl::LINK_STATE_SWCFG
+                        && st_s != nvl::LINK_STATE_ACTIVE);
+                if need_pll {
+                    let _ = nvl::send_dlcmd(eng, master, nvl::DLCMD_INITPLL, |us| unsafe {
+                        nv_rs_os_busy_us(us);
+                    });
+                }
+            }
+            // `_nv037939rm`: IOCTRL+0x800 |= 0x40 between INITPLL (0x21) and clk switch.
+            nvl::enable_ioctrl_pll_clk(eng);
+            // `_nv038543rm` -> `_nv021147rm`: GV100 NVLink TX clock switch to PLL.
+            nvl::enable_nvlink_refclk(eng, |us| unsafe {
+                nv_rs_os_busy_us(us);
+            });
+        }
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                let st = nvl::link_state(eng, link);
+                if !eng.nvlink_links[link as usize].active
+                    && st != nvl::LINK_STATE_SWCFG
+                    && st != nvl::LINK_STATE_ACTIVE
+                {
+                    let _ = nvl::send_dlcmd(eng, link, nvl::DLCMD_INITPHY, |us| unsafe {
+                        nv_rs_os_busy_us(us);
+                    });
+                }
+            }
+        }
+        // 1b. RXCAL (`_nv038447rm`): enable RXCAL on links still in INIT, wait 200 us, poll done.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                let st = nvl::link_state(eng, link);
+                if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                    nvl::start_rxcal(eng, link);
+                }
+            }
+        }
+        unsafe { nv_rs_os_busy_us(200) };
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                let st = nvl::link_state(eng, link);
+                if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                    let _ = nvl::wait_rxcal_done(eng, link, 20, |us| unsafe {
+                        nv_rs_os_busy_us(us);
+                    });
+                }
+            }
+        }
+        // 1c. TX_DATA_READY (`_nv037898rm`): INITLANEENABLE (3) -> INITDLPL (4) on INIT links.
+        for &cmd in &[nvl::DLCMD_INITLANEENABLE, nvl::DLCMD_INITDLPL] {
+            for eng in self.engines.iter_mut() {
+                if !(eng.active && eng.nvlink_ready) {
+                    continue;
+                }
+                for link in 0..6u8 {
+                    let st = nvl::link_state(eng, link);
+                    if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                        let _ = nvl::send_dlcmd(eng, link, cmd, |us| unsafe {
+                            nv_rs_os_busy_us(us);
+                        });
+                    }
+                }
+            }
+        }
+        // 1d. Init NVLTLC (`_nv038166rm`) + per-link NVLMIF (`_nv038151rm`) on every
+        //     not-yet-active link (including links already in SWCFG/ACTIVE after a driver
+        //     reload), then request SWCFG/SAFE (0xf0014 / 0xf0024).
+        //     Per `nvlink_initialize.c`, do NOT write TX_SAFE (0x64) before SWCFG.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                if !eng.nvlink_links[link as usize].active {
+                    let st = nvl::link_state(eng, link);
+                    nvl::init_tlc(eng, link);
+                    nvl::init_mif(eng, link);
+                    if st == nvl::LINK_STATE_ACTIVE {
+                        nvl::request_active_to_safe(eng, link);
+                    } else if st != nvl::LINK_STATE_SWCFG {
+                        nvl::request_safe_state(eng, link);
+                    }
+                }
+            }
+        }
+        // Wait 60 ms for physical peer links to reach SAFE (SWCFG == 2).
+        for _ in 0..60u32 {
+            unsafe { nv_rs_os_busy_us(1000) };
+        }
+
+        // 2. Write unique AN0 discovery tokens on every SAFE non-ACTIVE link.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            let gid = eng.gpu_id;
+            for link in 0..6u8 {
+                if !eng.nvlink_links[link as usize].active
+                    && nvl::link_state(eng, link) == nvl::LINK_STATE_SWCFG
+                {
+                    let tok = nvl::make_discovery_token(gid, link);
+                    let _ = nvl::write_discovery_token(eng, link, tok, |us| unsafe {
+                        nv_rs_os_busy_us(us);
+                    });
+                }
+            }
+        }
+        for _ in 0..10u32 {
+            unsafe { nv_rs_os_busy_us(1000) };
+        }
+
+        // 3. Read AN0 discovery tokens and record newly discovered remote peers.
+        let mut newly_discovered = false;
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            let gid = eng.gpu_id;
+            for link in 0..6u8 {
+                if !eng.nvlink_links[link as usize].active
+                    && nvl::link_state(eng, link) == nvl::LINK_STATE_SWCFG
+                {
+                    if let Some(tok) =
+                        nvl::read_discovery_token(eng, link, |us| unsafe { nv_rs_os_busy_us(us) })
+                    {
+                        if let Some((rem_gpu, rem_link)) = nvl::parse_discovery_token(tok) {
+                            if rem_gpu != gid {
+                                eng.nvlink_links[link as usize].remote_gpu_id = rem_gpu;
+                                eng.nvlink_links[link as usize].remote_link = rem_link;
+                                newly_discovered = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !newly_discovered {
+            return;
+        }
+
+        // 4a. Issue NON-BLOCKING sublink SAFE -> HS (0x04) simultaneously on all discovered links.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                let info = eng.nvlink_links[link as usize];
+                if !info.active && info.remote_gpu_id != 0 {
+                    nvl::start_sublink_hs(eng, link);
+                }
+            }
+        }
+        // Poll SUBLINK_CHANGE status (bits 1:0 == 0 -> DONE, 1 -> BUSY, 2 -> FAULT, `_nv038539rm`)
+        // up to 500 ms before SAFE -> ACTIVE.
+        for _ in 0..500u32 {
+            let mut all_hs = true;
+            for eng in self.engines.iter_mut() {
+                if !(eng.active && eng.nvlink_ready) {
+                    continue;
+                }
+                for link in 0..6u8 {
+                    let info = eng.nvlink_links[link as usize];
+                    if !info.active && info.remote_gpu_id != 0 {
+                        if (nvl::sublink_change_status(eng, link) & 0x3) == 1 {
+                            all_hs = false;
+                        }
+                    }
+                }
+            }
+            if all_hs {
+                break;
+            }
+            unsafe { nv_rs_os_busy_us(1000) };
+        }
+        // 4b. Issue NON-BLOCKING link SAFE -> ACTIVE (0xf0034) simultaneously on all discovered links.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            for link in 0..6u8 {
+                let info = eng.nvlink_links[link as usize];
+                if !info.active && info.remote_gpu_id != 0 {
+                    nvl::request_active_state(eng, link);
+                }
+            }
+        }
+
+        // 5. Poll up to 500 ms until discovered links reach ACTIVE (state == 3).
+        for _ in 0..500u32 {
+            let mut all_up = true;
+            for eng in self.engines.iter_mut() {
+                if !(eng.active && eng.nvlink_ready) {
+                    continue;
+                }
+                for link in 0..6u8 {
+                    let info = eng.nvlink_links[link as usize];
+                    if !info.active && info.remote_gpu_id != 0 {
+                        if nvl::link_state(eng, link) != nvl::LINK_STATE_ACTIVE {
+                            all_up = false;
+                        }
+                    }
+                }
+            }
+            if all_up {
+                break;
+            }
+            unsafe { nv_rs_os_busy_us(1000) };
+        }
+
+        // 6. Finalize active flags and log every newly trained link.
+        for eng in self.engines.iter_mut() {
+            if !(eng.active && eng.nvlink_ready) {
+                continue;
+            }
+            let gid = eng.gpu_id;
+            for link in 0..6u8 {
+                let info = eng.nvlink_links[link as usize];
+                if !info.active && info.remote_gpu_id != 0 {
+                    let st = nvl::link_state(eng, link);
+                    if st == nvl::LINK_STATE_ACTIVE {
+                        eng.nvlink_links[link as usize].active = true;
+                    }
+                    unsafe {
+                        nv_rs_nvlink_link_log(
+                            gid,
+                            u32::from(link),
+                            info.remote_gpu_id,
+                            u32::from(info.remote_link),
+                            u32::from(st),
+                            u32::from(nvl::LINK_STATE_ACTIVE),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Returns the 6-bit mask of ACTIVE NVLinks from `local_gpu` to `remote_gpu`.
+    pub fn nvlink_mask_between(&self, local_gpu: u32, remote_gpu: u32) -> u8 {
+        let Some(eng) = self.by_gpu(local_gpu) else {
+            return 0;
+        };
+        let mut mask = 0u8;
+        for (idx, link) in eng.nvlink_links.iter().enumerate() {
+            if link.active && link.remote_gpu_id == remote_gpu {
+                mask |= 1u8 << idx;
+            }
+        }
+        mask
+    }
+
+    /// Iterates over all active engines with their `(gpu_id, active_mask, links)`.
+    pub fn for_each_nvlink_state(
+        &self,
+        mut f: impl FnMut(u32, u32, [nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo; 6]),
+    ) {
+        for eng in self.engines.iter() {
+            if !eng.active {
+                continue;
+            }
+            let mut mask = 0u32;
+            for (idx, link) in eng.nvlink_links.iter().enumerate() {
+                if link.active {
+                    mask |= 1u32 << idx;
+                }
+            }
+            f(eng.gpu_id, mask, eng.nvlink_links);
         }
     }
 
@@ -3086,34 +3465,76 @@ impl LiveEnginePool {
             .iter()
             .position(|s| s.remote_gpu_id == 0)? as u8;
 
-        Self::program_p2p_mailbox_one_way(
-            &self.engines[idx_a],
-            bar0_a,
-            peer_a,
-            &self.engines[idx_b],
-            bar0_b,
-            bar1_b,
-            peer_b,
-        );
-        Self::program_p2p_mailbox_one_way(
-            &self.engines[idx_b],
-            bar0_b,
-            peer_b,
-            &self.engines[idx_a],
-            bar0_a,
-            bar1_a,
-            peer_a,
-        );
+        let mask_a = self.nvlink_mask_between(gpu_a, gpu_b);
+        let mask_b = self.nvlink_mask_between(gpu_b, gpu_a);
+        let use_nvlink = mask_a != 0 && mask_b != 0;
+
+        if use_nvlink {
+            let apply_hshub = |eng: &mut LiveEngine, peer_id: u8, link_mask: u8| -> (u32, u32, u32) {
+                use nv_rs_core::gpu::nvlink_gv100 as nvl;
+                let mask = u32::from(link_mask & nvl::GV100_LINK_MASK);
+                let mut c0 = eng.rd32(u64::from(nvl::HSHUB_CONFIG0));
+                let mut c1 = eng.rd32(u64::from(nvl::HSHUB_CONFIG1));
+                let mut c2 = eng.rd32(u64::from(nvl::HSHUB_CONFIG2));
+                let c6 = eng.rd32(0x001f_bc18);
+                c0 &= !(1u32 << (16 + u32::from(peer_id)));
+                if peer_id < 4 {
+                    let shift = u32::from(peer_id) * 8;
+                    c1 = (c1 & !(0xffu32 << shift)) | (mask << shift);
+                } else {
+                    let shift = u32::from(peer_id - 4) * 8;
+                    c2 = (c2 & !(0xffu32 << shift)) | (mask << shift);
+                }
+                let rc = unsafe { nv_rs_runtime_request_hshub_update(eng.pci, c0, c1, c2, c6) };
+                if rc != 0 {
+                    // Fallback direct write when PMU is not booted/enforcing priv level.
+                    let _ = nvl::program_hshub_peer(eng, peer_id, link_mask);
+                }
+                let _ = nvl::set_use_nvlink_peer(eng, peer_id, true);
+                (
+                    eng.rd32(u64::from(nvl::HSHUB_CONFIG0)),
+                    eng.rd32(u64::from(nvl::HSHUB_CONFIG1)),
+                    eng.rd32(u64::from(nvl::HSHUB_NUM_ACTIVE_LTCS)),
+                )
+            };
+            let (c0a, c1a, c2a) = apply_hshub(&mut self.engines[idx_a], peer_a, mask_a);
+            let (c0b, c1b, c2b) = apply_hshub(&mut self.engines[idx_b], peer_b, mask_b);
+            unsafe {
+                nv_rs_nvlink_hshub_log(gpu_a, u32::from(peer_a), u32::from(mask_a), c0a, c1a, c2a);
+                nv_rs_nvlink_hshub_log(gpu_b, u32::from(peer_b), u32::from(mask_b), c0b, c1b, c2b);
+            }
+        } else {
+            Self::program_p2p_mailbox_one_way(
+                &self.engines[idx_a],
+                bar0_a,
+                peer_a,
+                &self.engines[idx_b],
+                bar0_b,
+                bar1_b,
+                peer_b,
+            );
+            Self::program_p2p_mailbox_one_way(
+                &self.engines[idx_b],
+                bar0_b,
+                peer_b,
+                &self.engines[idx_a],
+                bar0_a,
+                bar1_a,
+                peer_a,
+            );
+        }
 
         self.engines[idx_a].p2p_peers[peer_a as usize] = P2pPeerSlot {
             remote_gpu_id: gpu_b,
             remote_peer_id: peer_b,
             refcount: 1,
+            is_nvlink: use_nvlink,
         };
         self.engines[idx_b].p2p_peers[peer_b as usize] = P2pPeerSlot {
             remote_gpu_id: gpu_a,
             remote_peer_id: peer_a,
             refcount: 1,
+            is_nvlink: use_nvlink,
         };
         Some((peer_a, peer_b))
     }
@@ -3153,10 +3574,38 @@ impl LiveEnginePool {
                 self.engines[idx_b].p2p_peers[peer_b].refcount = new_rc;
             }
             if new_rc == 0 {
-                self.engines[idx_a].destroy_p2p_mailbox_slot(peer_a as u8);
+                let clear_hshub = |eng: &mut LiveEngine, peer_id: u8| {
+                    use nv_rs_core::gpu::nvlink_gv100 as nvl;
+                    if peer_id >= 8 {
+                        return;
+                    }
+                    let mut c0 = eng.rd32(u64::from(nvl::HSHUB_CONFIG0));
+                    let mut c1 = eng.rd32(u64::from(nvl::HSHUB_CONFIG1));
+                    let mut c2 = eng.rd32(u64::from(nvl::HSHUB_CONFIG2));
+                    let c6 = eng.rd32(u64::from(nvl::HSHUB_CONFIG6));
+                    c0 |= 1u32 << (16 + u32::from(peer_id));
+                    if peer_id < 4 {
+                        c1 &= !(0xffu32 << (u32::from(peer_id) * 8));
+                    } else {
+                        c2 &= !(0xffu32 << (u32::from(peer_id - 4) * 8));
+                    }
+                    let rc = unsafe { nv_rs_runtime_request_hshub_update(eng.pci, c0, c1, c2, c6) };
+                    if rc != 0 {
+                        nvl::clear_hshub_peer(eng, peer_id);
+                    }
+                };
+                if self.engines[idx_a].p2p_peers[peer_a].is_nvlink {
+                    clear_hshub(&mut self.engines[idx_a], peer_a as u8);
+                } else {
+                    self.engines[idx_a].destroy_p2p_mailbox_slot(peer_a as u8);
+                }
                 self.engines[idx_a].p2p_peers[peer_a] = P2pPeerSlot::empty();
                 if peer_b < 8 && self.engines[idx_b].p2p_peers[peer_b].remote_gpu_id == gpu_a {
-                    self.engines[idx_b].destroy_p2p_mailbox_slot(peer_b as u8);
+                    if self.engines[idx_b].p2p_peers[peer_b].is_nvlink {
+                        clear_hshub(&mut self.engines[idx_b], peer_b as u8);
+                    } else {
+                        self.engines[idx_b].destroy_p2p_mailbox_slot(peer_b as u8);
+                    }
                     self.engines[idx_b].p2p_peers[peer_b] = P2pPeerSlot::empty();
                 }
             }

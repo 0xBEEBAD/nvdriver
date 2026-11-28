@@ -70,6 +70,10 @@ UNLOAD_DIRECT = (0x114fb00,)
 #   0x114acd0  _nv046337rm: NVENC ucode image (110,336 B decoded / 59,630 B stored)
 #   0x114ae08  _nv046327rm: NVENC segment header (236 B decoded / 79 B stored)
 MSENC_DIRECT = (0x114acd0, 0x114ae08)
+# GV100 MINION (NVLink 2.0) Falcon firmware bundle (_nv037963rm -> _nv005900rm bit 3):
+#   0x114f3e0  tag 0x23: MINION ucode image (8,448 B decoded / 4,306 B stored)
+#   0x114f3f8  tag 0x18: MINION 11-word layout header (44 B decoded / 29 B stored)
+MINION_BUNDLES = (0x1143968,)
 
 parser = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -180,6 +184,13 @@ for offset in MSENC_DIRECT:
         raise SystemExit(f"descriptor {offset:#x} is already selected")
     records.append(descriptor(offset))
     seen[offset] = records[-1]
+for bundle in MINION_BUNDLES:
+    for index in range(word(bundle)):
+        entry = bundle + 8 + 16 * index
+        if pointers[entry + 8] in seen:
+            raise SystemExit(f"bundle {bundle:#x} repeats descriptor {pointers[entry + 8]:#x}")
+        records.append(descriptor(pointers[entry + 8], bundle, word(entry)))
+        seen[records[-1]["descriptor"]] = records[-1]
 if [pointers[0x11432e0 + 8 + 16 * index + 8] for index in range(word(0x11432e0))] != [
         0x114fb00, 0x114fb18] or [word(0x11432e0 + 8 + 16 * index) for index in range(2)] != [
             0x12, 0x23]:
