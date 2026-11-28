@@ -15,6 +15,8 @@
 #include <linux/mutex.h>
 #include <linux/pci.h>
 #include <linux/poll.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
@@ -106,6 +108,7 @@ struct nv_rs_rmapi_file {
 struct nv_rs_rmapi_gpu_node {
     struct miscdevice misc;
     char name[32];
+    char bdf[32];
     bool live;
     unsigned int generation;
     u64 bar0, bar0_size, bar1, bar1_size;
@@ -114,6 +117,9 @@ struct nv_rs_rmapi_gpu_node {
     void (*release)(void *cookie);
     void *cookie;
     struct nv_rs_gpu_owner *owner;
+#ifdef CONFIG_PROC_FS
+    struct proc_dir_entry *proc_dir;
+#endif
 };
 #define NV_RS_RMAPI_ATTACH_REGISTERS 32
 /* Indexed by the minor number the Rust table gave the GPU; guarded by nv_rs_rmapi_lock. */
@@ -226,6 +232,49 @@ MODULE_PARM_DESC(gsp_abi,
 static DEFINE_MUTEX(nv_rs_sysmem_pool_lock);
 static LIST_HEAD(nv_rs_sysmem_pool);
 static unsigned long nv_rs_sysmem_pool_pages;
+
+#ifdef CONFIG_PROC_FS
+static struct proc_dir_entry *nv_rs_proc_nvidia;
+static struct proc_dir_entry *nv_rs_proc_gpus;
+
+static int nv_rs_proc_params_show(struct seq_file *m, void *v)
+{
+    (void)v;
+    seq_puts(m, "ModifyDeviceFiles: 0\nDeviceFileUID: 0\nDeviceFileGID: 0\nDeviceFileMode: 438\n");
+    return 0;
+}
+
+static int nv_rs_proc_version_show(struct seq_file *m, void *v)
+{
+    (void)v;
+    seq_puts(m, "NVRM version: nvdriver (clean-room Rust) 580.178.04 (GSP-RM 620.70.06)\n");
+    return 0;
+}
+
+static void nv_rs_proc_init(void)
+{
+    if (!nv_rs_runtime_engines())
+        return;
+    nv_rs_proc_nvidia = proc_mkdir("driver/nvidia", NULL);
+    if (!nv_rs_proc_nvidia)
+        return;
+    proc_create_single("params", 0444, nv_rs_proc_nvidia, nv_rs_proc_params_show);
+    proc_create_single("version", 0444, nv_rs_proc_nvidia, nv_rs_proc_version_show);
+    nv_rs_proc_gpus = proc_mkdir("gpus", nv_rs_proc_nvidia);
+}
+
+static void nv_rs_proc_exit(void)
+{
+    if (nv_rs_proc_nvidia) {
+        proc_remove(nv_rs_proc_nvidia);
+        nv_rs_proc_nvidia = NULL;
+        nv_rs_proc_gpus = NULL;
+    }
+}
+#else
+static inline void nv_rs_proc_init(void) {}
+static inline void nv_rs_proc_exit(void) {}
+#endif
 
 static struct page *nv_rs_sysmem_pool_pop(void)
 {
@@ -1136,6 +1185,13 @@ int nv_rs_rmapi_node_gpu_add(struct pci_dev *pdev, u32 boot0)
     }
     nv_rs_modeset_register_gpu(((gpu.domain & 0xffffU) << 16) | ((u32)gpu.bus << 8) | (u32)gpu.slot,
                                gpu.domain, gpu.bus, gpu.slot, gpu.function, &pdev->dev);
+#ifdef CONFIG_PROC_FS
+    if (nv_rs_proc_gpus) {
+        snprintf(node->bdf, sizeof(node->bdf), "%04x:%02x:%02x.%u",
+                 gpu.domain, gpu.bus, gpu.slot, gpu.function);
+        node->proc_dir = proc_mkdir(node->bdf, nv_rs_proc_gpus);
+    }
+#endif
     return minor;
 }
 
@@ -1211,8 +1267,15 @@ void nv_rs_rmapi_node_gpu_remove(struct pci_dev *pdev)
     mutex_unlock(&nv_rs_rmapi_lock);
     if (owner)
         nv_rs_gpu_owner_runtime_stop(owner);
-    if (minor >= 0)
+    if (minor >= 0) {
+#ifdef CONFIG_PROC_FS
+        if (nv_rs_rmapi_gpu_nodes[minor].proc_dir) {
+            proc_remove(nv_rs_rmapi_gpu_nodes[minor].proc_dir);
+            nv_rs_rmapi_gpu_nodes[minor].proc_dir = NULL;
+        }
+#endif
         misc_deregister(&nv_rs_rmapi_gpu_nodes[minor].misc);
+    }
     nv_rs_modeset_unregister_gpu((((u32)pci_domain_nr(pdev->bus) & 0xffffU) << 16) |
                                  ((u32)pdev->bus->number << 8) | (u32)PCI_SLOT(pdev->devfn));
     if (release)
@@ -1317,6 +1380,8 @@ int nv_rs_rmapi_node_init(void)
     if (result) {
         nv_rs_rmapi_state = NULL;
         kvfree(state);
+    } else {
+        nv_rs_proc_init();
     }
     return result;
 }
@@ -1342,6 +1407,7 @@ void nv_rs_rmapi_node_exit(void)
             }
         }
     }
+    nv_rs_proc_exit();
     misc_deregister(&nv_rs_rmapi_device);
     /* Every file is released by now, and with it every client and its memory objects: the
      * list is empty and no record exists. Anything else is a leak: it is reported, and
