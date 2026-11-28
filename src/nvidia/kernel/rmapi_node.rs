@@ -563,12 +563,6 @@ pub(crate) unsafe fn activate_runtime(
                 for (i, link) in links.iter().enumerate() {
                     f.nvlink_links[i] = *link;
                 }
-                if mask != 0 {
-                    let (pce2lce, grce) = nv_rs_core::gpu::nvlink_gv100::nvlink_ce_tables(mask);
-                    f.ce = nv_rs_core::rmapi::gpu::CeState::Loaded(
-                        nv_rs_core::rmapi::providers::kernel_ce::CeMapping { pce2lce, grce },
-                    );
-                }
             }
         });
     }

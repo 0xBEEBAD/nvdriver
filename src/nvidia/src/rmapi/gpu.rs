@@ -3219,19 +3219,15 @@ pub fn gr_global_sm_order(fs: &GrFloorsweeping, params: &mut [u8]) -> NvStatus {
 ///   `presentMask = 0xff` (CE0..CE7 -> 2 GRCE + 6 async CE -> `async_engine_count = 6`).
 pub fn ce_all_caps(active_nvlink_mask: u32, params: &mut [u8]) -> NvStatus {
     clear(params);
-    const GV100_CE_CAPS_8GPU: [u16; 8] = [
+    const GV100_CE_CAPS: [u16; 8] = [
         0x01e3, 0x01e3, 0x03e4, 0x03e8, 0x01f2, 0x01f2, 0x03f0, 0x03f0,
     ];
-    // Entry [5] (`nPeers=1, maxP=2`, 2-GPU NV2): LCE 0/1 dedicated GRCE, LCE 4 dedicated 2-PCE NVLink P2P.
-    const GV100_CE_CAPS_2GPU: [u16; 5] = [0x03e1, 0x03e1, 0x03e4, 0x03e8, 0x03f0];
-    let (caps, present_mask): (&[u16], u8) = if active_nvlink_mask == 0 {
-        (&GV100_CE_CAPS_8GPU[..4], 0x0f)
-    } else if active_nvlink_mask.count_ones() <= 2 {
-        (&GV100_CE_CAPS_2GPU[..], 0x1f)
+    let (ce_count, present_mask): (usize, u8) = if active_nvlink_mask != 0 {
+        (8, 0xff)
     } else {
-        (&GV100_CE_CAPS_8GPU[..], 0xff)
+        (4, 0x0f)
     };
-    for (i, &cap) in caps.iter().enumerate() {
+    for (i, &cap) in GV100_CE_CAPS[..ce_count].iter().enumerate() {
         params[2 * i] = (cap & 0xff) as u8;
         params[2 * i + 1] = (cap >> 8) as u8;
     }

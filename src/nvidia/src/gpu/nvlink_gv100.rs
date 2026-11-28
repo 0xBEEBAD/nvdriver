@@ -914,46 +914,6 @@ pub const fn parse_discovery_token(token: u64) -> Option<(u32, u8)> {
     Some((gpu_id, link))
 }
 
-/// Exact GV100 NVLink PCE-to-LCE auto-config entries from stock `580.178.04`
-/// (`_nv039739rm`, `DAT_00f8f4a0`):
-/// - Entry `[5]` (`sys=0, maxP=2, nPeers=1, expose=0x1f`, 2-GPU NV2):
-///   `pce2lce = [2, 3, 4, 4, 0, 1, 15, 15, 15]`, `grce = [0, 0]` (LCE 4 dedicated 2-PCE).
-/// - Entry `[13]` (`sys=0, maxP=2, nPeers=4, expose=0xff`, 8-GPU SXM2):
-///   `pce2lce = [2, 3, 4, 4, 5, 5, 6, 7, 15]`, `grce = [0x40000004, 0x40000005]`
-///   (LCE 4 & 5 each 2-PCE, shared with GRCE 0/1; LCE 6 & 7 each 1-PCE).
-pub const CE_PCE2LCE_CONFIG_BASE: u32 = 0x0010_4040;
-pub const CE_GRCE_CONFIG_BASE: u32 = 0x0010_4034;
-pub const GV100_NVLINK_1PEER_PCE2LCE: [u32; 9] = [2, 3, 4, 4, 0, 1, 0xf, 0xf, 0xf];
-pub const GV100_NVLINK_1PEER_GRCE: [u32; 2] = [0, 0];
-pub const GV100_NVLINK_PCE2LCE: [u32; 9] = [2, 3, 4, 4, 5, 5, 6, 7, 0xf];
-pub const GV100_NVLINK_GRCE: [u32; 2] = [0x4000_0004, 0x4000_0005];
-
-/// Returns the stock GV100 `(pce2lce, grce)` tables for `active_link_mask`.
-#[inline]
-pub const fn nvlink_ce_tables(active_link_mask: u32) -> ([u32; 9], [u32; 2]) {
-    if active_link_mask.count_ones() <= 2 {
-        (GV100_NVLINK_1PEER_PCE2LCE, GV100_NVLINK_1PEER_GRCE)
-    } else {
-        (GV100_NVLINK_PCE2LCE, GV100_NVLINK_GRCE)
-    }
-}
-
-/// Programs GV100 Copy Engine PCE-to-LCE and GRCE sharing registers for active NVLink 2.0
-/// peers (`0x104040..0x104060`, `0x104034..0x104038`) so NV2 P2P uses 2 PCEs per LCE.
-pub fn program_ce_pce2lce_nvlink<R: RegisterIo>(regs: &mut R, active_link_mask: u32) {
-    let (pce2lce, grce) = nvlink_ce_tables(active_link_mask);
-    let mut p = 0usize;
-    while p < pce2lce.len() {
-        let _ = regs.write32(CE_PCE2LCE_CONFIG_BASE + (p as u32) * 4, pce2lce[p]);
-        p += 1;
-    }
-    let mut g = 0usize;
-    while g < grce.len() {
-        let _ = regs.write32(CE_GRCE_CONFIG_BASE + (g as u32) * 4, grce[g]);
-        g += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3285,23 +3285,18 @@ impl LiveEnginePool {
             unsafe { nv_rs_os_busy_us(1000) };
         }
 
-        // 6. Finalize active flags, program 2-PCE NVLink CE mapping, and log newly trained links.
+        // 6. Finalize active flags and log every newly trained link.
         for eng in self.engines.iter_mut() {
             if !(eng.active && eng.nvlink_ready) {
                 continue;
             }
             let gid = eng.gpu_id;
-            let mut active_mask = 0u32;
             for link in 0..6u8 {
                 let info = eng.nvlink_links[link as usize];
-                if info.active {
-                    active_mask |= 1u32 << link;
-                }
                 if !info.active && info.remote_gpu_id != 0 {
                     let st = nvl::link_state(eng, link);
                     if st == nvl::LINK_STATE_ACTIVE {
                         eng.nvlink_links[link as usize].active = true;
-                        active_mask |= 1u32 << link;
                     }
                     unsafe {
                         nv_rs_nvlink_link_log(
@@ -3314,9 +3309,6 @@ impl LiveEnginePool {
                         );
                     }
                 }
-            }
-            if active_mask != 0 {
-                nvl::program_ce_pce2lce_nvlink(eng, active_mask);
             }
         }
     }
