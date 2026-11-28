@@ -27,6 +27,12 @@ pub const MAX_GPUS: usize = 32;
 pub const INVALID_ID: u32 = 0xffff_ffff;
 /// `NV0000_CTRL_GPU_ATTACH_ALL_PROBED_IDS`.
 pub const ATTACH_ALL_PROBED: u32 = 0xffff;
+/// Default `force_p2p` override bitmask (`0x11` = PCIe BAR1 P2P Read + Write unlocked).
+pub const FORCE_P2P_DEFAULT: u32 = 0x11;
+/// Opt-in bit in `force_p2p` (`0x211`) to advertise PCIe P2P Atomics (`NV0000_CTRL_SYSTEM_GET_P2P_CAPS_ATOMICS_SUPPORTED`).
+pub const FORCE_P2P_ATOMICS_BIT: u32 = 0x200;
+/// `NV0000_CTRL_SYSTEM_GET_P2P_CAPS_ATOMICS_SUPPORTED` (bit 4).
+pub const P2P_CAPS_ATOMICS_SUPPORTED: u32 = 1 << 4;
 
 pub const CMD_BUILD_VERSION: u32 = 0x101;
 pub const CMD_P2P_GET_CAPS_V2: u32 = 0x127;
@@ -188,6 +194,10 @@ pub trait SystemView {
     /// System property +0x67, reported by 0x27b.
     fn memop(&self) -> bool {
         false
+    }
+    /// Configurable PCIe P2P override (`force_p2p`, default `0x11`; `0x211` adds P2P Atomics).
+    fn force_p2p(&self) -> u32 {
+        FORCE_P2P_DEFAULT
     }
     /// System properties +0x6c, +0x6d and +0x6e, which select the fabric status of 0x136.
     fn fabric(&self) -> [bool; 3] {
@@ -385,7 +395,15 @@ pub fn p2p_get_caps_v2<S: SystemView>(system: &S, params: &mut [u8]) -> NvStatus
     } else {
         // Exact `_nv000117rm` PCIe BAR1 P2P path (`p2p_type == 1`):
         // READ (0x1) | WRITE (0x2) | PCI (0x4) | BAR1 (0x40) = 0x47; no LOOPBACK (0x20).
-        put(params, 0x84, 0x47);
+        // Opt-in `force_p2p=0x211` also sets ATOMICS_SUPPORTED (0x10 -> 0x57).
+        let atomics = (system.force_p2p() & FORCE_P2P_ATOMICS_BIT) != 0;
+        let peer_caps = 0x47
+            | if atomics {
+                P2P_CAPS_ATOMICS_SUPPORTED
+            } else {
+                0
+            };
+        put(params, 0x84, peer_caps);
         const PEER_STATUS: [u8; 12] = [0, 0, 5, 5, 0, 5, 0, 5, 5, 0, 0, 0];
         for (i, &b) in PEER_STATUS.iter().enumerate() {
             params[0x90 + i] = core::hint::black_box(b);
@@ -552,7 +570,13 @@ pub fn p2p_caps_matrix(system: &dyn SystemView, params: &mut [u8]) -> NvStatus {
                 return status::INVALID_ARGUMENT;
             }
             let idx = a * 8 + b;
-            let caps = if id_a == id_b { 0x67 } else { 0x47 };
+            let peer_caps = 0x47
+                | if (system.force_p2p() & FORCE_P2P_ATOMICS_BIT) != 0 {
+                    P2P_CAPS_ATOMICS_SUPPORTED
+                } else {
+                    0
+                };
+            let caps = if id_a == id_b { 0x67 } else { peer_caps };
             put(params, 72 + 4 * idx, caps);
         }
     }
@@ -1003,5 +1027,51 @@ pub(crate) mod tests {
         assert_eq!(get(&mat, 72 + 4), 0x47); // (0,1) PCIe BAR1 P2P
         assert_eq!(get(&mat, 72 + 4 * 8), 0x47); // (1,0) PCIe BAR1 P2P
         assert_eq!(get(&mat, 72 + 4 * 9), 0x67); // (1,1) loopback
+    }
+
+    #[test]
+    fn p2p_get_caps_v2_and_matrix_force_p2p_atomics_opt_in() {
+        struct TwoGpusAtomics;
+        impl SystemView for TwoGpusAtomics {
+            fn probed(&self, _: usize) -> Option<ProbedGpu> {
+                None
+            }
+            fn attached(&self, index: usize) -> Option<AttachedGpu> {
+                let ids = [0x0100, 0x0200];
+                ids.get(index).map(|&gpu_id| AttachedGpu {
+                    gpu_id,
+                    gpu_instance: index as u32,
+                    device_instance: index as u32,
+                    subdevice_instance: 0,
+                    board_id: 0,
+                    numa_id: INVALID_ID,
+                    sli_status: 0,
+                    flags: IdFlags::default(),
+                })
+            }
+            fn imex_channel_count(&self) -> u32 {
+                0
+            }
+            fn force_p2p(&self) -> u32 {
+                0x211
+            }
+        }
+        let mut buf = [0u8; 176];
+        put(&mut buf, 0, 0x0100);
+        put(&mut buf, 4, 0x0200);
+        put(&mut buf, 0x80, 2);
+        assert_eq!(p2p_get_caps_v2(&TwoGpusAtomics, &mut buf), status::OK);
+        assert_eq!(get(&buf, 0x84), 0x57); // 0x47 | ATOMICS (0x10)
+
+        let mut mat = [0u8; 1352];
+        put(&mut mat, 0, 2);
+        put(&mut mat, 4, 0);
+        put(&mut mat, 8, 0x0100);
+        put(&mut mat, 12, 0x0200);
+        assert_eq!(p2p_caps_matrix(&TwoGpusAtomics, &mut mat), status::OK);
+        assert_eq!(get(&mat, 72), 0x67);
+        assert_eq!(get(&mat, 72 + 4), 0x57);
+        assert_eq!(get(&mat, 72 + 4 * 8), 0x57);
+        assert_eq!(get(&mat, 72 + 4 * 9), 0x67);
     }
 }

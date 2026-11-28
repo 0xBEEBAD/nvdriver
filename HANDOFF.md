@@ -4,7 +4,16 @@ Written 2026-11-23 UTC for an agent taking over; updated **2026-11-24 07:00 UTC*
 of every step, is preserved unchanged as `reports/HANDOFF-history-through-2026-11-20.md`. This
 file is the current entry point; go to the history file for detail on any item.
 
-## 0. Latest status (2026-11-28 00:38 UTC)
+## 0. Latest status (2026-11-28 02:06 UTC)
+
+- **PORTED 5 IMPROVEMENTS FROM `open-gpu-kernel-modules` FORK (`620.70.06`) INTO `nvdriver` & VERIFIED ON `nvidia_rs.ko` (`2ea47187ba1ab37c05a88d4918ffe2ddea61fbe80c4338d34b0f336734f4672e`): `30/30 validate_all.sh` (`862` TESTS) + `119/119 mock_gv100_diff.py` (`0` DIFFS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 1000`) + LIVE V100 VFIO CUDA PARITY SUITE v19 (`passed: true, clean_unload: true`)!**
+  - **Unified-Memory / Integrated (`ZERO_FB` / ATS, e.g. GB10 / DGX Spark) THP In-Place Fault Policy & 2 MiB PMD Coalescing (`src/nvidia/src/uvm/replayable_faults.rs`, `src/nvidia/kernel/uvm_node.rs`):** Added `AtsServiceMode::{PopulateInPlaceThp, MigratePageable}`, `select_ats_service_mode()`, `coalesce_2m_pmd_base()`, and 2 MiB PDE0 coalescing in `ManagedFaultMapper::map_fault_page()` so physically contiguous 2 MiB-aligned managed ranges map as 2 MiB PMDs instead of splitting into 512 × 4 KiB PTEs.
+  - **Client-Close System Memory Page-Pool Trim (`kernel-open/nvidia/rmapi_node.c`):** Added `system_memory_pool_retain_mb` / `NVreg_SystemMemoryPoolRetainMB` (`int`, default `0`, `-1` disables trim, `>0` retains watermark in MiB) with lock-guarded `nv_rs_sysmem_pool` and `nv_rs_rmapi_trim_page_pools_on_client_close()` invoked on both control-fd and device-fd release outside `nv_rs_rmapi_lock` (and drained on `nv_rs_rmapi_node_exit`).
+  - **Configurable `force_p2p` Override Including PCIe P2P Atomics Opt-In (`kernel-open/nvidia/rmapi_node.c`, `src/nvidia/kernel/rmapi_node.rs`, `src/nvidia/src/rmapi/system.rs`, `src/nvidia/src/rmapi/client.rs`):** Exposed `force_p2p` / `NVreg_ForceP2P` (`uint`, default `0x11` = PCIe BAR1 P2P Read+Write; `0x211` also sets `NV0000_CTRL_SYSTEM_GET_P2P_CAPS_ATOMICS_SUPPORTED` = `0x10` -> `0x57`).
+  - **Hardened `tools/resize-bar1.sh`, `tools/nvidia-resize-bar1.service`, and `install.sh`:** Ported root-port non-NVIDIA safety guard + BAR1 sysfs/`dmesg` verification and build-first Secure Boot MOK-signing install/reload script adapted for `nvidia_rs.ko` + UVM/modeset bridges.
+  - **Live V100 VFIO Verification (`0000:3d:00.0`):** Booted `nvidia_rs.ko` with `system_memory_pool_retain_mb=0 force_p2p=0x211` and passed all 77/77 CUDA Parity Suite v19 checks (`34.4 s`, `rmmod_ok: true`, `clean_unload: true`).
+
+### Previous milestone (2026-11-28 00:38 UTC)
 
 - **END-TO-END LIVE KERNEL RUNTIME WIRING (GSP-RM, MAXWELL/PASCAL, DISPLAY/KMS, MIG, PMU) + LONG-TAIL ENTERPRISE/LEGACY SUBSYSTEMS COMPLETE & VERIFIED ON FINAL UNIFIED `nvidia_rs.ko` (`35c25b0e19754ccb0a3073929c004777a49af896ade2ce7b5bf9e5d74051f46e`): `119 / 119` UNICORN + E2E ORACLES (`0` DIFFS) + `30/30 validate_all.sh` (`860` TESTS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 1000`) + 5/5 PARALLEL LIVE V100 VFIO ZERO-REGRESSION VMs PASS (`clean_unload: true`)!**
   - **Pillar 1A & 2A — Live GSP-RM RPC Forwarding, Maxwell/Pascal Pre-GSP Runtime, MIG Routing & Dynamic PMU Loops (`gsp_bringup.rs`, `adapter_start.rs`, `rmapi_engine.rs`, `rmapi_node.rs`, `tools/oracle_live_runtime_wiring.py`):**

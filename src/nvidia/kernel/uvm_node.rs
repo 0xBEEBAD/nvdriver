@@ -1198,6 +1198,38 @@ impl FaultPageMapper for ManagedFaultMapper {
         if phys == 0 {
             return FaultMapResult::Cancel;
         }
+
+        // Finding A (integrated / unified-memory THP preservation): if the
+        // faulting VA lies inside a 2 MiB-aligned sub-range whose 512 backing
+        // pages are physically contiguous and 2 MiB-aligned, install a single
+        // 2 MiB PDE0 entry instead of splitting into 512 x 4 KiB PTEs.
+        let mut huge_2m: Option<(u64, u64)> = None;
+        if let Some(aligned_va) =
+            nv_rs_core::uvm::replayable_faults::coalesce_2m_pmd_base(va, range.base, range.pages)
+        {
+            let base_idx = ((aligned_va - range.base) / PAGE_4K) as usize;
+            let base_cpu = unsafe { ptr::read(range.cpu_pages.add(base_idx)) };
+            if !base_cpu.is_null() {
+                let base_phys = unsafe { nv_rs_uvm_cpu_to_phys(base_cpu) };
+                if base_phys != 0 && (base_phys & (PAGE_2M - 1)) == 0 {
+                    let mut contiguous = true;
+                    for i in 1..512usize {
+                        let c = unsafe { ptr::read(range.cpu_pages.add(base_idx + i)) };
+                        if c.is_null()
+                            || unsafe { nv_rs_uvm_cpu_to_phys(c) }
+                                != base_phys + (i as u64) * PAGE_4K
+                        {
+                            contiguous = false;
+                            break;
+                        }
+                    }
+                    if contiguous {
+                        huge_2m = Some((aligned_va, base_phys));
+                    }
+                }
+            }
+        }
+
         let trees = unsafe { &mut *ptr::addr_of_mut!(PAGE_TREES) };
         let mut mapped_any = false;
         let mut target_pdb = 0u64;
@@ -1205,6 +1237,20 @@ impl FaultPageMapper for ManagedFaultMapper {
         for tree in trees.iter_mut() {
             if tree.active {
                 active_trees += 1;
+                if let Some((aligned_va, base_phys)) = huge_2m {
+                    let pte = mmu_v2::make_pte_4k_kind(
+                        base_phys,
+                        false,
+                        Protection::ReadWriteAtomic,
+                        false,
+                        mmu_v2::PTE_KIND_PITCH,
+                    );
+                    if tree.write_pte_2m(aligned_va, pte) == HugeMapResult::Mapped {
+                        mapped_any = true;
+                        target_pdb = tree.root_phys;
+                        continue;
+                    }
+                }
                 if tree.map_page_4k(va, phys, false, Protection::ReadWriteAtomic, false) {
                     mapped_any = true;
                     target_pdb = tree.root_phys;

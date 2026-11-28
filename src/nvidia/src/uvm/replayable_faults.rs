@@ -447,6 +447,56 @@ pub enum FaultMapResult {
     Cancel,
 }
 
+/// Fault servicing strategy for ATS / unified-memory (`ZERO_FB`) GPUs.
+///
+/// Matches `uvm_ats_faults.c` (`service_ats_requests`): on integrated /
+/// unified-memory GPUs (e.g. GB10 / DGX Spark) where residency is a CPU NUMA
+/// node, populating the range in place preserves 2 MiB transparent huge pages
+/// (THP) via `handle_mm_fault()` instead of splitting to 4 KiB order-0 pages
+/// through `migrate_vma`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtsServiceMode {
+    /// Populate the faulting range in place, preserving 2 MiB THP PMDs.
+    PopulateInPlaceThp,
+    /// Use the standard pageable migration path (discrete GPUs, non-CPU
+    /// residency, or access-counter servicing).
+    MigratePageable,
+}
+
+/// Selects the ATS fault-servicing mode for a single request.
+#[inline]
+pub const fn select_ats_service_mode(
+    is_fault_service: bool,
+    is_integrated_gpu: bool,
+    residency_is_cpu: bool,
+) -> AtsServiceMode {
+    if is_fault_service && is_integrated_gpu && residency_is_cpu {
+        AtsServiceMode::PopulateInPlaceThp
+    } else {
+        AtsServiceMode::MigratePageable
+    }
+}
+
+/// Returns the 2 MiB-aligned base VA if `va` falls within a full 2 MiB-aligned
+/// sub-range of `[range_base, range_base + range_pages * 4096)`, allowing a
+/// single 2 MiB PMD/PDE0 mapping instead of 512 × 4 KiB PTEs.
+#[inline]
+pub const fn coalesce_2m_pmd_base(va: u64, range_base: u64, range_pages: u32) -> Option<u64> {
+    const PAGE_4K: u64 = 4096;
+    const PAGE_2M: u64 = 2 * 1024 * 1024;
+    let range_end = range_base.saturating_add((range_pages as u64).saturating_mul(PAGE_4K));
+    if va < range_base || va >= range_end {
+        return None;
+    }
+    let aligned_va = va & !(PAGE_2M - 1);
+    let aligned_end = aligned_va.saturating_add(PAGE_2M);
+    if aligned_va >= range_base && aligned_end <= range_end {
+        Some(aligned_va)
+    } else {
+        None
+    }
+}
+
 /// Callback trait connecting `ReplayableFaultRing` to the UVM page-table tree.
 pub trait FaultPageMapper {
     fn map_fault_page(&mut self, fault: &CoalescedFault) -> FaultMapResult;
@@ -1114,6 +1164,38 @@ mod tests {
         assert_eq!(
             FaultBufferRegMap::gh100(2, 0, 0),
             Err(NvStatus::INVALID_ARGUMENT)
+        );
+    }
+
+    #[test]
+    fn ats_thp_in_place_fault_policy_and_2m_coalescing() {
+        // Integrated ZERO_FB GPU (e.g. GB10 / DGX Spark) with CPU residency populates in place.
+        assert_eq!(
+            select_ats_service_mode(true, true, true),
+            AtsServiceMode::PopulateInPlaceThp
+        );
+        // Access-counter servicing, discrete GPUs, or GPU residency keep migrate_vma path.
+        assert_eq!(
+            select_ats_service_mode(false, true, true),
+            AtsServiceMode::MigratePageable
+        );
+        assert_eq!(
+            select_ats_service_mode(true, false, true),
+            AtsServiceMode::MigratePageable
+        );
+        assert_eq!(
+            select_ats_service_mode(true, true, false),
+            AtsServiceMode::MigratePageable
+        );
+
+        // 2 MiB PMD coalescing checks.
+        let base = 0x7f00_0020_0000u64;
+        assert_eq!(coalesce_2m_pmd_base(base + 0x123000, base, 512), Some(base));
+        assert_eq!(coalesce_2m_pmd_base(base + 0x1000, base, 511), None);
+        assert_eq!(coalesce_2m_pmd_base(base + 0x20_0000, base, 512), None);
+        assert_eq!(
+            coalesce_2m_pmd_base(base + 0x1000, base + 0x1000, 512),
+            None
         );
     }
 }

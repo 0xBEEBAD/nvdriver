@@ -1542,6 +1542,20 @@ pub unsafe extern "C" fn nv_rs_rmapi_set_host_bridge(
     0
 }
 
+/// Sets the PCIe P2P override bitmask (`force_p2p` module param; default `0x11`,
+/// `0x211` enables PCIe P2P Atomics).
+///
+/// # Safety
+/// `node` was initialized; the caller holds the node mutex or is in `nv_rs_rmapi_node_init`.
+#[no_mangle]
+pub unsafe extern "C" fn nv_rs_rmapi_set_force_p2p(node: *mut Node, force_p2p: u32) -> i32 {
+    if !valid(node) {
+        return EINVAL;
+    }
+    (&mut *node).gpus.force_p2p = force_p2p;
+    0
+}
+
 /// A file of the device node `minor` was released; with the last one the GPU is detached
 /// and the devices bound to it are freed. Returns the number of devices freed.
 ///

@@ -6,6 +6,7 @@
 #include <linux/fdtable.h>
 #include <linux/file.h>
 #include <linux/fs.h>
+#include <linux/highmem.h>
 #include <linux/io.h>
 #include <linux/list.h>
 #include <linux/miscdevice.h>
@@ -56,6 +57,7 @@ extern u32 nv_rs_rmapi_attach_register(u32 index);
 extern bool nv_rs_rmapi_gpu_needs_registers(void *node, u32 minor);
 extern int nv_rs_rmapi_gpu_attach_registers(void *node, u32 minor, const u32 *values, u32 count);
 extern int nv_rs_rmapi_set_host_bridge(void *node, u16 vendor, u16 device);
+extern int nv_rs_rmapi_set_force_p2p(void *node, u32 force_p2p_mask);
 extern int nv_rs_rmapi_gpu_release(void *node, u32 minor);
 extern u32 nv_rs_rmapi_register_fd(bool caller_registered, bool target_control,
                                    bool target_registered, bool same_file);
@@ -183,6 +185,100 @@ static u64 nv_rs_rmapi_alloc_total;
 static unsigned long nv_rs_rmapi_gpu_cache_flushes;
 static atomic64_t nv_rs_rmapi_kvalloc_live = ATOMIC64_INIT(0);
 
+/*
+ * System memory page pool with client-close trimming (ported from
+ * NVreg_SystemMemoryPoolRetainMB).
+ *
+ * Pooled pages are subtracted from MemAvailable until reclaimed, so on
+ * unified-memory systems (where every GPU allocation is system memory) a
+ * large pool left behind after a CUDA process exits looks like a leak.
+ *   0 (default): return all pooled pages to the OS immediately / on client close.
+ *  -1: disable trimming on client close (pool grows for reuse until unload).
+ *  >0: retain up to this many MiB across client closes.
+ */
+static int system_memory_pool_retain_mb;
+module_param(system_memory_pool_retain_mb, int, 0644);
+MODULE_PARM_DESC(system_memory_pool_retain_mb,
+                 "MiB of freed system memory pages to retain in pool on client close (0=trim all, -1=disable trim)");
+module_param_named(NVreg_SystemMemoryPoolRetainMB, system_memory_pool_retain_mb, int, 0644);
+
+/*
+ * Configurable PCIe P2P override bitmask (default 0x11 = PCIe BAR1 P2P Read+Write
+ * unlocked; pass 0x211 to also opt into PCIe P2P Atomics).
+ */
+static unsigned int force_p2p = 0x11;
+module_param(force_p2p, uint, 0444);
+MODULE_PARM_DESC(force_p2p,
+                 "PCIe P2P override bitmask (default 0x11 = Read+Write; 0x211 = Read+Write+Atomics)");
+module_param_named(NVreg_ForceP2P, force_p2p, uint, 0444);
+
+static DEFINE_MUTEX(nv_rs_sysmem_pool_lock);
+static LIST_HEAD(nv_rs_sysmem_pool);
+static unsigned long nv_rs_sysmem_pool_pages;
+
+static struct page *nv_rs_sysmem_pool_pop(void)
+{
+    struct page *page = NULL;
+    mutex_lock(&nv_rs_sysmem_pool_lock);
+    if (!list_empty(&nv_rs_sysmem_pool)) {
+        page = list_first_entry(&nv_rs_sysmem_pool, struct page, lru);
+        list_del_init(&page->lru);
+        nv_rs_sysmem_pool_pages--;
+    }
+    mutex_unlock(&nv_rs_sysmem_pool_lock);
+    if (page)
+        clear_highpage(page);
+    return page;
+}
+
+static void nv_rs_sysmem_pool_push(struct page *page)
+{
+    mutex_lock(&nv_rs_sysmem_pool_lock);
+    list_add(&page->lru, &nv_rs_sysmem_pool);
+    nv_rs_sysmem_pool_pages++;
+    mutex_unlock(&nv_rs_sysmem_pool_lock);
+}
+
+/*
+ * Trim pooled system memory pages down to at most retain_pages order-0 pages.
+ * Runs outside nv_rs_rmapi_lock in a sleepable context.
+ */
+static void nv_rs_rmapi_trim_page_pools(unsigned long retain_pages)
+{
+    LIST_HEAD(reclaim);
+    struct page *page, *tmp;
+
+    mutex_lock(&nv_rs_sysmem_pool_lock);
+    while (nv_rs_sysmem_pool_pages > retain_pages && !list_empty(&nv_rs_sysmem_pool)) {
+        page = list_last_entry(&nv_rs_sysmem_pool, struct page, lru);
+        list_move(&page->lru, &reclaim);
+        nv_rs_sysmem_pool_pages--;
+    }
+    mutex_unlock(&nv_rs_sysmem_pool_lock);
+
+    list_for_each_entry_safe(page, tmp, &reclaim, lru) {
+        list_del_init(&page->lru);
+        __free_page(page);
+    }
+}
+
+/*
+ * Called on both control-fd and per-GPU device-fd close after nv_rs_rmapi_lock
+ * is dropped, returning pooled system pages to the OS per
+ * system_memory_pool_retain_mb.
+ */
+static void nv_rs_rmapi_trim_page_pools_on_client_close(void)
+{
+    int retain_mb = READ_ONCE(system_memory_pool_retain_mb);
+    u64 retain_pages;
+
+    if (retain_mb < 0)
+        return;
+
+    retain_pages = ((u64)(unsigned int)retain_mb << 20) >> PAGE_SHIFT;
+    nv_rs_rmapi_trim_page_pools((unsigned long)retain_pages);
+}
+
 void *nv_rs_rmapi_kvzalloc(size_t size);
 void nv_rs_rmapi_kvfree(void *ptr);
 
@@ -245,8 +341,13 @@ static void nv_rs_rmapi_alloc_put(struct nv_rs_rmapi_alloc *alloc)
     if (alloc->user_pinned) {
         unpin_user_pages_dirty_lock(alloc->pages, alloc->count, alloc->writable);
     } else {
-        for (index = 0; index < alloc->count; index++)
-            __free_page(alloc->pages[index]);
+        int retain_mb = READ_ONCE(system_memory_pool_retain_mb);
+        for (index = 0; index < alloc->count; index++) {
+            if (retain_mb != 0)
+                nv_rs_sysmem_pool_push(alloc->pages[index]);
+            else
+                __free_page(alloc->pages[index]);
+        }
     }
     nv_rs_rmapi_alloc_total -= alloc->count;
     kvfree(alloc);
@@ -320,7 +421,9 @@ u32 nv_rs_rmapi_os_alloc_pages(u64 count, u64 page, bool contiguous, u32 cache, 
     if (!alloc)
         return NV_RS_STATUS_NO_MEMORY;
     for (index = 0; index < count; index++) {
-        alloc->pages[index] = alloc_page(GFP_KERNEL | __GFP_ZERO);
+        alloc->pages[index] = nv_rs_sysmem_pool_pop();
+        if (!alloc->pages[index])
+            alloc->pages[index] = alloc_page(GFP_KERNEL | __GFP_ZERO);
         if (!alloc->pages[index]) {
             while (index--)
                 __free_page(alloc->pages[index]);
@@ -652,6 +755,9 @@ static int nv_rs_rmapi_release(struct inode *inode, struct file *file)
     if (context->control)
         fput(context->control);
     kfree(context);
+    /* Return pooled system pages to the OS after client teardown (both control-fd
+     * and per-GPU device-fd closes run through here), outside nv_rs_rmapi_lock. */
+    nv_rs_rmapi_trim_page_pools_on_client_close();
     return 0;
 }
 
@@ -1192,6 +1298,7 @@ int nv_rs_rmapi_node_init(void)
             nv_rs_rmapi_set_host_bridge(state, bridge->vendor, bridge->device);
             pci_dev_put(bridge);
         }
+        nv_rs_rmapi_set_force_p2p(state, force_p2p);
     }
     nv_rs_rmapi_state = state;
     result = misc_register(&nv_rs_rmapi_device);
@@ -1238,6 +1345,7 @@ void nv_rs_rmapi_node_exit(void)
         nv_rs_rmapi_alloc_put(alloc);
     }
     nv_rs_rmapi_close(nv_rs_rmapi_state, U64_MAX);
+    nv_rs_rmapi_trim_page_pools(0);
     kvfree(nv_rs_rmapi_state);
     nv_rs_rmapi_state = NULL;
     if (atomic64_read(&nv_rs_rmapi_kvalloc_live) != 0)

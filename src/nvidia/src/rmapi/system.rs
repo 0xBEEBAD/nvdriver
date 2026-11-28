@@ -48,6 +48,8 @@ pub struct GpuTable {
     order: [u8; MAX_GPUS],
     /// `NVreg_ImexChannelCount` where IMEX channels exist; 0 otherwise.
     pub imex_channels: u32,
+    /// Configurable PCIe P2P override (`force_p2p`, default `0x11`; `0x211` opts into Atomics).
+    pub force_p2p: u32,
     pub props: SystemProps,
 }
 
@@ -57,6 +59,7 @@ impl GpuTable {
             gpus: [None; MAX_GPUS],
             order: [NO_SLOT; MAX_GPUS],
             imex_channels: 0,
+            force_p2p: crate::rmapi::client::FORCE_P2P_DEFAULT,
             props: SystemProps::new(),
         }
     }
@@ -305,6 +308,9 @@ impl SystemView for GpuTable {
     }
     fn memop(&self) -> bool {
         self.props.memop
+    }
+    fn force_p2p(&self) -> u32 {
+        self.force_p2p
     }
     fn fabric(&self) -> [bool; 3] {
         self.props.fabric

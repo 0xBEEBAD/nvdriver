@@ -39,11 +39,11 @@
       392
     ],
     [
-      "nv_rs_codegen_audit::native_program::qmd",
+      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
       328
     ],
     [
-      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
+      "nv_rs_codegen_audit::native_program::qmd",
       328
     ],
     [
@@ -91,7 +91,7 @@
       216
     ]
   ],
-  "object_sha256": "d7b591282d4c3860141a21328a179354bb51283266668a18aac53c30eda13753",
+  "object_sha256": "cf913573edad45757774a107916d3b3d932045b238471ab89e9ca848963ae1d8",
   "undefined_symbols": [
     "                 U nv_rs_bringup_bar1",
     "                 U nv_rs_bringup_level",

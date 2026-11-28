@@ -13,8 +13,8 @@
     "no_PCI_aliases": true
   },
   "largest_conservative_function_stack_bytes": 1000,
-  "object_sha256": "d3207c5f9c7b694beacb8b14940b63e7fa4f9bbf4ea7de449fefffff5e20dea0",
-  "module_sha256": "35c25b0e19754ccb0a3073929c004777a49af896ade2ce7b5bf9e5d74051f46e",
+  "object_sha256": "6789a670ce161fdefa99d4a39866fa1b5fbc944514d79e276023b2577e470543",
+  "module_sha256": "2ea47187ba1ab37c05a88d4918ffe2ddea61fbe80c4338d34b0f336734f4672e",
   "undefined_kernel_symbols": [
     "                 U acpi_evaluate_object",
     "                 U alloc_pages",
@@ -24,6 +24,9 @@
     "                 U cancel_delayed_work_sync",
     "                 U capable",
     "                 U __check_object_size",
+    "                 U clear_page_erms",
+    "                 U clear_page_orig",
+    "                 U clear_page_rep",
     "                 U complete",
     "                 U __cond_resched",
     "                 U __const_udelay",
@@ -99,6 +102,7 @@
     "                 U page_offset_base",
     "                 U param_ops_bool",
     "                 U param_ops_charp",
+    "                 U param_ops_int",
     "                 U param_ops_uint",
     "                 U pci_alloc_irq_vectors_affinity",
     "                 U pci_assign_unassigned_bus_resources",
