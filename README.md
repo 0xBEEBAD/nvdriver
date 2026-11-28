@@ -15,6 +15,24 @@
 
 ---
 
+## Performance vs. Proprietary NVIDIA `580.178.04` (Tesla V100-SXM2-32GB)
+
+Measured head-to-head on the exact same physical Tesla V100 (`0000:b3:00.0`) inside identical VFIO VMs ([tools/perf_bench.py](tools/perf_bench.py)):
+
+| Benchmark | Proprietary `580.178.04` | **`nvdriver` (Default)** | Delta |
+|---|---:|---:|---:|
+| **HBM2 D2D Copy** (512 MiB) | `819.01 GB/s` | **`972.97 GB/s`** | **+18.8%** |
+| **PyTorch STREAM Triad** (768 MiB) | `821.85 GB/s` | **`996.47 GB/s`** | **+21.2%** |
+| **FP16 Tensor Core GEMM** (8192³) | `97.69 TFLOPS` | **`103.52 TFLOPS`** | **+6.0%** |
+| **Memory-Bound LayerNorm + GELU** | `2.612 ms` | **`2.189 ms`** | **1.19× faster** |
+| **`llama.cpp` Prompt Eval (`pp512`)** | `31,067 tok/s` | **`33,511 tok/s`** | **+7.9%** |
+| **Eager Kernel Launch** (2000 ops) | `7.25 µs` | **`7.12 µs`** | **+1.8%** |
+| **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | **`12.36 / 13.16 GB/s`** | **100% parity** |
+
+See [docs/PARITY_AND_UNLOCKS.md](docs/PARITY_AND_UNLOCKS.md) for the complete 3-way benchmark breakdown (including stock-clock `877.5 MHz` vs. unlocked `1053 MHz` HBM2).
+
+---
+
 ## Supported GPUs (At a Glance)
 
 | Family | Representative GPUs | Status |
@@ -54,6 +72,7 @@ options nvidia_rs pci_target=* runtime_engines=1
 
 Key tunable parameters:
 - `v100_hbm_ndiv=78` *(default)* — GV100 HBM2 clock divider (`78` = `1053 MHz` / +20%, `80` = `1080 MHz`, `0` = stock `877.5 MHz`; V100S at `1107 MHz` is left untouched).
+- `v100_p0_gpc_ndiv=184` *(default)* — GV100 P0 boost GPC NAFLL divider (`184` = `1380 MHz` all-load default, up to `204` = `1530 MHz`, `0` = VBIOS boot `555 MHz`).
 - `enable_resizable_bar=1` *(default)* — Automatically expands BAR1 to the largest supported ReBAR aperture.
 - `force_p2p=0x11` *(default)* — Enables PCIe P2P Read+Write (`0x211` opts into PCIe P2P Atomics).
 - `gsp_abi=620` *(default)* — Selects GSP-RM `620.70.06` framing for Turing–Blackwell–Rubin (`580` for `580.178.04` compat).

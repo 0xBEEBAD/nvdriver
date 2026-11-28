@@ -74,6 +74,17 @@ void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u
             to_khz / 1000, (to_khz % 1000) / 100,
             from_ndiv, to_ndiv, lock_us);
 }
+static unsigned int v100_p0_gpc_ndiv = 184;
+module_param(v100_p0_gpc_ndiv, uint, 0444);
+MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 P0 NAFLL GPC NDIV target (default 184=1380MHz, max 204=1530MHz, 0=boot 555MHz)");
+u32 nv_rs_v100_p0_gpc_ndiv(void) { return v100_p0_gpc_ndiv; }
+void nv_rs_p0_boost_log(u32 gpc_from_khz, u32 gpc_to_khz, u32 xbar_to_khz)
+{
+    pr_info("nvidia_rs: GV100 P0 boost active: GPC %u.%u -> %u.%u MHz, XBAR %u.%u MHz\n",
+            gpc_from_khz / 1000, (gpc_from_khz % 1000) / 100,
+            gpc_to_khz / 1000, (gpc_to_khz % 1000) / 100,
+            xbar_to_khz / 1000, (xbar_to_khz % 1000) / 100);
+}
 #define NV_RS_MAX_RUNTIME_OWNERS 32
 static DEFINE_MUTEX(runtime_owner_lock);
 static struct nv_rs_gpu_owner *nv_rs_runtime_owners[NV_RS_MAX_RUNTIME_OWNERS];

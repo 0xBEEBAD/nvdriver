@@ -86,9 +86,11 @@ def build_initramfs(guest_cmd: str, extra_modparams: str, driver: str, out_dir: 
 
     if driver == "stock":
         load_block = f"""
+STOCK_DIR="/usr/lib/modules/{kver}/updates/dkms"
+[ -f "$STOCK_DIR/nvidia.ko" ] || STOCK_DIR="/repo/target/stock-580-kmods"
 insmod /usr/lib/modules/{kver}/kernel/drivers/gpu/drm/drm.ko && \\
-insmod /usr/lib/modules/{kver}/updates/dkms/nvidia.ko {extra_modparams} && \\
-insmod /usr/lib/modules/{kver}/updates/dkms/nvidia-uvm.ko && \\
+insmod "$STOCK_DIR/nvidia.ko" {extra_modparams} && \\
+insmod "$STOCK_DIR/nvidia-uvm.ko" && \\
 echo "NV_RS_VFIO_INSMOD_OK $GPU_BDFS stock" || {{ echo "NV_RS_VFIO_INSMOD_FAIL $GPU_BDFS stock"; dmesg | tail -n 40; poweroff -f; }}
 mknod -m 666 /dev/nvidiactl c 195 255 2>/dev/null || true
 i=0

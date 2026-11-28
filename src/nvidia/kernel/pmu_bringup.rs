@@ -84,6 +84,8 @@ extern "C" {
     fn nv_rs_runtime_engines() -> bool;
     fn nv_rs_v100_hbm_ndiv() -> u32;
     fn nv_rs_hbm_clock_log(from_khz: u32, to_khz: u32, from_ndiv: u32, to_ndiv: u32, lock_us: u32);
+    fn nv_rs_v100_p0_gpc_ndiv() -> u32;
+    fn nv_rs_p0_boost_log(gpc_from_khz: u32, gpc_to_khz: u32, xbar_to_khz: u32);
 }
 
 /// Note codes of this level. tools/run_hardware_first_open.py names them.
@@ -2357,6 +2359,31 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                 let mut on_gr_reset = |regs: &mut LockedGpuRegisters| {
                                     runtime_gr_reset_and_reload(regs, io.parts, loaded, reload)
                                 };
+                                let p0_restore = {
+                                    let target_gpc = unsafe { nv_rs_v100_p0_gpc_ndiv() }.min(511) as u16;
+                                    match nv_rs_core::gpu::gv100_p0_boost::boost_gv100_p0(
+                                        io.registers,
+                                        target_gpc,
+                                        |us| unsafe { nv_rs_os_busy_us(us) },
+                                    ) {
+                                        nv_rs_core::gpu::gv100_p0_boost::P0BoostStatus::Boosted {
+                                            saved,
+                                            gpc_from_khz,
+                                            gpc_to_khz,
+                                            xbar_to_khz,
+                                        } => {
+                                            unsafe {
+                                                nv_rs_p0_boost_log(
+                                                    gpc_from_khz,
+                                                    gpc_to_khz,
+                                                    xbar_to_khz,
+                                                );
+                                            }
+                                            Some(saved)
+                                        }
+                                        _ => None,
+                                    }
+                                };
                                 let hbm_restore = {
                                     let target_ndiv = unsafe { nv_rs_v100_hbm_ndiv() }.min(255) as u8;
                                     match nv_rs_core::gpu::hbm_clock::unlock_gv100_hbm(
@@ -2396,6 +2423,13 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                     let _ = nv_rs_core::gpu::hbm_clock::restore_gv100_hbm(
                                         io.registers,
                                         orig_coeff,
+                                        |us| unsafe { nv_rs_os_busy_us(us) },
+                                    );
+                                }
+                                if let Some(saved_p0) = p0_restore {
+                                    nv_rs_core::gpu::gv100_p0_boost::restore_gv100_p0(
+                                        io.registers,
+                                        saved_p0,
                                         |us| unsafe { nv_rs_os_busy_us(us) },
                                     );
                                 }
