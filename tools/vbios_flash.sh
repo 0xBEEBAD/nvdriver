@@ -123,16 +123,31 @@ if [[ ${#BOUND[@]} -gt 0 ]]; then
     exit 1
 fi
 
-# 3. Wake upstream PCIe bridges from D3hot -> D0 so BAR0 does not read 0xffffffff.
-echo "Waking upstream PCIe bridges to D0 (power/control=on)..."
+# 3. Wake all upstream PCIe bridges AND the GPUs themselves to D0, and enable
+#    PCI Memory Space (sysfs `enable=1`) so BAR0 does not read 0xffffffff on a
+#    fresh boot with no GPU driver bound.
+echo "Waking PCIe hierarchy to D0 (power/control=on) and enabling BAR0 memory space..."
 for bdf in "${GPU_BDFS[@]}"; do
-    parent="$(readlink -f "/sys/bus/pci/devices/$bdf/..")"
-    if [[ -w "$parent/power/control" ]]; then
-        state_before="$(cat "$parent/power_state" 2>/dev/null || echo unknown)"
-        echo on > "$parent/power/control"
-        state_after="$(cat "$parent/power_state" 2>/dev/null || echo unknown)"
-        echo "  $bdf parent $(basename "$parent"): $state_before -> $state_after"
+    cur="$(readlink -f "/sys/bus/pci/devices/$bdf")"
+    # Collect GPU + all PCIe ancestor bridges, then wake top-down.
+    chain=()
+    while [[ "$cur" == */0000:* ]]; do
+        chain=("$cur" "${chain[@]}")
+        cur="$(dirname "$cur")"
+    done
+    for node in "${chain[@]}"; do
+        if [[ -w "$node/power/control" ]]; then
+            echo on > "$node/power/control"
+        fi
+    done
+    dev_path="/sys/bus/pci/devices/$bdf"
+    en_before="$(cat "$dev_path/enable" 2>/dev/null || echo 0)"
+    if [[ "$en_before" == "0" && -w "$dev_path/enable" ]]; then
+        echo 1 > "$dev_path/enable"
     fi
+    en_after="$(cat "$dev_path/enable" 2>/dev/null || echo unknown)"
+    st_after="$(cat "$dev_path/power_state" 2>/dev/null || echo unknown)"
+    echo "  $bdf: power_state=$st_after enable=$en_before->$en_after"
 done
 
 # 4. Verify BAR0 PMC_BOOT_0 is readable (not 0xffffffff) on every GPU.
