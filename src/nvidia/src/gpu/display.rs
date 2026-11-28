@@ -265,6 +265,45 @@ impl DisplayProfile {
             Err(0x1f)
         }
     }
+
+    /// Returns true if `rm_class` is a recognized display object class (`DispCommon`,
+    /// `DispSw`, `OBJDISP`, `DispSfUser`, `DispCapabilities`, or any EVO/NvDisplay channel).
+    pub const fn is_display_rm_class(rm_class: u32) -> bool {
+        if matches!(
+            rm_class,
+            0x0073
+                | 0xc372
+                | 0x9470
+                | 0x9471
+                | 0x9570
+                | 0x9571
+                | 0x9770
+                | 0x9870
+                | 0xc370
+                | 0xc371
+                | 0xc373
+                | 0xc570
+                | 0xc573
+                | 0xc670
+                | 0xc671
+                | 0xc673
+                | 0xc770
+                | 0xc771
+                | 0xc773
+                | 0xc970
+                | 0xc971
+                | 0xc973
+                | 0xca70
+                | 0xca71
+                | 0xca73
+                | 0xcb70
+                | 0xcb71
+                | 0xcb73
+        ) {
+            return true;
+        }
+        display_channels::DispChannelClass::from_rm_class(rm_class).is_ok()
+    }
 }
 
 /// Multi-architecture Media Engine (`NVDEC` / `NVENC` / `NVJPG` / `OFA`) class IDs in 580.178.04,

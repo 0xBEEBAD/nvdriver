@@ -585,7 +585,36 @@ pub(crate) unsafe fn activate_runtime(
     }
 }
 
-/// Deactivates the live GV100 engine before Level 9 + BAR1 teardown.
+/// Activates a Maxwell (`GM107`–`GM206`) or Pascal (`GP100`–`GP108`) pre-GSP live engine.
+#[cfg(not(nv_rs_edu_guest))]
+pub(crate) unsafe fn activate_legacy_runtime(
+    pci: *mut core::ffi::c_void,
+    profile: &'static nv_rs_core::gpu::legacy_hal::chip::ChipProfile,
+    main_ctx_size: u64,
+) {
+    extern "C" {
+        fn nv_rs_pci_gpu_id(pci: *mut core::ffi::c_void) -> u32;
+    }
+    let node_ptr = RMAPI_NODE_PTR;
+    if node_ptr.is_null() {
+        return;
+    }
+    let node = &mut *node_ptr;
+    let gpu_id = nv_rs_pci_gpu_id(pci);
+    if gpu_id == u32::MAX {
+        return;
+    }
+    if let Some(facts) = node.gpus.facts_mut(gpu_id) {
+        facts.video = Some(nv_rs_core::rmapi::memory::VideoRegion {
+            base: 0,
+            last: 0x3_dfff_ffff,
+        });
+    }
+    (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).activate_legacy(gpu_id, pci, profile, main_ctx_size);
+    crate::modeset_ffi::register_live_gpu(gpu_id);
+}
+
+/// Deactivates the live GV100/legacy/GSP-RM engine before teardown.
 #[cfg(not(nv_rs_edu_guest))]
 pub(crate) unsafe fn deactivate_runtime(pci: *mut core::ffi::c_void) {
     extern "C" {
@@ -593,6 +622,9 @@ pub(crate) unsafe fn deactivate_runtime(pci: *mut core::ffi::c_void) {
     }
     let gpu_id = nv_rs_pci_gpu_id(pci);
     if gpu_id != u32::MAX {
+        if crate::gsp_bringup::has_active_session(gpu_id) {
+            crate::gsp_bringup::teardown_gsp_rm(gpu_id);
+        }
         (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).deactivate_gpu(gpu_id);
         let node_ptr = RMAPI_NODE_PTR;
         if !node_ptr.is_null() {
@@ -1307,10 +1339,29 @@ pub unsafe extern "C" fn nv_rs_rmapi_execute(
         };
     }
     #[cfg(not(nv_rs_edu_guest))]
-    if escape == 0x2a && top.len() >= 12 {
-        let cmd = u32::from_le_bytes([top[8], top[9], top[10], top[11]]);
-        if cmd == 0x2080_1702 {
-            (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).service_all_interrupts();
+    {
+        let params_slice = block(params, params_length);
+        // Turing–Blackwell live GSP-RM RPC forwarding (`ALLOC`/`CONTROL`/`FREE`/`DUP_OBJECT`/`MAP_MEMORY_DMA`).
+        if crate::gsp_bringup::any_active_session()
+            && matches!(escape, 0x29 | 0x2a | 0x2b | 0x34 | 0x57)
+            && crate::gsp_bringup::forward_escape(0, escape, top, params_slice).is_some()
+        {
+            return 0;
+        }
+        if escape == 0x2a && top.len() >= 32 {
+            let cmd = u32::from_le_bytes([top[8], top[9], top[10], top[11]]);
+            if cmd == 0x2080_1702 {
+                (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).service_all_interrupts();
+            } else if let Some(st) =
+                (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).handle_pmu_mig_control(0, cmd, params_slice)
+            {
+                let b = st.0.to_le_bytes();
+                top[28] = b[0];
+                top[29] = b[1];
+                top[30] = b[2];
+                top[31] = b[3];
+                return 0;
+            }
         }
     }
     let call = Call {
@@ -1388,6 +1439,7 @@ pub unsafe extern "C" fn nv_rs_rmapi_close(node: *mut Node, owner: u64) -> i32 {
     if owner == CLOSE_SHUTDOWN_OWNER {
         #[cfg(not(nv_rs_edu_guest))]
         {
+            crate::gsp_bringup::teardown_all_gsp_sessions();
             (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).clear_and_free();
             RMAPI_NODE_PTR = ptr::null_mut();
         }
@@ -1500,7 +1552,14 @@ pub unsafe extern "C" fn nv_rs_rmapi_gpu_release(node: *mut Node, minor: u32) ->
     if !valid(node) {
         return EINVAL;
     }
-    (&mut *node).gpu_release_with(&mut KernelOs, minor) as i32
+    let freed = (&mut *node).gpu_release_with(&mut KernelOs, minor) as i32;
+    #[cfg(not(nv_rs_edu_guest))]
+    if let Some(gpu_id) = (&*node).gpus.gpu_id_of_minor(minor) {
+        if freed > 0 && crate::gsp_bringup::has_active_session(gpu_id) {
+            crate::gsp_bringup::teardown_gsp_rm(gpu_id);
+        }
+    }
+    freed
 }
 
 /// The NV status of `NV_ESC_REGISTER_FD` for a calling file and the file its descriptor

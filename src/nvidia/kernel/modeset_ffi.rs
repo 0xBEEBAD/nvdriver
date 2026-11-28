@@ -8,13 +8,10 @@
 use core::{ptr, slice};
 use nv_rs_abi::NvStatus;
 use nv_rs_core::gpu::display::display_channels::{
-    ctrl, DispIrqCallback, DispIrqEventKind, DispIrqRegistry, DispSystemCapsFlags,
-    Nv0073GetEdidV2Header, Nv0073GetNumHeadsParams, Nv0073GetSupportedParams,
-    Nv0073HotplugStateParams, Nv0073RgLineCallbackParams, Nv0073SpecificGetTypeParams,
-    RmKernelOp, NV_ERR_INVALID_ARGUMENT, NV_ERR_NOT_SUPPORTED, NV_OK,
+    DispIrqCallback, DispIrqEventKind, DispIrqRegistry, DisplayEngineState, RmKernelOp, NV_OK,
 };
 use nv_rs_core::gpu::display::{
-    ModesetRegistry, NvGpuInfo, NvGpuPciInfo, NvModesetCallbacks, NvModesetRmOps,
+    DisplayProfile, ModesetRegistry, NvGpuInfo, NvGpuPciInfo, NvModesetCallbacks, NvModesetRmOps,
     NvModesetSystemInfo, NV_MAX_GPUS, NV_MODESET_VERSION_STRING,
 };
 
@@ -27,6 +24,7 @@ extern "C" {
 
 static mut MODESET_REG: ModesetRegistry = ModesetRegistry::new();
 static mut DISP_IRQS: DispIrqRegistry = DispIrqRegistry::new();
+static mut DISP_ENGINE: DisplayEngineState = DisplayEngineState::new_headless();
 static VERSION_CSTR: &[u8] = b"580.178.04\0";
 
 struct LockGuard;
@@ -54,6 +52,11 @@ unsafe fn reg_mut() -> &'static mut ModesetRegistry {
 #[inline(always)]
 unsafe fn irqs_mut() -> &'static mut DispIrqRegistry {
     &mut *ptr::addr_of_mut!(DISP_IRQS)
+}
+
+#[inline(always)]
+unsafe fn disp_mut() -> &'static mut DisplayEngineState {
+    &mut *ptr::addr_of_mut!(DISP_ENGINE)
 }
 
 /// Registers a live probed GPU in the `nvidia-modeset` RM registry.
@@ -285,77 +288,35 @@ unsafe fn try_handle_disp_ctrl(cmd: u32, params_ptr: *mut u8, params_size: u32) 
         return None;
     }
     if params_ptr.is_null() {
-        return Some(NV_ERR_INVALID_ARGUMENT);
+        return Some(nv_rs_core::gpu::display::display_channels::NV_ERR_INVALID_ARGUMENT);
     }
-    match cmd {
-        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_CAPS_V2 => {
-            if params_size < 2 {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let packed = DispSystemCapsFlags::default().pack();
-            ptr::write_volatile(params_ptr, packed[0]);
-            ptr::write_volatile(params_ptr.add(1), packed[1]);
-            Some(NV_OK)
-        }
-        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_NUM_HEADS => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073GetNumHeadsParams>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let p = &mut *(params_ptr as *mut Nv0073GetNumHeadsParams);
-            p.num_heads = 0;
-            Some(NV_OK)
-        }
-        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_SUPPORTED => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073GetSupportedParams>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let p = &mut *(params_ptr as *mut Nv0073GetSupportedParams);
-            p.display_mask = 0;
-            p.display_mask_ddc = 0;
-            Some(NV_OK)
-        }
-        ctrl::NV0073_CTRL_CMD_SPECIFIC_GET_TYPE => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073SpecificGetTypeParams>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let p = &mut *(params_ptr as *mut Nv0073SpecificGetTypeParams);
-            p.display_type = 0;
-            Some(NV_ERR_INVALID_ARGUMENT)
-        }
-        ctrl::NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2 => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073GetEdidV2Header>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let hdr = &mut *(params_ptr as *mut Nv0073GetEdidV2Header);
-            if Nv0073GetEdidV2Header::validate_single_display_id(hdr.display_id).is_err() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            hdr.buffer_size = 0;
-            Some(NV_ERR_NOT_SUPPORTED)
-        }
-        ctrl::NV0073_CTRL_CMD_SYSTEM_GET_HOTPLUG_UNPLUG_STATE => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073HotplugStateParams>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let p = &mut *(params_ptr as *mut Nv0073HotplugStateParams);
-            let (hp, unp) = irqs_mut().take_hotplug_state();
-            p.flags &= !1;
-            p.hotplug_mask = hp;
-            p.unplug_mask = unp;
-            Some(NV_OK)
-        }
-        ctrl::NV0073_CTRL_CMD_SYSTEM_SET_RG_LINE_CALLBACK => {
-            if (params_size as usize) < core::mem::size_of::<Nv0073RgLineCallbackParams>() {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            let p = &*(params_ptr as *const Nv0073RgLineCallbackParams);
-            if p.head >= 8 {
-                return Some(NV_ERR_INVALID_ARGUMENT);
-            }
-            Some(NV_OK)
-        }
-        _ => None,
+    let buf = slice::from_raw_parts_mut(params_ptr, params_size as usize);
+    disp_mut().handle_nv0073_ctrl(cmd, buf, irqs_mut())
+}
+
+/// Handles Display RM class allocation (`DispCommon`, `DispSfUser`, Core/Window/WindowImm/
+/// Cursor/Overlay channels) via `nv_rs_modeset_op` (`RM_ALLOC` = `0x15`).
+#[inline(never)]
+unsafe fn try_handle_disp_alloc(nvos21: *mut u8) -> Option<u32> {
+    // NVOS21_PARAMETERS at ops_cmd + 8:
+    // +0x00 hRoot, +0x04 hObjectParent, +0x08 hObjectNew, +0x0c hClass,
+    // +0x10 pAllocParms (u64), +0x18 status (u32)
+    let h_object_new = *(nvos21.add(0x08) as *const u32);
+    let h_class = *(nvos21.add(0x0c) as *const u32);
+    if !DisplayProfile::is_display_rm_class(h_class) {
+        return None;
     }
+    let alloc_parms = *(nvos21.add(0x10) as *const u64) as *const u32;
+    let instance = if alloc_parms.is_null() {
+        0
+    } else {
+        ptr::read_unaligned(alloc_parms)
+    };
+    let status = match disp_mut().alloc_object(h_object_new, h_class, instance, 0) {
+        Ok(_) => NV_OK,
+        Err(e) => e,
+    };
+    Some(status)
 }
 
 #[no_mangle]
@@ -368,18 +329,38 @@ pub unsafe extern "C" fn nv_rs_modeset_op(
     }
     let _guard = LockGuard::acquire();
     let op_raw = *(ops_cmd as *const u32);
-    if matches!(RmKernelOp::from_u32(op_raw), Some(RmKernelOp::Control)) {
-        // NVOS54_PARAMETERS at ops_cmd + 8:
-        // +0x00 hClient, +0x04 hObject, +0x08 cmd, +0x0c flags,
-        // +0x10 params (u64), +0x18 paramsSize (u32), +0x1c status (u32)
-        let nvos54 = (ops_cmd as *mut u8).add(8);
-        let cmd = *(nvos54.add(0x08) as *const u32);
-        let params_ptr = *(nvos54.add(0x10) as *const u64) as *mut u8;
-        let params_size = *(nvos54.add(0x18) as *const u32);
-        if let Some(status) = try_handle_disp_ctrl(cmd, params_ptr, params_size) {
-            *(nvos54.add(0x1c) as *mut u32) = status;
-            return;
+    match RmKernelOp::from_u32(op_raw) {
+        Some(RmKernelOp::Control) => {
+            // NVOS54_PARAMETERS at ops_cmd + 8:
+            // +0x00 hClient, +0x04 hObject, +0x08 cmd, +0x0c flags,
+            // +0x10 params (u64), +0x18 paramsSize (u32), +0x1c status (u32)
+            let nvos54 = (ops_cmd as *mut u8).add(8);
+            let cmd = *(nvos54.add(0x08) as *const u32);
+            let params_ptr = *(nvos54.add(0x10) as *const u64) as *mut u8;
+            let params_size = *(nvos54.add(0x18) as *const u32);
+            if let Some(status) = try_handle_disp_ctrl(cmd, params_ptr, params_size) {
+                *(nvos54.add(0x1c) as *mut u32) = status;
+                return;
+            }
         }
+        Some(RmKernelOp::Alloc) => {
+            let nvos21 = (ops_cmd as *mut u8).add(8);
+            if let Some(status) = try_handle_disp_alloc(nvos21) {
+                *(nvos21.add(0x18) as *mut u32) = status;
+                return;
+            }
+        }
+        Some(RmKernelOp::Free) => {
+            // NVOS00_PARAMETERS at ops_cmd + 8:
+            // +0x00 hRoot, +0x04 hObjectParent, +0x08 hObjectOld, +0x0c status
+            let nvos00 = (ops_cmd as *mut u8).add(8);
+            let h_object_old = *(nvos00.add(0x08) as *const u32);
+            if disp_mut().free_object(h_object_old) {
+                *(nvos00.add(0x0c) as *mut u32) = NV_OK;
+                return;
+            }
+        }
+        _ => {}
     }
     crate::rmapi_node::execute_kernel_rmapi_op(ops_cmd);
 }

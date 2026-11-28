@@ -23,966 +23,969 @@
 [    0.000000] Hypervisor detected: KVM
 [    0.000000] kvm-clock: Using msrs 4b564d01 and 4b564d00
 [    0.000000] kvm-clock: cpu 0, msr 4601001, primary cpu clock
-[    0.000004] kvm-clock: using sched offset of 2181216247 cycles
-[    0.000009] clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
+[    0.000004] kvm-clock: using sched offset of 2278885036 cycles
+[    0.000010] clocksource: kvm-clock: mask: 0xffffffffffffffff max_cycles: 0x1cd42e4dffb, max_idle_ns: 881590591483 ns
 [    0.000016] tsc: Detected 2100.104 MHz processor
-[    0.000387] last_pfn = 0x180000 max_arch_pfn = 0x400000000
-[    0.000436] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
-[    0.000449] last_pfn = 0x7ffe0 max_arch_pfn = 0x400000000
-[    0.008118] found SMP MP-table at [mem 0x000f5b90-0x000f5b9f]
-[    0.008145] Using GB pages for direct mapping
-[    0.008349] RAMDISK: [mem 0x7fe8e000-0x7ffdffff]
-[    0.008360] ACPI: Early table checksum verification disabled
-[    0.008372] ACPI: RSDP 0x00000000000F59C0 000014 (v00 BOCHS )
-[    0.008377] ACPI: RSDT 0x000000007FFE241C 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008389] ACPI: FACP 0x000000007FFE21FC 0000F4 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008397] ACPI: DSDT 0x000000007FFE0040 0021BC (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008401] ACPI: FACS 0x000000007FFE0000 000040
-[    0.008405] ACPI: APIC 0x000000007FFE22F0 000090 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008409] ACPI: HPET 0x000000007FFE2380 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008412] ACPI: MCFG 0x000000007FFE23B8 00003C (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008416] ACPI: WAET 0x000000007FFE23F4 000028 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.008419] ACPI: Reserving FACP table memory at [mem 0x7ffe21fc-0x7ffe22ef]
-[    0.008421] ACPI: Reserving DSDT table memory at [mem 0x7ffe0040-0x7ffe21fb]
-[    0.008422] ACPI: Reserving FACS table memory at [mem 0x7ffe0000-0x7ffe003f]
-[    0.008423] ACPI: Reserving APIC table memory at [mem 0x7ffe22f0-0x7ffe237f]
-[    0.008424] ACPI: Reserving HPET table memory at [mem 0x7ffe2380-0x7ffe23b7]
-[    0.008425] ACPI: Reserving MCFG table memory at [mem 0x7ffe23b8-0x7ffe23f3]
-[    0.008426] ACPI: Reserving WAET table memory at [mem 0x7ffe23f4-0x7ffe241b]
-[    0.009193] No NUMA configuration found
-[    0.009195] Faking a node at [mem 0x0000000000000000-0x000000017fffffff]
-[    0.009204] NODE_DATA(0) allocated [mem 0x17ffd4000-0x17fffdfff]
-[    0.009524] Zone ranges:
-[    0.009524]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
-[    0.009526]   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
-[    0.009528]   Normal   [mem 0x0000000100000000-0x000000017fffffff]
-[    0.009529]   Device   empty
-[    0.009531] Movable zone start for each node
-[    0.009533] Early memory node ranges
-[    0.009534]   node   0: [mem 0x0000000000001000-0x000000000009efff]
-[    0.009535]   node   0: [mem 0x0000000000100000-0x000000007ffdffff]
-[    0.009536]   node   0: [mem 0x0000000100000000-0x000000017fffffff]
-[    0.009538] Initmem setup node 0 [mem 0x0000000000001000-0x000000017fffffff]
-[    0.009546] On node 0, zone DMA: 1 pages in unavailable ranges
-[    0.009581] On node 0, zone DMA: 97 pages in unavailable ranges
-[    0.017198] On node 0, zone Normal: 32 pages in unavailable ranges
-[    0.018337] ACPI: PM-Timer IO Port: 0x608
-[    0.018356] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
-[    0.018395] IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
-[    0.018398] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)
-[    0.018400] ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
-[    0.018402] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
-[    0.018406] ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
-[    0.018407] ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
-[    0.018411] ACPI: Using ACPI (MADT) for SMP configuration information
-[    0.018413] ACPI: HPET id: 0x8086a201 base: 0xfed00000
-[    0.018417] TSC deadline timer available
-[    0.018418] smpboot: Allowing 4 CPUs, 0 hotplug CPUs
-[    0.018436] kvm-guest: KVM setup pv remote TLB flush
-[    0.018440] kvm-guest: setup PV sched yield
-[    0.018459] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
-[    0.018461] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
-[    0.018463] PM: hibernation: Registered nosave memory: [mem 0x7ffe0000-0xffffffff]
-[    0.018465] [mem 0xc0000000-0xfed1bfff] available for PCI devices
-[    0.018466] Booting paravirtualized kernel on KVM
-[    0.018472] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
-[    0.018477] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1
-[    0.018892] percpu: Embedded 62 pages/cpu s217088 r8192 d28672 u524288
-[    0.018928] kvm-guest: setup async PF for cpu 0
-[    0.018933] kvm-guest: stealtime: cpu 0, msr 17bc34080
-[    0.018937] kvm-guest: PV spinlocks enabled
-[    0.018939] PV qspinlock hash table entries: 256 (order: 0, 4096 bytes, linear)
-[    0.018948] Built 1 zonelists, mobility grouping on.  Total pages: 1031904
-[    0.018950] Policy zone: Normal
-[    0.018951] Kernel command line: console=ttyS0 rdinit=/init panic=-1 nokaslr pci=realloc
-[    0.019009] Unknown kernel command line parameters "nokaslr", will be passed to user space.
-[    0.019580] Dentry cache hash table entries: 524288 (order: 10, 4194304 bytes, linear)
-[    0.019867] Inode-cache hash table entries: 262144 (order: 9, 2097152 bytes, linear)
-[    0.019942] mem auto-init: stack:off, heap alloc:on, heap free:off
-[    0.042769] Memory: 3994920K/4193784K available (16393K kernel code, 4404K rwdata, 11016K rodata, 3300K init, 18760K bss, 198608K reserved, 0K cma-reserved)
-[    0.043041] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1
-[    0.043058] Kernel/User page tables isolation: enabled
-[    0.043102] ftrace: allocating 50966 entries in 200 pages
-[    0.068738] ftrace: allocated 200 pages with 3 groups
-[    0.068881] rcu: Hierarchical RCU implementation.
-[    0.068883] rcu: 	RCU restricting CPUs from NR_CPUS=8192 to nr_cpu_ids=4.
-[    0.068885] 	Rude variant of Tasks RCU enabled.
-[    0.068885] 	Tracing variant of Tasks RCU enabled.
-[    0.068887] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
-[    0.068888] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4
-[    0.073245] NR_IRQS: 524544, nr_irqs: 456, preallocated irqs: 16
-[    0.073399] random: crng init done
-[    0.073566] Console: colour *CGA 80x25
-[    0.236920] printk: console [ttyS0] enabled
-[    0.237956] ACPI: Core revision 20210730
-[    0.239104] clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns
-[    0.241377] APIC: Switch to symmetric I/O mode setup
-[    0.242845] x2apic enabled
-[    0.243763] Switched APIC routing to physical x2apic.
-[    0.244965] kvm-guest: setup PV IPIs
-[    0.246996] ..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1
-[    0.248410] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x1e4592a6453, max_idle_ns: 440795207711 ns
-[    0.250949] Calibrating delay loop (skipped) preset value.. 4200.20 BogoMIPS (lpj=8400416)
-[    0.253064] x86/cpu: User Mode Instruction Prevention (UMIP) activated
-[    0.255026] Last level iTLB entries: 4KB 0, 2MB 0, 4MB 0
-[    0.256282] Last level dTLB entries: 4KB 0, 2MB 0, 4MB 0, 1GB 0
-[    0.258954] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
-[    0.260908] Spectre V2 : Spectre BHI mitigation: SW BHB clearing on vm exit
-[    0.262947] Spectre V2 : Spectre BHI mitigation: SW BHB clearing on syscall
-[    0.264562] Spectre V2 : Mitigation: IBRS
-[    0.265489] Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT
-[    0.266947] RETBleed: Mitigation: IBRS
-[    0.267820] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier
-[    0.269747] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl and seccomp
-[    0.270951] MDS: Mitigation: Clear CPU buffers
-[    0.271967] TAA: Mitigation: Clear CPU buffers
-[    0.273015] MMIO Stale Data: Vulnerable: Clear CPU buffers attempted, no microcode
-[    0.274947] GDS: Unknown: Dependent on hypervisor status
-[    0.276172] active return thunk: its_return_thunk
-[    0.277311] ITS: Mitigation: Aligned branch/return thunks
-[    0.279035] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
-[    0.280848] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
-[    0.282947] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
-[    0.284400] x86/fpu: Supporting XSAVE feature 0x008: 'MPX bounds registers'
-[    0.286015] x86/fpu: Supporting XSAVE feature 0x010: 'MPX CSR'
-[    0.286947] x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
-[    0.288429] x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
-[    0.290947] x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
-[    0.292520] x86/fpu: Supporting XSAVE feature 0x200: 'Protection Keys User registers'
-[    0.294324] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
-[    0.294947] x86/fpu: xstate_offset[3]:  832, xstate_sizes[3]:   64
-[    0.296362] x86/fpu: xstate_offset[4]:  896, xstate_sizes[4]:   64
-[    0.298947] x86/fpu: xstate_offset[5]:  960, xstate_sizes[5]:   64
-[    0.300393] x86/fpu: xstate_offset[6]: 1024, xstate_sizes[6]:  512
-[    0.301812] x86/fpu: xstate_offset[7]: 1536, xstate_sizes[7]: 1024
-[    0.302947] x86/fpu: xstate_offset[9]: 2560, xstate_sizes[9]:    8
-[    0.304374] x86/fpu: Enabled xstate features 0x2ff, context size is 2568 bytes, using 'compacted' format.
-[    0.342882] Freeing SMP alternatives memory: 44K
-[    0.342948] pid_max: default: 32768 minimum: 301
-[    0.344026] LSM: Security Framework initializing
-[    0.345109] landlock: Up and running.
-[    0.346947] Yama: becoming mindful.
-[    0.347802] AppArmor: AppArmor initialized
-[    0.348824] Mount-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
-[    0.350573] Mountpoint-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
-[    0.351412] smpboot: CPU0: Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz (family: 0x6, model: 0x55, stepping: 0x4)
-[    0.353988] Performance Events: Skylake events, full-width counters, Intel PMU driver.
-[    0.354951] ... version:                2
-[    0.355858] ... bit width:              48
-[    0.356794] ... generic registers:      4
-[    0.357681] ... value mask:             0000ffffffffffff
-[    0.358847] ... max period:             00007fffffffffff
-[    0.358949] ... fixed-purpose events:   3
-[    0.359865] ... event mask:             000000070000000f
-[    0.361125] signal: max sigframe size: 3632
-[    0.362139] rcu: Hierarchical SRCU implementation.
-[    0.363616] smp: Bringing up secondary CPUs ...
-[    0.364838] x86: Booting SMP configuration:
-[    0.365761] .... node  #0, CPUs:      #1
-[    0.169555] kvm-clock: cpu 1, msr 4601041, secondary cpu clock
-[    0.369901] kvm-guest: setup async PF for cpu 1
-[    0.370946] kvm-guest: stealtime: cpu 1, msr 17bcb4080
-[    0.379233]  #2
-[    0.169555] kvm-clock: cpu 2, msr 4601081, secondary cpu clock
-[    0.384868] kvm-guest: setup async PF for cpu 2
-[    0.386946] kvm-guest: stealtime: cpu 2, msr 17bd34080
-[    0.395141]  #3
-[    0.169555] kvm-clock: cpu 3, msr 46010c1, secondary cpu clock
-[    0.399711] kvm-guest: setup async PF for cpu 3
-[    0.402946] kvm-guest: stealtime: cpu 3, msr 17bdb4080
-[    0.411110] smp: Brought up 1 node, 4 CPUs
-[    0.412081] smpboot: Max logical packages: 1
-[    0.413110] smpboot: Total of 4 processors activated (16800.83 BogoMIPS)
-[    0.415516] devtmpfs: initialized
-[    0.415782] x86/mm: Memory block size: 128MB
-[    0.417225] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
-[    0.418964] futex hash table entries: 1024 (order: 4, 65536 bytes, linear)
-[    0.420628] pinctrl core: initialized pinctrl subsystem
-[    0.421970] PM: RTC time: 21:29:14, date: 2026-11-27
-[    0.423263] NET: Registered PF_NETLINK/PF_ROUTE protocol family
-[    0.424832] DMA: preallocated 512 KiB GFP_KERNEL pool for atomic allocations
-[    0.426788] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
-[    0.427050] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
-[    0.428837] audit: initializing netlink subsys (disabled)
-[    0.430112] audit: type=2000 audit(1795814955.187:1): state=initialized audit_enabled=0 res=1
-[    0.430112] thermal_sys: Registered thermal governor 'fair_share'
-[    0.430952] thermal_sys: Registered thermal governor 'bang_bang'
-[    0.432373] thermal_sys: Registered thermal governor 'step_wise'
-[    0.433735] thermal_sys: Registered thermal governor 'user_space'
-[    0.434949] thermal_sys: Registered thermal governor 'power_allocator'
-[    0.436413] cpuidle: using governor ladder
-[    0.438775] cpuidle: using governor menu
-[    0.439130] ACPI: bus type PCI registered
-[    0.440070] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
-[    0.441703] PCI: MMCONFIG for domain 0000 [bus 00-ff] at [mem 0xb0000000-0xbfffffff] (base 0xb0000000)
-[    0.442950] PCI: MMCONFIG at [mem 0xb0000000-0xbfffffff] reserved in E820
-[    0.444484] PCI: Using configuration type 1 for base access
-[    0.447386] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
-[    0.449380] HugeTLB registered 1.00 GiB page size, pre-allocated 0 pages
-[    0.450950] HugeTLB registered 2.00 MiB page size, pre-allocated 0 pages
-[    0.455274] ACPI: Added _OSI(Module Device)
-[    0.458961] ACPI: Added _OSI(Processor Device)
-[    0.462444] ACPI: Added _OSI(Processor Aggregator Device)
-[    0.466959] ACPI: Added _OSI(Linux-Dell-Video)
-[    0.470456] ACPI: Added _OSI(Linux-Lenovo-NV-HDMI-Audio)
-[    0.474957] ACPI: Added _OSI(Linux-HPI-Hybrid-Graphics)
-[    0.485816] ACPI: 1 ACPI AML tables successfully acquired and loaded
-[    0.495286] ACPI: Interpreter enabled
-[    0.496148] ACPI: PM: (supports S0 S3 S4 S5)
-[    0.497164] ACPI: Using IOAPIC for interrupt routing
-[    0.498348] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
-[    0.498950] PCI: Using E820 reservations for host bridge windows
-[    0.500485] ACPI: Enabled 2 GPEs in block 00 to 3F
-[    0.504213] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
-[    0.505646] acpi PNP0A08:00: _OSC: OS supports [ExtendedConfig ASPM ClockPM Segments MSI EDR HPX-Type3]
-[    0.507066] acpi PNP0A08:00: _OSC: platform does not support [PCIeHotplug LTR DPC]
-[    0.508901] acpi PNP0A08:00: _OSC: OS now controls [SHPCHotplug PME AER PCIeCapability]
-[    0.510936] PCI host bridge to bus 0000:00
-[    0.510949] pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
-[    0.512509] pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
-[    0.514074] pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
-[    0.514949] pci_bus 0000:00: root bus resource [mem 0x80000000-0xafffffff window]
-[    0.516673] pci_bus 0000:00: root bus resource [mem 0xc0000000-0xfebfffff window]
-[    0.518407] pci_bus 0000:00: root bus resource [mem 0x800000000-0x1800007fff window]
-[    0.518949] pci_bus 0000:00: root bus resource [bus 00-ff]
-[    0.520335] pci 0000:00:00.0: [8086:29c0] type 00 class 0x060000
-[    0.522884] pci 0000:00:01.0: [1b36:000c] type 01 class 0x060400
-[    0.531031] pci 0000:00:01.0: reg 0x10: [mem 0xfe000000-0xfe000fff]
-[    0.540963] pci 0000:00:02.0: [1af4:1009] type 00 class 0x000200
-[    0.543952] pci 0000:00:02.0: reg 0x10: [io  0xc080-0xc09f]
-[    0.545237] pci 0000:00:02.0: reg 0x14: [mem 0xfe001000-0xfe001fff]
-[    0.547010] pci 0000:00:02.0: reg 0x20: [mem 0x1800000000-0x1800003fff 64bit pref]
-[    0.550312] pci 0000:00:03.0: [1af4:1009] type 00 class 0x000200
-[    0.552749] pci 0000:00:03.0: reg 0x10: [io  0xc000-0xc03f]
-[    0.554070] pci 0000:00:03.0: reg 0x14: [mem 0xfe002000-0xfe002fff]
-[    0.555005] pci 0000:00:03.0: reg 0x20: [mem 0x1800004000-0x1800007fff 64bit pref]
-[    0.566537] pci 0000:00:1f.0: [8086:2918] type 00 class 0x060100
-[    0.567706] pci 0000:00:1f.0: quirk: [io  0x0600-0x067f] claimed by ICH6 ACPI/GPIO/TCO
-[    0.569978] pci 0000:00:1f.2: [8086:2922] type 00 class 0x010601
-[    0.572421] pci 0000:00:1f.2: reg 0x20: [io  0xc0a0-0xc0bf]
-[    0.573706] pci 0000:00:1f.2: reg 0x24: [mem 0xfe003000-0xfe003fff]
-[    0.575595] pci 0000:00:1f.3: [8086:2930] type 00 class 0x0c0500
-[    0.578006] pci 0000:00:1f.3: reg 0x20: [io  0x0700-0x073f]
-[    0.580138] acpiphp: Slot [0] registered
-[    0.581344] pci 0000:01:00.0: [10de:1db5] type 00 class 0x030200
-[    0.587026] pci 0000:01:00.0: reg 0x10: [mem 0xfd000000-0xfdffffff]
-[    0.588646] pci 0000:01:00.0: reg 0x14: [mem 0x800000000-0xfffffffff 64bit pref]
-[    0.590547] pci 0000:01:00.0: reg 0x1c: [mem 0x1000000000-0x1001ffffff 64bit pref]
-[    0.591089] pci 0000:01:00.0: Max Payload Size set to 128 (was 256, max 256)
-[    0.593147] pci 0000:01:00.0: Enabling HDA controller
-[    0.606034] pci 0000:00:01.0: PCI bridge to [bus 01]
-[    0.607005] pci 0000:00:01.0:   bridge window [mem 0xfd000000-0xfdffffff]
-[    0.608755] pci 0000:00:01.0:   bridge window [mem 0x800000000-0x17ffffffff 64bit pref]
-[    0.611605] ACPI: PCI: Interrupt link LNKA configured for IRQ 10
-[    0.613283] ACPI: PCI: Interrupt link LNKB configured for IRQ 10
-[    0.614798] ACPI: PCI: Interrupt link LNKC configured for IRQ 11
-[    0.615093] ACPI: PCI: Interrupt link LNKD configured for IRQ 11
-[    0.616700] ACPI: PCI: Interrupt link LNKE configured for IRQ 10
-[    0.618200] ACPI: PCI: Interrupt link LNKF configured for IRQ 10
-[    0.623375] ACPI: PCI: Interrupt link LNKG configured for IRQ 11
-[    0.624925] ACPI: PCI: Interrupt link LNKH configured for IRQ 11
-[    0.626348] ACPI: PCI: Interrupt link GSIA configured for IRQ 16
-[    0.626963] ACPI: PCI: Interrupt link GSIB configured for IRQ 17
-[    0.628363] ACPI: PCI: Interrupt link GSIC configured for IRQ 18
-[    0.629746] ACPI: PCI: Interrupt link GSID configured for IRQ 19
-[    0.630960] ACPI: PCI: Interrupt link GSIE configured for IRQ 20
-[    0.632344] ACPI: PCI: Interrupt link GSIF configured for IRQ 21
-[    0.633835] ACPI: PCI: Interrupt link GSIG configured for IRQ 22
-[    0.634960] ACPI: PCI: Interrupt link GSIH configured for IRQ 23
-[    0.636905] iommu: Default domain type: Translated 
-[    0.636905] iommu: DMA domain TLB invalidation policy: lazy mode 
-[    0.639258] SCSI subsystem initialized
-[    0.640154] vgaarb: loaded
-[    0.640154] ACPI: bus type USB registered
-[    0.640619] usbcore: registered new interface driver usbfs
-[    0.642965] usbcore: registered new interface driver hub
-[    0.644211] usbcore: registered new device driver usb
-[    0.645403] pps_core: LinuxPPS API ver. 1 registered
-[    0.646530] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
-[    0.646951] PTP clock support registered
-[    0.647864] EDAC MC: Ver: 3.0.0
-[    0.648008] NetLabel: Initializing
-[    0.648123] NetLabel:  domain hash size = 128
-[    0.650950] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
-[    0.652273] NetLabel:  unlabeled traffic allowed by default
-[    0.653589] PCI: Using ACPI for IRQ routing
-[    0.833213] hpet0: at MMIO 0xfed00000, IRQs 2, 8, 0
-[    0.833213] hpet0: 3 comparators, 64-bit 100.000000 MHz counter
-[    0.840097] clocksource: Switched to clocksource kvm-clock
-[    0.852791] VFS: Disk quotas dquot_6.6.0
-[    0.853759] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
-[    0.855519] AppArmor: AppArmor Filesystem Enabled
-[    0.856647] pnp: PnP ACPI init
-[    0.857552] system 00:04: [mem 0xb0000000-0xbfffffff window] has been reserved
-[    0.859637] pnp: PnP ACPI: found 5 devices
-[    0.868159] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
-[    0.870289] NET: Registered PF_INET protocol family
-[    0.871580] IP idents hash table entries: 65536 (order: 7, 524288 bytes, linear)
-[    0.874051] tcp_listen_portaddr_hash hash table entries: 2048 (order: 3, 32768 bytes, linear)
-[    0.876075] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
-[    0.877912] TCP established hash table entries: 32768 (order: 6, 262144 bytes, linear)
-[    0.880009] TCP bind hash table entries: 32768 (order: 7, 524288 bytes, linear)
-[    0.881733] TCP: Hash tables configured (established 32768 bind 32768)
-[    0.883358] MPTCP token hash table entries: 4096 (order: 5, 98304 bytes, linear)
-[    0.885041] UDP hash table entries: 2048 (order: 4, 65536 bytes, linear)
-[    0.886579] UDP-Lite hash table entries: 2048 (order: 4, 65536 bytes, linear)
-[    0.888269] NET: Registered PF_UNIX/PF_LOCAL protocol family
-[    0.889593] NET: Registered PF_XDP protocol family
-[    0.890732] pci_bus 0000:00: max bus depth: 1 pci_try_num: 2
-[    0.892017] pci 0000:00:01.0: BAR 13: assigned [io  0x1000-0x1fff]
-[    0.893414] pci 0000:00:01.0: PCI bridge to [bus 01]
-[    0.894566] pci 0000:00:01.0:   bridge window [io  0x1000-0x1fff]
-[    0.896809] pci 0000:00:01.0:   bridge window [mem 0xfd000000-0xfdffffff]
-[    1.242411] pci 0000:00:01.0:   bridge window [mem 0x800000000-0x17ffffffff 64bit pref]
-[    2.687934] pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
-[    2.689382] pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
-[    2.690885] pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
-[    2.692432] pci_bus 0000:00: resource 7 [mem 0x80000000-0xafffffff window]
-[    2.693974] pci_bus 0000:00: resource 8 [mem 0xc0000000-0xfebfffff window]
-[    2.695578] pci_bus 0000:00: resource 9 [mem 0x800000000-0x1800007fff window]
-[    2.697162] pci_bus 0000:01: resource 0 [io  0x1000-0x1fff]
-[    2.698480] pci_bus 0000:01: resource 1 [mem 0xfd000000-0xfdffffff]
-[    2.699940] pci_bus 0000:01: resource 2 [mem 0x800000000-0x17ffffffff 64bit pref]
-[    2.702011] PCI: CLS 32 bytes, default 64
-[    2.704990] PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
-[    2.705441] Trying to unpack rootfs image as initramfs...
-[    2.710047] software IO TLB: mapped [mem 0x000000007be8e000-0x000000007fe8e000] (64MB)
-[    2.716961] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x1e4592a6453, max_idle_ns: 440795207711 ns
-[    2.722783] Initialise system trusted keyrings
-[    2.725838] Key type blacklist registered
-[    2.728789] workingset: timestamp_bits=36 max_order=20 bucket_order=0
-[    2.736995] zbud: loaded
-[    2.739628] squashfs: version 4.0 (2009/01/31) Phillip Lougher
-[    2.744057] fuse: init (API version 7.34)
-[    2.747409] integrity: Platform Keyring initialized
-[    2.767213] Key type asymmetric registered
-[    2.769239] Asymmetric key parser 'x509' registered
-[    2.769628] Freeing initrd memory: 1352K
-[    2.771684] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 243)
-[    2.777465] io scheduler mq-deadline registered
-[    2.781038] ACPI: \_SB_.GSIF: Enabled at IRQ 21
-[    2.786183] pcieport 0000:00:01.0: PME: Signaling with IRQ 24
-[    2.789804] pcieport 0000:00:01.0: AER: enabled with IRQ 24
-[    2.793447] shpchp: Standard Hot Plug PCI Controller Driver version: 0.4
-[    2.796779] input: Power Button as /devices/LNXSYSTM:00/LNXPWRBN:00/input/input0
-[    2.800169] ACPI: button: Power Button [PWRF]
-[    2.803314] ACPI: \_SB_.GSIG: Enabled at IRQ 22
-[    2.808517] ACPI: \_SB_.GSIH: Enabled at IRQ 23
-[    2.813374] Serial: 8250/16550 driver, 32 ports, IRQ sharing enabled
-[    2.846856] 00:02: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
-[    2.852072] Linux agpgart interface v0.103
-[    2.856311] loop: module loaded
-[    2.857801] tun: Universal TUN/TAP device driver, 1.6
-[    2.859505] PPP generic driver version 2.4.2
-[    2.860996] VFIO - User Level meta-driver version: 0.3
-[    2.862894] ehci_hcd: USB 2.0 'Enhanced' Host Controller (EHCI) Driver
-[    2.864892] ehci-pci: EHCI PCI platform driver
-[    2.866284] ehci-platform: EHCI generic platform driver
-[    2.867903] ohci_hcd: USB 1.1 'Open' Host Controller (OHCI) Driver
-[    2.869806] ohci-pci: OHCI PCI platform driver
-[    2.871187] ohci-platform: OHCI generic platform driver
-[    2.872730] uhci_hcd: USB Universal Host Controller Interface driver
-[    2.874679] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
-[    2.878094] serio: i8042 KBD port at 0x60,0x64 irq 1
-[    2.879517] serio: i8042 AUX port at 0x60,0x64 irq 12
-[    2.881183] mousedev: PS/2 mouse device common for all mice
-[    2.882880] rtc_cmos 00:03: RTC can wake from S4
-[    2.885210] input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input1
-[    2.885430] rtc_cmos 00:03: registered as rtc0
-[    2.891584] rtc_cmos 00:03: setting system clock to 2026-11-27T21:29:22 UTC (1795814962)
-[    2.898125] rtc_cmos 00:03: alarms up to one day, y3k, 242 bytes nvram, hpet irqs
-[    2.904084] i2c_dev: i2c /dev entries driver
-[    2.907562] device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
-[    2.917081] device-mapper: uevent: version 1.0.3
-[    2.920918] device-mapper: ioctl: 4.45.0-ioctl (2021-03-22) initialised: dm-devel@redhat.com
-[    2.927507] intel_pstate: CPU model not supported
-[    2.931510] ledtrig-cpu: registered to indicate activity on CPUs
-[    2.936434] drop_monitor: Initializing network drop monitor service
-[    2.941916] NET: Registered PF_INET6 protocol family
-[    2.948492] Segment Routing with IPv6
-[    2.950942] In-situ OAM (IOAM) with IPv6
-[    2.953595] NET: Registered PF_PACKET protocol family
-[    2.957179] Key type dns_resolver registered
-[    2.961003] No MBM correction factor available
-[    2.963975] IPI shorthand broadcast: enabled
-[    2.966823] sched_clock: Marking stable (2801222972, 165555586)->(8568900795, -5602122237)
-[    2.972595] registered taskstats version 1
-[    2.975445] Loading compiled-in X.509 certificates
-[    2.979962] Loaded X.509 cert 'Build time autogenerated kernel key: 21ab406e8c813651c83eeab1ec69cb2f0fd9595b'
-[    2.987035] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing 2025 Kmod: d541cef61dc7e793b7eb7e899970a2eef0b5dc8c'
-[    2.993824] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing: 14df34d1a87cf37625abec039ef2bf521249b969'
-[    2.999546] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing 2025 Kmod: 4627603d2357a2a3f81006370894c221175893e9'
-[    3.005326] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing: 88f752e560a1e0737e31163a466ad7b70a850c19'
-[    3.009430] blacklist: Loading compiled-in revocation X.509 certificates
-[    3.012080] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing: 61482aa2830d0ab2ad5af10b7250da9033ddcef0'
-[    3.015807] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2017): 242ade75ac4a15e50d50c84b0d45ff3eae707a03'
-[    3.019597] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (ESM 2018): 365188c1d374d6b07c3c8f240f8ef722433d6a8b'
-[    3.023345] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2019): c0746fd6c5da3ae827864651ad66ae47fe24b3e8'
-[    3.026723] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v1): a8d54bbb3825cfb94fa13c9f8a594a195c107b8d'
-[    3.030040] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v2): 4cf046892d6fd3c9a5b03f98d845f90851dc6a8c'
-[    3.033275] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v3): 100437bb6de6e469b581e61cd66bce3ef4ed53af'
-[    3.036428] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (Ubuntu Core 2019): c1d57b8f6b743f23ee41f4f7ee292f06eecadfb9'
-[    3.040013] zswap: loaded using pool lzo/zbud
-[    3.041998] Key type .fscrypt registered
-[    3.043096] Key type fscrypt-provisioning registered
-[    3.045365] Key type encrypted registered
-[    3.046511] AppArmor: AppArmor sha1 policy hashing enabled
-[    3.047994] ima: No TPM chip found, activating TPM-bypass!
-[    3.049454] Loading compiled-in module X.509 certificates
-[    3.051481] Loaded X.509 cert 'Build time autogenerated kernel key: 21ab406e8c813651c83eeab1ec69cb2f0fd9595b'
-[    3.054145] ima: Allocated hash algorithm: sha1
-[    3.055415] ima: No architecture policies found
-[    3.056672] evm: Initialising EVM extended attributes:
-[    3.058072] evm: security.selinux
-[    3.058998] evm: security.SMACK64
-[    3.059886] evm: security.SMACK64EXEC
-[    3.060886] evm: security.SMACK64TRANSMUTE
-[    3.062009] evm: security.SMACK64MMAP
-[    3.063041] evm: security.apparmor
-[    3.063982] evm: security.ima
-[    3.064797] evm: security.capability
-[    3.065789] evm: HMAC attrs: 0x1
-[    3.067015] PM:   Magic number: 2:217:501
-[    3.068920] RAS: Correctable Errors collector initialized.
-[    3.070439] clk: Disabling unused clocks
-[    3.073571] Freeing unused decrypted memory: 2036K
-[    3.076556] Freeing unused kernel image (initmem) memory: 3300K
-[    3.078372] Write protecting the kernel read-only data: 30720k
-[    3.082087] Freeing unused kernel image (text/rodata gap) memory: 2036K
-[    3.084457] Freeing unused kernel image (rodata/data gap) memory: 1272K
-[    3.130475] x86/mm: Checked W+X mappings: passed, no W+X pages found.
-[    3.131983] x86/mm: Checking user space page tables
-[    3.174438] x86/mm: Checked W+X mappings: passed, no W+X pages found.
-[    3.175942] Run /init as init process
+[    0.000461] last_pfn = 0x180000 max_arch_pfn = 0x400000000
+[    0.000519] x86/PAT: Configuration [0-7]: WB  WC  UC- UC  WB  WP  UC- WT  
+[    0.000535] last_pfn = 0x7ffe0 max_arch_pfn = 0x400000000
+[    0.008879] found SMP MP-table at [mem 0x000f5b90-0x000f5b9f]
+[    0.008908] Using GB pages for direct mapping
+[    0.009129] RAMDISK: [mem 0x7fe8e000-0x7ffdffff]
+[    0.009141] ACPI: Early table checksum verification disabled
+[    0.009154] ACPI: RSDP 0x00000000000F59C0 000014 (v00 BOCHS )
+[    0.009159] ACPI: RSDT 0x000000007FFE241C 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009172] ACPI: FACP 0x000000007FFE21FC 0000F4 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009181] ACPI: DSDT 0x000000007FFE0040 0021BC (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009185] ACPI: FACS 0x000000007FFE0000 000040
+[    0.009189] ACPI: APIC 0x000000007FFE22F0 000090 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009193] ACPI: HPET 0x000000007FFE2380 000038 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009197] ACPI: MCFG 0x000000007FFE23B8 00003C (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009201] ACPI: WAET 0x000000007FFE23F4 000028 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
+[    0.009204] ACPI: Reserving FACP table memory at [mem 0x7ffe21fc-0x7ffe22ef]
+[    0.009206] ACPI: Reserving DSDT table memory at [mem 0x7ffe0040-0x7ffe21fb]
+[    0.009208] ACPI: Reserving FACS table memory at [mem 0x7ffe0000-0x7ffe003f]
+[    0.009209] ACPI: Reserving APIC table memory at [mem 0x7ffe22f0-0x7ffe237f]
+[    0.009210] ACPI: Reserving HPET table memory at [mem 0x7ffe2380-0x7ffe23b7]
+[    0.009211] ACPI: Reserving MCFG table memory at [mem 0x7ffe23b8-0x7ffe23f3]
+[    0.009212] ACPI: Reserving WAET table memory at [mem 0x7ffe23f4-0x7ffe241b]
+[    0.010059] No NUMA configuration found
+[    0.010061] Faking a node at [mem 0x0000000000000000-0x000000017fffffff]
+[    0.010071] NODE_DATA(0) allocated [mem 0x17ffd4000-0x17fffdfff]
+[    0.010407] Zone ranges:
+[    0.010408]   DMA      [mem 0x0000000000001000-0x0000000000ffffff]
+[    0.010410]   DMA32    [mem 0x0000000001000000-0x00000000ffffffff]
+[    0.010412]   Normal   [mem 0x0000000100000000-0x000000017fffffff]
+[    0.010413]   Device   empty
+[    0.010414] Movable zone start for each node
+[    0.010417] Early memory node ranges
+[    0.010418]   node   0: [mem 0x0000000000001000-0x000000000009efff]
+[    0.010419]   node   0: [mem 0x0000000000100000-0x000000007ffdffff]
+[    0.010421]   node   0: [mem 0x0000000100000000-0x000000017fffffff]
+[    0.010422] Initmem setup node 0 [mem 0x0000000000001000-0x000000017fffffff]
+[    0.010430] On node 0, zone DMA: 1 pages in unavailable ranges
+[    0.010467] On node 0, zone DMA: 97 pages in unavailable ranges
+[    0.018351] On node 0, zone Normal: 32 pages in unavailable ranges
+[    0.019518] ACPI: PM-Timer IO Port: 0x608
+[    0.019539] ACPI: LAPIC_NMI (acpi_id[0xff] dfl dfl lint[0x1])
+[    0.019581] IOAPIC[0]: apic_id 0, version 17, address 0xfec00000, GSI 0-23
+[    0.019585] ACPI: INT_SRC_OVR (bus 0 bus_irq 0 global_irq 2 dfl dfl)
+[    0.019587] ACPI: INT_SRC_OVR (bus 0 bus_irq 5 global_irq 5 high level)
+[    0.019588] ACPI: INT_SRC_OVR (bus 0 bus_irq 9 global_irq 9 high level)
+[    0.019593] ACPI: INT_SRC_OVR (bus 0 bus_irq 10 global_irq 10 high level)
+[    0.019594] ACPI: INT_SRC_OVR (bus 0 bus_irq 11 global_irq 11 high level)
+[    0.019598] ACPI: Using ACPI (MADT) for SMP configuration information
+[    0.019600] ACPI: HPET id: 0x8086a201 base: 0xfed00000
+[    0.019604] TSC deadline timer available
+[    0.019605] smpboot: Allowing 4 CPUs, 0 hotplug CPUs
+[    0.019624] kvm-guest: KVM setup pv remote TLB flush
+[    0.019628] kvm-guest: setup PV sched yield
+[    0.019648] PM: hibernation: Registered nosave memory: [mem 0x00000000-0x00000fff]
+[    0.019650] PM: hibernation: Registered nosave memory: [mem 0x0009f000-0x000fffff]
+[    0.019652] PM: hibernation: Registered nosave memory: [mem 0x7ffe0000-0xffffffff]
+[    0.019654] [mem 0xc0000000-0xfed1bfff] available for PCI devices
+[    0.019655] Booting paravirtualized kernel on KVM
+[    0.019661] clocksource: refined-jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645519600211568 ns
+[    0.019666] setup_percpu: NR_CPUS:8192 nr_cpumask_bits:4 nr_cpu_ids:4 nr_node_ids:1
+[    0.020083] percpu: Embedded 62 pages/cpu s217088 r8192 d28672 u524288
+[    0.020121] kvm-guest: setup async PF for cpu 0
+[    0.020126] kvm-guest: stealtime: cpu 0, msr 17bc34080
+[    0.020131] kvm-guest: PV spinlocks enabled
+[    0.020133] PV qspinlock hash table entries: 256 (order: 0, 4096 bytes, linear)
+[    0.020143] Built 1 zonelists, mobility grouping on.  Total pages: 1031904
+[    0.020144] Policy zone: Normal
+[    0.020146] Kernel command line: console=ttyS0 rdinit=/init panic=-1 nokaslr pci=realloc
+[    0.020205] Unknown kernel command line parameters "nokaslr", will be passed to user space.
+[    0.020800] Dentry cache hash table entries: 524288 (order: 10, 4194304 bytes, linear)
+[    0.021087] Inode-cache hash table entries: 262144 (order: 9, 2097152 bytes, linear)
+[    0.021170] mem auto-init: stack:off, heap alloc:on, heap free:off
+[    0.044415] Memory: 3994920K/4193784K available (16393K kernel code, 4404K rwdata, 11016K rodata, 3300K init, 18760K bss, 198608K reserved, 0K cma-reserved)
+[    0.044698] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=4, Nodes=1
+[    0.044716] Kernel/User page tables isolation: enabled
+[    0.044763] ftrace: allocating 50966 entries in 200 pages
+[    0.071636] ftrace: allocated 200 pages with 3 groups
+[    0.071784] rcu: Hierarchical RCU implementation.
+[    0.071785] rcu: 	RCU restricting CPUs from NR_CPUS=8192 to nr_cpu_ids=4.
+[    0.071788] 	Rude variant of Tasks RCU enabled.
+[    0.071788] 	Tracing variant of Tasks RCU enabled.
+[    0.071789] rcu: RCU calculated value of scheduler-enlistment delay is 25 jiffies.
+[    0.071791] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=4
+[    0.076199] NR_IRQS: 524544, nr_irqs: 456, preallocated irqs: 16
+[    0.076380] random: crng init done
+[    0.076553] Console: colour *CGA 80x25
+[    0.243533] printk: console [ttyS0] enabled
+[    0.244575] ACPI: Core revision 20210730
+[    0.245736] clocksource: hpet: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604467 ns
+[    0.247968] APIC: Switch to symmetric I/O mode setup
+[    0.249438] x2apic enabled
+[    0.250381] Switched APIC routing to physical x2apic.
+[    0.251570] kvm-guest: setup PV IPIs
+[    0.253651] ..TIMER: vector=0x30 apic1=0 pin1=2 apic2=-1 pin2=-1
+[    0.255046] clocksource: tsc-early: mask: 0xffffffffffffffff max_cycles: 0x1e4592a6453, max_idle_ns: 440795207711 ns
+[    0.257533] Calibrating delay loop (skipped) preset value.. 4200.20 BogoMIPS (lpj=8400416)
+[    0.259514] x86/cpu: User Mode Instruction Prevention (UMIP) activated
+[    0.261609] Last level iTLB entries: 4KB 0, 2MB 0, 4MB 0
+[    0.262836] Last level dTLB entries: 4KB 0, 2MB 0, 4MB 0, 1GB 0
+[    0.264180] Spectre V1 : Mitigation: usercopy/swapgs barriers and __user pointer sanitization
+[    0.265533] Spectre V2 : Spectre BHI mitigation: SW BHB clearing on vm exit
+[    0.267156] Spectre V2 : Spectre BHI mitigation: SW BHB clearing on syscall
+[    0.269530] Spectre V2 : Mitigation: IBRS
+[    0.270475] Spectre V2 : Spectre v2 / SpectreRSB: Filling RSB on context switch and VMEXIT
+[    0.272336] RETBleed: Mitigation: IBRS
+[    0.273531] Spectre V2 : mitigation: Enabling conditional Indirect Branch Prediction Barrier
+[    0.275469] Speculative Store Bypass: Mitigation: Speculative Store Bypass disabled via prctl and seccomp
+[    0.277534] MDS: Mitigation: Clear CPU buffers
+[    0.278575] TAA: Mitigation: Clear CPU buffers
+[    0.279587] MMIO Stale Data: Vulnerable: Clear CPU buffers attempted, no microcode
+[    0.281530] GDS: Unknown: Dependent on hypervisor status
+[    0.282764] active return thunk: its_return_thunk
+[    0.283876] ITS: Mitigation: Aligned branch/return thunks
+[    0.285618] x86/fpu: Supporting XSAVE feature 0x001: 'x87 floating point registers'
+[    0.287407] x86/fpu: Supporting XSAVE feature 0x002: 'SSE registers'
+[    0.289530] x86/fpu: Supporting XSAVE feature 0x004: 'AVX registers'
+[    0.291014] x86/fpu: Supporting XSAVE feature 0x008: 'MPX bounds registers'
+[    0.292598] x86/fpu: Supporting XSAVE feature 0x010: 'MPX CSR'
+[    0.293530] x86/fpu: Supporting XSAVE feature 0x020: 'AVX-512 opmask'
+[    0.295030] x86/fpu: Supporting XSAVE feature 0x040: 'AVX-512 Hi256'
+[    0.296483] x86/fpu: Supporting XSAVE feature 0x080: 'AVX-512 ZMM_Hi256'
+[    0.297530] x86/fpu: Supporting XSAVE feature 0x200: 'Protection Keys User registers'
+[    0.299380] x86/fpu: xstate_offset[2]:  576, xstate_sizes[2]:  256
+[    0.301530] x86/fpu: xstate_offset[3]:  832, xstate_sizes[3]:   64
+[    0.302971] x86/fpu: xstate_offset[4]:  896, xstate_sizes[4]:   64
+[    0.304370] x86/fpu: xstate_offset[5]:  960, xstate_sizes[5]:   64
+[    0.305530] x86/fpu: xstate_offset[6]: 1024, xstate_sizes[6]:  512
+[    0.306962] x86/fpu: xstate_offset[7]: 1536, xstate_sizes[7]: 1024
+[    0.308363] x86/fpu: xstate_offset[9]: 2560, xstate_sizes[9]:    8
+[    0.309530] x86/fpu: Enabled xstate features 0x2ff, context size is 2568 bytes, using 'compacted' format.
+[    0.350993] Freeing SMP alternatives memory: 44K
+[    0.352101] pid_max: default: 32768 minimum: 301
+[    0.353220] LSM: Security Framework initializing
+[    0.353543] landlock: Up and running.
+[    0.354419] Yama: becoming mindful.
+[    0.355292] AppArmor: AppArmor initialized
+[    0.356315] Mount-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.357571] Mountpoint-cache hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.359881] smpboot: CPU0: Intel(R) Xeon(R) Gold 6130 CPU @ 2.10GHz (family: 0x6, model: 0x55, stepping: 0x4)
+[    0.361529] Performance Events: Skylake events, full-width counters, Intel PMU driver.
+[    0.361534] ... version:                2
+[    0.362474] ... bit width:              48
+[    0.363430] ... generic registers:      4
+[    0.364375] ... value mask:             0000ffffffffffff
+[    0.365532] ... max period:             00007fffffffffff
+[    0.366773] ... fixed-purpose events:   3
+[    0.367853] ... event mask:             000000070000000f
+[    0.369327] signal: max sigframe size: 3632
+[    0.369591] rcu: Hierarchical SRCU implementation.
+[    0.371616] smp: Bringing up secondary CPUs ...
+[    0.373103] x86: Booting SMP configuration:
+[    0.373534] .... node  #0, CPUs:      #1
+[    0.173156] kvm-clock: cpu 1, msr 4601041, secondary cpu clock
+[    0.377661] kvm-guest: setup async PF for cpu 1
+[    0.381529] kvm-guest: stealtime: cpu 1, msr 17bcb4080
+[    0.389819]  #2
+[    0.173156] kvm-clock: cpu 2, msr 4601081, secondary cpu clock
+[    0.392307] kvm-guest: setup async PF for cpu 2
+[    0.393529] kvm-guest: stealtime: cpu 2, msr 17bd34080
+[    0.401728]  #3
+[    0.173156] kvm-clock: cpu 3, msr 46010c1, secondary cpu clock
+[    0.405665] kvm-guest: setup async PF for cpu 3
+[    0.408088] kvm-guest: stealtime: cpu 3, msr 17bdb4080
+[    0.409648] smp: Brought up 1 node, 4 CPUs
+[    0.410627] smpboot: Max logical packages: 1
+[    0.411656] smpboot: Total of 4 processors activated (16800.83 BogoMIPS)
+[    0.413851] devtmpfs: initialized
+[    0.414372] x86/mm: Memory block size: 128MB
+[    0.415823] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 7645041785100000 ns
+[    0.417546] futex hash table entries: 1024 (order: 4, 65536 bytes, linear)
+[    0.419387] pinctrl core: initialized pinctrl subsystem
+[    0.420792] PM: RTC time: 00:34:51, date: 2026-11-28
+[    0.421763] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.423332] DMA: preallocated 512 KiB GFP_KERNEL pool for atomic allocations
+[    0.425390] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA pool for atomic allocations
+[    0.425632] DMA: preallocated 512 KiB GFP_KERNEL|GFP_DMA32 pool for atomic allocations
+[    0.427476] audit: initializing netlink subsys (disabled)
+[    0.428748] audit: type=2000 audit(1795826091.866:1): state=initialized audit_enabled=0 res=1
+[    0.428748] thermal_sys: Registered thermal governor 'fair_share'
+[    0.429534] thermal_sys: Registered thermal governor 'bang_bang'
+[    0.431011] thermal_sys: Registered thermal governor 'step_wise'
+[    0.432409] thermal_sys: Registered thermal governor 'user_space'
+[    0.433532] thermal_sys: Registered thermal governor 'power_allocator'
+[    0.435030] cpuidle: using governor ladder
+[    0.437525] cpuidle: using governor menu
+[    0.437667] ACPI: bus type PCI registered
+[    0.438609] acpiphp: ACPI Hot Plug PCI Controller Driver version: 0.5
+[    0.440270] PCI: MMCONFIG for domain 0000 [bus 00-ff] at [mem 0xb0000000-0xbfffffff] (base 0xb0000000)
+[    0.441533] PCI: MMCONFIG at [mem 0xb0000000-0xbfffffff] reserved in E820
+[    0.443121] PCI: Using configuration type 1 for base access
+[    0.446272] kprobes: kprobe jump-optimization is enabled. All kprobes are optimized if possible.
+[    0.448405] HugeTLB registered 1.00 GiB page size, pre-allocated 0 pages
+[    0.449533] HugeTLB registered 2.00 MiB page size, pre-allocated 0 pages
+[    0.453794] ACPI: Added _OSI(Module Device)
+[    0.457543] ACPI: Added _OSI(Processor Device)
+[    0.461015] ACPI: Added _OSI(Processor Aggregator Device)
+[    0.465540] ACPI: Added _OSI(Linux-Dell-Video)
+[    0.469012] ACPI: Added _OSI(Linux-Lenovo-NV-HDMI-Audio)
+[    0.473540] ACPI: Added _OSI(Linux-HPI-Hybrid-Graphics)
+[    0.484416] ACPI: 1 ACPI AML tables successfully acquired and loaded
+[    0.493084] ACPI: Interpreter enabled
+[    0.493589] ACPI: PM: (supports S0 S3 S4 S5)
+[    0.496931] ACPI: Using IOAPIC for interrupt routing
+[    0.501640] PCI: Using host bridge windows from ACPI; if necessary, use "pci=nocrs" and report a bug
+[    0.509538] PCI: Using E820 reservations for host bridge windows
+[    0.513974] ACPI: Enabled 2 GPEs in block 00 to 3F
+[    0.526448] ACPI: PCI Root Bridge [PCI0] (domain 0000 [bus 00-ff])
+[    0.529556] acpi PNP0A08:00: _OSC: OS supports [ExtendedConfig ASPM ClockPM Segments MSI EDR HPX-Type3]
+[    0.537866] acpi PNP0A08:00: _OSC: platform does not support [PCIeHotplug LTR DPC]
+[    0.541815] acpi PNP0A08:00: _OSC: OS now controls [SHPCHotplug PME AER PCIeCapability]
+[    0.550023] PCI host bridge to bus 0000:00
+[    0.552526] pci_bus 0000:00: root bus resource [io  0x0000-0x0cf7 window]
+[    0.553537] pci_bus 0000:00: root bus resource [io  0x0d00-0xffff window]
+[    0.557537] pci_bus 0000:00: root bus resource [mem 0x000a0000-0x000bffff window]
+[    0.565537] pci_bus 0000:00: root bus resource [mem 0x80000000-0xafffffff window]
+[    0.569536] pci_bus 0000:00: root bus resource [mem 0xc0000000-0xfebfffff window]
+[    0.573536] pci_bus 0000:00: root bus resource [mem 0x800000000-0x1800007fff window]
+[    0.577520] pci_bus 0000:00: root bus resource [bus 00-ff]
+[    0.577743] pci 0000:00:00.0: [8086:29c0] type 00 class 0x060000
+[    0.582948] pci 0000:00:01.0: [1b36:000c] type 01 class 0x060400
+[    2.657705] pci 0000:00:01.0: reg 0x10: [mem 0xfe000000-0xfe000fff]
+[    4.574321] pci 0000:00:02.0: [1af4:1009] type 00 class 0x000200
+[    4.585590] pci 0000:00:02.0: reg 0x10: [io  0xc080-0xc09f]
+[    4.589589] pci 0000:00:02.0: reg 0x14: [mem 0xfe001000-0xfe001fff]
+[    4.593726] pci 0000:00:02.0: reg 0x20: [mem 0x1800000000-0x1800003fff 64bit pref]
+[    4.606567] pci 0000:00:03.0: [1af4:1009] type 00 class 0x000200
+[    4.613580] pci 0000:00:03.0: reg 0x10: [io  0xc000-0xc03f]
+[    4.617575] pci 0000:00:03.0: reg 0x14: [mem 0xfe002000-0xfe002fff]
+[    4.621474] pci 0000:00:03.0: reg 0x20: [mem 0x1800004000-0x1800007fff 64bit pref]
+[    4.649105] pci 0000:00:1f.0: [8086:2918] type 00 class 0x060100
+[    4.653768] pci 0000:00:1f.0: quirk: [io  0x0600-0x067f] claimed by ICH6 ACPI/GPIO/TCO
+[    4.658366] pci 0000:00:1f.2: [8086:2922] type 00 class 0x010601
+[    4.667132] pci 0000:00:1f.2: reg 0x20: [io  0xc0a0-0xc0bf]
+[    4.669461] pci 0000:00:1f.2: reg 0x24: [mem 0xfe003000-0xfe003fff]
+[    4.670552] pci 0000:00:1f.3: [8086:2930] type 00 class 0x0c0500
+[    4.674451] pci 0000:00:1f.3: reg 0x20: [io  0x0700-0x073f]
+[    4.678055] acpiphp: Slot [0] registered
+[    4.680002] pci 0000:01:00.0: [10de:1db5] type 00 class 0x030200
+[    7.001629] pci 0000:01:00.0: reg 0x10: [mem 0xfd000000-0xfdffffff]
+[    7.003408] pci 0000:01:00.0: reg 0x14: [mem 0x800000000-0xfffffffff 64bit pref]
+[    7.005535] pci 0000:01:00.0: reg 0x1c: [mem 0x1000000000-0x1001ffffff 64bit pref]
+[    7.005671] pci 0000:01:00.0: Max Payload Size set to 128 (was 256, max 256)
+[    7.009631] pci 0000:01:00.0: Enabling HDA controller
+[    7.018719] pci 0000:00:01.0: PCI bridge to [bus 01]
+[    7.019960] pci 0000:00:01.0:   bridge window [mem 0xfd000000-0xfdffffff]
+[    7.021529] pci 0000:00:01.0:   bridge window [mem 0x800000000-0x17ffffffff 64bit pref]
+[    7.021529] ACPI: PCI: Interrupt link LNKA configured for IRQ 10
+[    7.029669] ACPI: PCI: Interrupt link LNKB configured for IRQ 10
+[    7.031261] ACPI: PCI: Interrupt link LNKC configured for IRQ 11
+[    7.032831] ACPI: PCI: Interrupt link LNKD configured for IRQ 11
+[    7.033658] ACPI: PCI: Interrupt link LNKE configured for IRQ 10
+[    7.035196] ACPI: PCI: Interrupt link LNKF configured for IRQ 10
+[    7.054021] ACPI: PCI: Interrupt link LNKG configured for IRQ 11
+[    7.056499] ACPI: PCI: Interrupt link LNKH configured for IRQ 11
+[    7.057616] ACPI: PCI: Interrupt link GSIA configured for IRQ 16
+[    7.059885] ACPI: PCI: Interrupt link GSIB configured for IRQ 17
+[    7.061551] ACPI: PCI: Interrupt link GSIC configured for IRQ 18
+[    7.063912] ACPI: PCI: Interrupt link GSID configured for IRQ 19
+[    7.069554] ACPI: PCI: Interrupt link GSIE configured for IRQ 20
+[    7.071843] ACPI: PCI: Interrupt link GSIF configured for IRQ 21
+[    7.073552] ACPI: PCI: Interrupt link GSIG configured for IRQ 22
+[    7.075821] ACPI: PCI: Interrupt link GSIH configured for IRQ 23
+[    7.078321] iommu: Default domain type: Translated 
+[    7.079332] iommu: DMA domain TLB invalidation policy: lazy mode 
+[    7.081927] SCSI subsystem initialized
+[    7.085628] vgaarb: loaded
+[    7.086608] ACPI: bus type USB registered
+[    7.086608] usbcore: registered new interface driver usbfs
+[    7.087563] usbcore: registered new interface driver hub
+[    7.089489] usbcore: registered new device driver usb
+[    7.093582] pps_core: LinuxPPS API ver. 1 registered
+[    7.095372] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    7.097538] PTP clock support registered
+[    7.098886] EDAC MC: Ver: 3.0.0
+[    7.101881] NetLabel: Initializing
+[    7.101881] NetLabel:  domain hash size = 128
+[    7.102977] NetLabel:  protocols = UNLABELED CIPSOv4 CALIPSO
+[    7.104894] NetLabel:  unlabeled traffic allowed by default
+[    7.105558] PCI: Using ACPI for IRQ routing
+[    7.298816] hpet0: at MMIO 0xfed00000, IRQs 2, 8, 0
+[    7.298905] hpet0: 3 comparators, 64-bit 100.000000 MHz counter
+[    7.305664] clocksource: Switched to clocksource kvm-clock
+[    7.319762] VFS: Disk quotas dquot_6.6.0
+[    7.320814] VFS: Dquot-cache hash table entries: 512 (order 0, 4096 bytes)
+[    7.322834] AppArmor: AppArmor Filesystem Enabled
+[    7.324070] pnp: PnP ACPI init
+[    7.324987] system 00:04: [mem 0xb0000000-0xbfffffff window] has been reserved
+[    7.327157] pnp: PnP ACPI: found 5 devices
+[    7.334581] clocksource: acpi_pm: mask: 0xffffff max_cycles: 0xffffff, max_idle_ns: 2085701024 ns
+[    7.336831] NET: Registered PF_INET protocol family
+[    7.338172] IP idents hash table entries: 65536 (order: 7, 524288 bytes, linear)
+[    7.340710] tcp_listen_portaddr_hash hash table entries: 2048 (order: 3, 32768 bytes, linear)
+[    7.342771] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    7.344725] TCP established hash table entries: 32768 (order: 6, 262144 bytes, linear)
+[    7.346673] TCP bind hash table entries: 32768 (order: 7, 524288 bytes, linear)
+[    7.348398] TCP: Hash tables configured (established 32768 bind 32768)
+[    7.350040] MPTCP token hash table entries: 4096 (order: 5, 98304 bytes, linear)
+[    7.351800] UDP hash table entries: 2048 (order: 4, 65536 bytes, linear)
+[    7.353330] UDP-Lite hash table entries: 2048 (order: 4, 65536 bytes, linear)
+[    7.355045] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    7.356368] NET: Registered PF_XDP protocol family
+[    7.357472] pci_bus 0000:00: max bus depth: 1 pci_try_num: 2
+[    7.358809] pci 0000:00:01.0: BAR 13: assigned [io  0x1000-0x1fff]
+[    7.360242] pci 0000:00:01.0: PCI bridge to [bus 01]
+[    7.361392] pci 0000:00:01.0:   bridge window [io  0x1000-0x1fff]
+[    7.363684] pci 0000:00:01.0:   bridge window [mem 0xfd000000-0xfdffffff]
+[    7.721139] pci 0000:00:01.0:   bridge window [mem 0x800000000-0x17ffffffff 64bit pref]
+[    9.247735] pci_bus 0000:00: resource 4 [io  0x0000-0x0cf7 window]
+[    9.249207] pci_bus 0000:00: resource 5 [io  0x0d00-0xffff window]
+[    9.250699] pci_bus 0000:00: resource 6 [mem 0x000a0000-0x000bffff window]
+[    9.252443] pci_bus 0000:00: resource 7 [mem 0x80000000-0xafffffff window]
+[    9.254052] pci_bus 0000:00: resource 8 [mem 0xc0000000-0xfebfffff window]
+[    9.255882] pci_bus 0000:00: resource 9 [mem 0x800000000-0x1800007fff window]
+[    9.257796] pci_bus 0000:01: resource 0 [io  0x1000-0x1fff]
+[    9.259302] pci_bus 0000:01: resource 1 [mem 0xfd000000-0xfdffffff]
+[    9.260903] pci_bus 0000:01: resource 2 [mem 0x800000000-0x17ffffffff 64bit pref]
+[    9.264027] PCI: CLS 32 bytes, default 64
+[    9.267332] PCI-DMA: Using software bounce buffering for IO (SWIOTLB)
+[    9.267984] Trying to unpack rootfs image as initramfs...
+[    9.272342] software IO TLB: mapped [mem 0x000000007be8e000-0x000000007fe8e000] (64MB)
+[    9.283760] clocksource: tsc: mask: 0xffffffffffffffff max_cycles: 0x1e4592a6453, max_idle_ns: 440795207711 ns
+[    9.293520] Initialise system trusted keyrings
+[    9.297253] Key type blacklist registered
+[    9.300929] workingset: timestamp_bits=36 max_order=20 bucket_order=0
+[    9.310795] zbud: loaded
+[    9.313761] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    9.318914] fuse: init (API version 7.34)
+[    9.322861] integrity: Platform Keyring initialized
+[    9.332788] Freeing initrd memory: 1352K
+[    9.345769] Key type asymmetric registered
+[    9.347989] Asymmetric key parser 'x509' registered
+[    9.350603] Block layer SCSI generic (bsg) driver version 0.4 loaded (major 243)
+[    9.354416] io scheduler mq-deadline registered
+[    9.357827] ACPI: \_SB_.GSIF: Enabled at IRQ 21
+[    9.362322] pcieport 0000:00:01.0: PME: Signaling with IRQ 24
+[    9.365365] pcieport 0000:00:01.0: AER: enabled with IRQ 24
+[    9.368480] shpchp: Standard Hot Plug PCI Controller Driver version: 0.4
+[    9.371335] input: Power Button as /devices/LNXSYSTM:00/LNXPWRBN:00/input/input0
+[    9.374294] ACPI: button: Power Button [PWRF]
+[    9.377266] ACPI: \_SB_.GSIG: Enabled at IRQ 22
+[    9.382192] ACPI: \_SB_.GSIH: Enabled at IRQ 23
+[    9.386762] Serial: 8250/16550 driver, 32 ports, IRQ sharing enabled
+[    9.421813] 00:02: ttyS0 at I/O 0x3f8 (irq = 4, base_baud = 115200) is a 16550A
+[    9.427956] Linux agpgart interface v0.103
+[    9.432644] loop: module loaded
+[    9.434409] tun: Universal TUN/TAP device driver, 1.6
+[    9.436400] PPP generic driver version 2.4.2
+[    9.438159] VFIO - User Level meta-driver version: 0.3
+[    9.440363] ehci_hcd: USB 2.0 'Enhanced' Host Controller (EHCI) Driver
+[    9.442844] ehci-pci: EHCI PCI platform driver
+[    9.444529] ehci-platform: EHCI generic platform driver
+[    9.446518] ohci_hcd: USB 1.1 'Open' Host Controller (OHCI) Driver
+[    9.448839] ohci-pci: OHCI PCI platform driver
+[    9.450551] ohci-platform: OHCI generic platform driver
+[    9.452524] uhci_hcd: USB Universal Host Controller Interface driver
+[    9.454999] i8042: PNP: PS/2 Controller [PNP0303:KBD,PNP0f13:MOU] at 0x60,0x64 irq 1,12
+[    9.459451] serio: i8042 KBD port at 0x60,0x64 irq 1
+[    9.461326] serio: i8042 AUX port at 0x60,0x64 irq 12
+[    9.463471] mousedev: PS/2 mouse device common for all mice
+[    9.466252] input: AT Translated Set 2 keyboard as /devices/platform/i8042/serio0/input/input1
+[    9.469352] rtc_cmos 00:03: RTC can wake from S4
+[    9.473015] rtc_cmos 00:03: registered as rtc0
+[    9.475203] rtc_cmos 00:03: setting system clock to 2026-11-28T00:35:00 UTC (1795826100)
+[    9.478938] rtc_cmos 00:03: alarms up to one day, y3k, 242 bytes nvram, hpet irqs
+[    9.482256] i2c_dev: i2c /dev entries driver
+[    9.484207] device-mapper: core: CONFIG_IMA_DISABLE_HTABLE is disabled. Duplicate IMA measurements will not be recorded in the IMA log.
+[    9.489665] device-mapper: uevent: version 1.0.3
+[    9.491974] device-mapper: ioctl: 4.45.0-ioctl (2021-03-22) initialised: dm-devel@redhat.com
+[    9.495707] intel_pstate: CPU model not supported
+[    9.498012] ledtrig-cpu: registered to indicate activity on CPUs
+[    9.500845] drop_monitor: Initializing network drop monitor service
+[    9.504037] NET: Registered PF_INET6 protocol family
+[    9.508759] Segment Routing with IPv6
+[    9.510432] In-situ OAM (IOAM) with IPv6
+[    9.512220] NET: Registered PF_PACKET protocol family
+[    9.514665] Key type dns_resolver registered
+[    9.517523] No MBM correction factor available
+[    9.519531] IPI shorthand broadcast: enabled
+[    9.521472] sched_clock: Marking stable (9352271342, 169156898)->(9623235107, -101806867)
+[    9.525497] registered taskstats version 1
+[    9.527801] Loading compiled-in X.509 certificates
+[    9.531479] Loaded X.509 cert 'Build time autogenerated kernel key: 21ab406e8c813651c83eeab1ec69cb2f0fd9595b'
+[    9.536877] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing 2025 Kmod: d541cef61dc7e793b7eb7e899970a2eef0b5dc8c'
+[    9.542589] Loaded X.509 cert 'Canonical Ltd. Live Patch Signing: 14df34d1a87cf37625abec039ef2bf521249b969'
+[    9.547904] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing 2025 Kmod: 4627603d2357a2a3f81006370894c221175893e9'
+[    9.553704] Loaded X.509 cert 'Canonical Ltd. Kernel Module Signing: 88f752e560a1e0737e31163a466ad7b70a850c19'
+[    9.558092] blacklist: Loading compiled-in revocation X.509 certificates
+[    9.561085] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing: 61482aa2830d0ab2ad5af10b7250da9033ddcef0'
+[    9.565428] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2017): 242ade75ac4a15e50d50c84b0d45ff3eae707a03'
+[    9.569511] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (ESM 2018): 365188c1d374d6b07c3c8f240f8ef722433d6a8b'
+[    9.573551] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2019): c0746fd6c5da3ae827864651ad66ae47fe24b3e8'
+[    9.577700] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v1): a8d54bbb3825cfb94fa13c9f8a594a195c107b8d'
+[    9.582005] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v2): 4cf046892d6fd3c9a5b03f98d845f90851dc6a8c'
+[    9.586313] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (2021 v3): 100437bb6de6e469b581e61cd66bce3ef4ed53af'
+[    9.590639] Loaded X.509 cert 'Canonical Ltd. Secure Boot Signing (Ubuntu Core 2019): c1d57b8f6b743f23ee41f4f7ee292f06eecadfb9'
+[    9.595514] zswap: loaded using pool lzo/zbud
+[    9.597946] Key type .fscrypt registered
+[    9.600615] Key type fscrypt-provisioning registered
+[    9.604383] Key type encrypted registered
+[    9.605914] AppArmor: AppArmor sha1 policy hashing enabled
+[    9.607986] ima: No TPM chip found, activating TPM-bypass!
+[    9.610056] Loading compiled-in module X.509 certificates
+[    9.612831] Loaded X.509 cert 'Build time autogenerated kernel key: 21ab406e8c813651c83eeab1ec69cb2f0fd9595b'
+[    9.616511] ima: Allocated hash algorithm: sha1
+[    9.618227] ima: No architecture policies found
+[    9.619941] evm: Initialising EVM extended attributes:
+[    9.621869] evm: security.selinux
+[    9.623129] evm: security.SMACK64
+[    9.624382] evm: security.SMACK64EXEC
+[    9.625775] evm: security.SMACK64TRANSMUTE
+[    9.627319] evm: security.SMACK64MMAP
+[    9.628699] evm: security.apparmor
+[    9.629991] evm: security.ima
+[    9.631124] evm: security.capability
+[    9.632472] evm: HMAC attrs: 0x1
+[    9.634146] PM:   Magic number: 2:163:558
+[    9.635669] tty ttyS30: hash matches
+[    9.637035] misc vga_arbiter: hash matches
+[    9.638604] acpi PNP0C0F:09: hash matches
+[    9.641013] RAS: Correctable Errors collector initialized.
+[    9.643117] clk: Disabling unused clocks
+[    9.646922] Freeing unused decrypted memory: 2036K
+[    9.650585] Freeing unused kernel image (initmem) memory: 3300K
+[    9.652976] Write protecting the kernel read-only data: 30720k
+[    9.657708] Freeing unused kernel image (text/rodata gap) memory: 2036K
+[    9.660750] Freeing unused kernel image (rodata/data gap) memory: 1272K
+[    9.735462] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    9.737876] x86/mm: Checking user space page tables
+[    9.809482] x86/mm: Checked W+X mappings: passed, no W+X pages found.
+[    9.811906] Run /init as init process
 NV_RS_VFIO_BOOT_OK
-[    3.231417] FS-Cache: Loaded
-[    3.244984] 9pnet: Installing 9P2000 support
-[    3.264993] 9p: Installing v9fs 9p2000 file system support
-[    3.269470] FS-Cache: Netfs '9p' registered for caching
+[    9.898618] FS-Cache: Loaded
+[    9.912589] 9pnet: Installing 9P2000 support
+[    9.932733] 9p: Installing v9fs 9p2000 file system support
+[    9.937212] FS-Cache: Netfs '9p' registered for caching
 NV_RS_VFIO_PCI_DEVICES:
 total 0
-drwxr-xr-x    2 0        0                0 Nov 27 21:29 .
-drwxr-xr-x    5 0        0                0 Nov 27 21:29 ..
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:00.0 -> ../../../devices/pci0000:00/0000:00:00.0
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:01.0 -> ../../../devices/pci0000:00/0000:00:01.0
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:02.0 -> ../../../devices/pci0000:00/0000:00:02.0
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:03.0 -> ../../../devices/pci0000:00/0000:00:03.0
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:1f.0 -> ../../../devices/pci0000:00/0000:00:1f.0
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:1f.2 -> ../../../devices/pci0000:00/0000:00:1f.2
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:00:1f.3 -> ../../../devices/pci0000:00/0000:00:1f.3
-lrwxrwxrwx    1 0        0                0 Nov 27 21:29 0000:01:00.0 -> ../../../devices/pci0000:00/0000:00:01.0/0000:01:00.0
+drwxr-xr-x    2 0        0                0 Nov 28 00:35 .
+drwxr-xr-x    5 0        0                0 Nov 28 00:35 ..
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:00.0 -> ../../../devices/pci0000:00/0000:00:00.0
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:01.0 -> ../../../devices/pci0000:00/0000:00:01.0
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:02.0 -> ../../../devices/pci0000:00/0000:00:02.0
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:03.0 -> ../../../devices/pci0000:00/0000:00:03.0
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:1f.0 -> ../../../devices/pci0000:00/0000:00:1f.0
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:1f.2 -> ../../../devices/pci0000:00/0000:00:1f.2
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:00:1f.3 -> ../../../devices/pci0000:00/0000:00:1f.3
+lrwxrwxrwx    1 0        0                0 Nov 28 00:35 0000:01:00.0 -> ../../../devices/pci0000:00/0000:00:01.0/0000:01:00.0
 NV_RS_VFIO_FOUND_GPU 0000:01:00.0 vendor=0x10de device=0x1db5 index=0
-[    3.368623] nvidia_rs: loading out-of-tree module taints kernel.
-[    3.373294] nvidia_rs: module verification failed: signature and/or required key missing - tainting kernel
-[    3.389786] nvidia_rs 0000:01:00.0: Rust PCI/DMA preparation complete; engine initialization and CUDA unavailable
-[    3.394958] nvidia_rs: /dev/nvidia-rsctl protocol 2; GPU/CUDA unsupported
+[   10.050871] nvidia_rs: loading out-of-tree module taints kernel.
+[   10.058024] nvidia_rs: module verification failed: signature and/or required key missing - tainting kernel
+[   10.083290] nvidia_rs 0000:01:00.0: Rust PCI/DMA preparation complete; engine initialization and CUDA unavailable
+[   10.089864] nvidia_rs: /dev/nvidia-rsctl protocol 2; GPU/CUDA unsupported
 NV_RS_VFIO_INSMOD_OK 0000:01:00.0
 NV_RS_VFIO_RUN_START
-[    3.526639] nvidia_rs_modeset_bridge: module license 'MIT' taints kernel.
-[    3.529691] Disabling lock debugging due to kernel taint
-[    3.532504] nvidia_rs_modeset_bridge: loaded (580.178.04 RM<->Modeset bridge)
-[    3.574729] nvidia-modeset: Loading NVIDIA Kernel Mode Setting Driver for UNIX platforms  580.178.04  Tue Jul  7 12:03:04 UTC 2026
-[    3.590556] [drm] [nvidia-drm] [GPU ID 0x00000100] Loading driver
-[    3.614124] nvidia_rs 0000:01:00.0: bringup note 44490001 00000001
-[    3.746374] nvidia_rs 0000:01:00.0: bringup note 44490001 00000002
-[    3.766493] nvidia_rs 0000:01:00.0: bringup note 44490004 00000000
-[    3.767925] nvidia_rs 0000:01:00.0: bringup note 44490002 00000002
-[    3.769382] nvidia_rs 0000:01:00.0: bringup note 44490003 0000020a
-[    3.770837] nvidia_rs 0000:01:00.0: bringup note 4d430003 00000000
-[    3.772220] nvidia_rs 0000:01:00.0: bringup note 4d430004 1fecdff1
-[    3.773602] nvidia_rs 0000:01:00.0: bringup note 4d430001 00000000
-[    3.775013] nvidia_rs 0000:01:00.0: bringup note 544d0001 00000000
-[    3.776393] nvidia_rs 0000:01:00.0: bringup note 42320018 030200a1
-[    3.777791] nvidia_rs 0000:01:00.0: bringup note 42320010 0000020a
-[    3.779232] nvidia_rs 0000:01:00.0: bringup note 42320011 00001000
-[    3.780627] nvidia_rs 0000:01:00.0: bringup note 42320012 40002061
-[    3.782014] nvidia_rs 0000:01:00.0: bringup note 42320013 40001800
-[    3.783427] nvidia_rs 0000:01:00.0: bringup note 42320014 00001000
-[    3.784835] nvidia_rs 0000:01:00.0: bringup note 42320015 000001ff
-[    3.786294] nvidia_rs 0000:01:00.0: bringup note 42320016 401c0002
-[    3.787747] nvidia_rs 0000:01:00.0: bringup note 42320017 00000010
-[    3.789169] nvidia_rs 0000:01:00.0: bringup note 42320020 0a090fff
-[    3.790586] nvidia_rs 0000:01:00.0: bringup note 42320021 007fffa0
-[    3.791980] nvidia_rs 0000:01:00.0: bringup note 42320022 00060000
-[    3.793340] nvidia_rs 0000:01:00.0: bringup note 42320023 007fdfa0
-[    3.794754] nvidia_rs 0000:01:00.0: bringup note 42320024 007fdf90
-[    3.796154] nvidia_rs 0000:01:00.0: bringup note 42320025 007fdf80
-[    3.797504] nvidia_rs 0000:01:00.0: bringup note 42320026 007fdf7f
-[    3.798995] nvidia_rs 0000:01:00.0: bringup note 42320027 007fdf7e
-[    3.800400] nvidia_rs 0000:01:00.0: bringup note 42320028 007fde80
-[    3.801828] nvidia_rs 0000:01:00.0: bringup note 42320029 007f99a0
-[    3.803286] nvidia_rs 0000:01:00.0: bringup note 42320001 00010000
-[    3.815805] nvidia_rs 0000:01:00.0: bringup note 42320001 00020000
-[    3.817213] nvidia_rs 0000:01:00.0: bringup note 42320001 00030000
-[    3.818662] nvidia_rs 0000:01:00.0: bringup note 42320002 c07fffa1
-[    3.820119] nvidia_rs 0000:01:00.0: bringup note 42320003 7fffa302
-[    3.821499] nvidia_rs 0000:01:00.0: bringup note 42320003 00000000
-[    3.822921] nvidia_rs 0000:01:00.0: bringup note 42320004 7fffa302
-[    3.824311] nvidia_rs 0000:01:00.0: bringup note 42320004 00000000
-[    3.825721] nvidia_rs 0000:01:00.0: bringup note 42320005 50000056
-[    3.827138] nvidia_rs 0000:01:00.0: bringup note 4e44000f 1fecdff1
-[    3.828553] nvidia_rs 0000:01:00.0: bringup note 4e44000e 140000a1
-[    3.830077] nvidia_rs 0000:01:00.0: bringup note 4e440003 00000041
-[    3.831497] nvidia_rs 0000:01:00.0: bringup note 4e440004 0000000f
-[    3.832879] nvidia_rs 0000:01:00.0: bringup note 4e440040 00000000
-[    3.834290] nvidia_rs 0000:01:00.0: bringup note 4e440041 00000400
-[    3.835739] nvidia_rs 0000:01:00.0: bringup note 4e440042 00000000
-[    3.837143] nvidia_rs 0000:01:00.0: bringup note 4e440043 00000001
-[    3.838557] nvidia_rs 0000:01:00.0: bringup note 4e440044 00000002
-[    3.839969] nvidia_rs 0000:01:00.0: bringup note 4e440010 1ffff000
-[    3.841362] nvidia_rs 0000:01:00.0: bringup note 4e440011 00000001
-[    3.842778] nvidia_rs 0000:01:00.0: bringup note 4e440012 0000002a
-[    3.844176] nvidia_rs 0000:01:00.0: bringup note 4e440005 00000001
-[    3.845919] nvidia_rs 0000:01:00.0: bringup note 4e440006 01146eb0
-[    3.847334] nvidia_rs 0000:01:00.0: bringup note 4e440007 000e2318
-[    3.848713] nvidia_rs 0000:01:00.0: bringup note 4e440008 00000000
-[    3.850153] nvidia_rs 0000:01:00.0: bringup note 4e440014 1ffff000
-[    3.851587] nvidia_rs 0000:01:00.0: bringup note 4e440015 00000001
-[    3.853030] nvidia_rs 0000:01:00.0: bringup note 4e440016 0000002a
-[    3.854444] nvidia_rs 0000:01:00.0: bringup note 4e440100 207fffff
-[    3.855851] nvidia_rs 0000:01:00.0: bringup note 4e440101 00000000
-[    3.857225] nvidia_rs 0000:01:00.0: bringup note 4e440102 00000001
-[    3.858593] nvidia_rs 0000:01:00.0: bringup note 4e440103 00000000
-[    3.859974] nvidia_rs 0000:01:00.0: bringup note 4e440104 00000004
-[    3.861390] nvidia_rs 0000:01:00.0: bringup note 4e440105 996b1136
-[    3.862804] nvidia_rs 0000:01:00.0: bringup note 4e440106 00000007
-[    3.864164] nvidia_rs 0000:01:00.0: bringup note 4e440107 00000110
-[    3.865525] nvidia_rs 0000:01:00.0: bringup note 4e440108 1fecdff1
-[    3.866900] nvidia_rs 0000:01:00.0: bringup note 4e440180 00000001
-[    3.868295] nvidia_rs 0000:01:00.0: bringup note 4e440181 0000000a
-[    3.869743] nvidia_rs 0000:01:00.0: bringup note 4e440009 00000010
-[    3.871115] nvidia_rs 0000:01:00.0: bringup note 4e44000a 00000010
-[    3.872477] nvidia_rs 0000:01:00.0: bringup note 4e44000b 00000042
-[    3.873849] nvidia_rs 0000:01:00.0: bringup note 4e44000c 00000000
-[    3.875276] nvidia_rs 0000:01:00.0: bringup note 4e44000d 00010360
-[    3.876658] nvidia_rs 0000:01:00.0: bringup note 4e440020 00000000
-[    3.878022] nvidia_rs 0000:01:00.0: bringup note 4e440021 00000001
-[    3.879439] nvidia_rs 0000:01:00.0: bringup note 4e440022 1fecdff1
-[    3.880865] nvidia_rs 0000:01:00.0: bringup note 4e440001 00050000
-[    3.882349] nvidia_rs 0000:01:00.0: bringup note 41430007 007fde80
-[    3.883791] nvidia_rs 0000:01:00.0: bringup note 41430008 007fdda0
-[    3.885233] nvidia_rs 0000:01:00.0: bringup note 41430026 007fdf7e
-[    3.886682] nvidia_rs 0000:01:00.0: bringup note 41430009 007fdb98
-[    3.888125] nvidia_rs 0000:01:00.0: bringup note 46490003 1fecdff1
-[    3.889510] nvidia_rs 0000:01:00.0: bringup note 46490004 00000000
-[    3.890969] nvidia_rs 0000:01:00.0: bringup note 46490006 00001000
-[    3.892362] nvidia_rs 0000:01:00.0: bringup note 46490100 007fdb70
-[    3.893714] nvidia_rs 0000:01:00.0: bringup note 46490106 007fdb30
-[    3.895062] nvidia_rs 0000:01:00.0: bringup note 46490101 007fdaf0
-[    3.896402] nvidia_rs 0000:01:00.0: bringup note 46490103 007fdab0
-[    3.897762] nvidia_rs 0000:01:00.0: bringup note 46490102 007fda70
-[    3.899120] nvidia_rs 0000:01:00.0: bringup note 46490104 007fda30
-[    3.900450] nvidia_rs 0000:01:00.0: bringup note 46490107 007fd9f0
-[    3.901940] nvidia_rs 0000:01:00.0: bringup note 46490108 007fd9b0
-[    3.903401] nvidia_rs 0000:01:00.0: bringup note 46490109 007fd970
-[    3.904729] nvidia_rs 0000:01:00.0: bringup note 46490105 007fd930
-[    3.906062] nvidia_rs 0000:01:00.0: bringup note 4649010a 007fd8f0
-[    3.907393] nvidia_rs 0000:01:00.0: bringup note 4649010b 007fd8b0
-[    3.908720] nvidia_rs 0000:01:00.0: bringup note 4649010c 007fd870
-[    3.910055] nvidia_rs 0000:01:00.0: bringup note 46490005 000f0d0e
-[    3.911526] nvidia_rs 0000:01:00.0: bringup note 46490007 803fffff
-[    3.913061] nvidia_rs 0000:01:00.0: bringup note 46490008 003d0900
-[    3.914512] nvidia_rs 0000:01:00.0: bringup note 46490009 00000000
-[    3.916064] nvidia_rs 0000:01:00.0: bringup note 4649000a 00000000
-[    3.917419] nvidia_rs 0000:01:00.0: bringup note 4649000f 00000000
-[    3.918856] nvidia_rs 0000:01:00.0: bringup note 4649000b 7fffffff
-[    3.920268] nvidia_rs 0000:01:00.0: bringup note 4649000c 0000000f
-[    3.921600] nvidia_rs 0000:01:00.0: bringup note 46490200 00100507
-[    3.923018] nvidia_rs 0000:01:00.0: bringup note 46490201 1fecdff1
-[    3.924370] nvidia_rs 0000:01:00.0: bringup note 46490205 0000000c
-[    3.925705] nvidia_rs 0000:01:00.0: bringup note 46490206 000039b0
-[    3.927039] nvidia_rs 0000:01:00.0: bringup note 46490207 effffeff
-[    3.928366] nvidia_rs 0000:01:00.0: bringup note 46490208 00000000
-[    3.929699] nvidia_rs 0000:01:00.0: bringup note 46490209 80003c00
-[    3.931033] nvidia_rs 0000:01:00.0: bringup note 4649000d 00000000
-[    3.932362] nvidia_rs 0000:01:00.0: bringup note 46490300 61810101
-[    3.933694] nvidia_rs 0000:01:00.0: bringup note 46490301 80000000
-[    3.935123] nvidia_rs 0000:01:00.0: bringup note 46490302 40000000
-[    3.936605] nvidia_rs 0000:01:00.0: bringup note 46490303 00000000
-[    3.937942] nvidia_rs 0000:01:00.0: bringup note 46490304 00000000
-[    3.939274] nvidia_rs 0000:01:00.0: bringup note 46490305 00001fff
-[    3.940602] nvidia_rs 0000:01:00.0: bringup note 46490306 800f4240
-[    3.941935] nvidia_rs 0000:01:00.0: bringup note 46490307 803fffff
-[    3.943271] nvidia_rs 0000:01:00.0: bringup note 46490308 10000000
-[    3.944597] nvidia_rs 0000:01:00.0: bringup note 46490309 00002c00
-[    3.946046] nvidia_rs 0000:01:00.0: bringup note 4649030a 00004042
-[    3.947485] nvidia_rs 0000:01:00.0: bringup note 4649030b 00000000
-[    3.948896] nvidia_rs 0000:01:00.0: bringup note 4649030c effff6ff
-[    3.950315] nvidia_rs 0000:01:00.0: bringup note 4649030d 000f4240
-[    3.951751] nvidia_rs 0000:01:00.0: bringup note 4649030e effff6ff
-[    3.953198] nvidia_rs 0000:01:00.0: bringup note 4649030f 8000001f
-[    3.954662] nvidia_rs 0000:01:00.0: bringup note 46490310 000f4240
-[    3.956068] nvidia_rs 0000:01:00.0: bringup note 46490311 007fd870
-[    3.957481] nvidia_rs 0000:01:00.0: bringup note 46490312 00c00000
-[    3.958896] nvidia_rs 0000:01:00.0: bringup note 46490313 1fecdff1
-[    3.960344] nvidia_rs 0000:01:00.0: bringup note 41430003 00000003
-[    3.961792] nvidia_rs 0000:01:00.0: bringup note 41430006 00000001
-[    3.963224] nvidia_rs 0000:01:00.0: bringup note 41430005 0000001c
-[    3.965486] nvidia_rs 0000:01:00.0: bringup note 4e440040 00000000
-[    3.966912] nvidia_rs 0000:01:00.0: bringup note 4e440041 00000400
-[    3.968344] nvidia_rs 0000:01:00.0: bringup note 4e440042 00000000
-[    3.969829] nvidia_rs 0000:01:00.0: bringup note 4e440043 00000001
-[    3.971251] nvidia_rs 0000:01:00.0: bringup note 4e440044 00000002
-[    3.972654] nvidia_rs 0000:01:00.0: bringup note 4143000b 00100507
-[    3.988106] nvidia_rs 0000:01:00.0: bringup note 504d0006 00010000
-[    3.989500] nvidia_rs 0000:01:00.0: bringup note 504d0007 00000000
-[    3.990912] nvidia_rs 0000:01:00.0: bringup note 504d0008 00005e00
-[    3.992321] nvidia_rs 0000:01:00.0: bringup note 504d0009 02498436
-[    3.993765] nvidia_rs 0000:01:00.0: bringup note 504d000a 018e6cc3
-[    3.995257] nvidia_rs 0000:01:00.0: bringup note 4143000c 00100507
-[    3.996641] nvidia_rs 0000:01:00.0: bringup note 4143000f 00000000
-[    3.998008] nvidia_rs 0000:01:00.0: bringup note 41430027 00000010
-[    3.999372] nvidia_rs 0000:01:00.0: bringup note 41430028 00003000
-[    4.000756] nvidia_rs 0000:01:00.0: bringup note 41430029 0000008c
-[    4.002174] nvidia_rs 0000:01:00.0: bringup note 4143002a 10005045
-[    4.003646] nvidia_rs 0000:01:00.0: bringup note 4143002b 22082045
-[    4.352423] nvidia_rs 0000:01:00.0: bringup note 41430024 007fdf79
-[    4.354584] nvidia_rs 0000:01:00.0: bringup note 41430025 007fdf78
-[    4.373938] nvidia_rs 0000:01:00.0: bringup note 41430030 00000000
-[    4.375358] nvidia_rs 0000:01:00.0: bringup note 41430023 00000010
-[    4.376708] nvidia_rs 0000:01:00.0: bringup note 41430020 00000000
-[    4.378060] nvidia_rs 0000:01:00.0: bringup note 41430021 00000000
-[    4.379482] nvidia_rs 0000:01:00.0: bringup note 41430022 00000050
-[    4.380833] nvidia_rs 0000:01:00.0: bringup note 4143002d 0000008c
-[    4.382191] nvidia_rs 0000:01:00.0: bringup note 4143002e 22082045
-[    4.383553] nvidia_rs 0000:01:00.0: bringup note 41430010 080000c0
-[    4.384939] nvidia_rs 0000:01:00.0: bringup note 41430011 080000c1
-[    4.386387] nvidia_rs 0000:01:00.0: bringup note 41430012 07fde802
-[    4.387830] nvidia_rs 0000:01:00.0: bringup note 41430013 07fdf403
-[    4.389197] nvidia_rs 0000:01:00.0: bringup note 41430014 1ffffe04
-[    4.390562] nvidia_rs 0000:01:00.0: bringup note 41430015 00000005
-[    4.391926] nvidia_rs 0000:01:00.0: bringup note 41430032 00000001
-[    4.393288] nvidia_rs 0000:01:00.0: bringup note 504d0010 00000040
-[    4.394796] nvidia_rs 0000:01:00.0: bringup note 504d0011 00000000
-[    4.466970] nvidia_rs 0000:01:00.0: bringup note 504d0012 00000000
-[    4.468398] nvidia_rs 0000:01:00.0: bringup note 504d0013 00004cb8
-[    4.469808] nvidia_rs 0000:01:00.0: bringup note 504d0014 00004d00
-[    4.471187] nvidia_rs 0000:01:00.0: bringup note 47520004 1fecdff1
-[    4.472541] nvidia_rs 0000:01:00.0: bringup note 47520005 00000004
-[    4.475698] nvidia_rs 0000:01:00.0: bringup note 4752000f 00000a90
-[    4.730671] nvidia_rs 0000:01:00.0: bringup note 47520020 0000e400
-[    4.732364] nvidia_rs 0000:01:00.0: bringup note 47520021 00011800
-[    4.733718] nvidia_rs 0000:01:00.0: bringup note 47520022 000001b0
-[    4.735353] nvidia_rs 0000:01:00.0: bringup note 47520008 00021a33
-[    4.736821] nvidia_rs 0000:01:00.0: bringup note 47520009 00200000
-[    4.738180] nvidia_rs 0000:01:00.0: bringup note 47520010 007fdf80
-[    4.739603] nvidia_rs 0000:01:00.0: bringup note 47520011 007fdf90
-[    4.741003] nvidia_rs 0000:01:00.0: bringup note 47520006 08070606
-[    4.742610] nvidia_rs 0000:01:00.0: bringup note 47520007 00000000
-[    4.744168] nvidia_rs 0000:01:00.0: bringup note 4752001e 00010040
-[    4.745571] nvidia_rs 0000:01:00.0: bringup note 4752000b 00676777
-[    4.746981] nvidia_rs 0000:01:00.0: bringup note 4752000c 7e7f7f7f
-[    4.748380] nvidia_rs 0000:01:00.0: bringup note 4752000d 00007e7f
-[    4.749754] nvidia_rs 0000:01:00.0: bringup note 4752000e 00032812
-[    4.751158] nvidia_rs 0000:01:00.0: bringup note 4752000a 00000000
-[    4.753577] nvidia_rs 0000:01:00.0: bringup note 47520012 00000000
-[    4.754978] nvidia_rs 0000:01:00.0: bringup note 47520013 00000000
-[    4.756379] nvidia_rs 0000:01:00.0: bringup note 47520014 00000fff
-[    4.757735] nvidia_rs 0000:01:00.0: bringup note 47520015 00000040
-[    4.759100] nvidia_rs 0000:01:00.0: bringup note 47520016 0000015d
-[    4.760459] nvidia_rs 0000:01:00.0: bringup note 47520017 00000500
-[    4.761858] nvidia_rs 0000:01:00.0: bringup note 47520018 00000fa0
-[    4.763265] nvidia_rs 0000:01:00.0: bringup note 47520023 00000000
-[    4.764658] nvidia_rs 0000:01:00.0: bringup note 47520019 00000007
-[    4.766023] nvidia_rs 0000:01:00.0: bringup note 47520100 00000000
-[    4.767418] nvidia_rs 0000:01:00.0: bringup note 47520101 00208001
-[    4.768825] nvidia_rs 0000:01:00.0: bringup note 47520102 07fdf800
-[    4.770225] nvidia_rs 0000:01:00.0: bringup note 47520103 07fdf900
-[    4.771621] nvidia_rs 0000:01:00.0: bringup note 47520104 00000000
-[    4.772997] nvidia_rs 0000:01:00.0: bringup note 47520105 00000000
-[    4.774371] nvidia_rs 0000:01:00.0: bringup note 47520106 00000000
-[    4.775779] nvidia_rs 0000:01:00.0: bringup note 47520107 10001000
-[    4.777163] nvidia_rs 0000:01:00.0: bringup note 47520108 10001000
-[    4.778563] nvidia_rs 0000:01:00.0: bringup note 47520109 00000000
-[    4.779967] nvidia_rs 0000:01:00.0: bringup note 4752010a 00000000
-[    4.781331] nvidia_rs 0000:01:00.0: bringup note 4752010b 00000000
-[    4.782700] nvidia_rs 0000:01:00.0: bringup note 4752010c 00000010
-[    4.784120] nvidia_rs 0000:01:00.0: bringup note 4752010d 00000000
-[    4.785530] nvidia_rs 0000:01:00.0: bringup note 4752010e 00000010
-[    4.787013] nvidia_rs 0000:01:00.0: bringup note 4752010f 00000007
-[    4.788423] nvidia_rs 0000:01:00.0: bringup note 47520110 0003f100
-[    4.789831] nvidia_rs 0000:01:00.0: bringup note 47520111 00000000
-[    4.791301] nvidia_rs 0000:01:00.0: bringup note 47520112 70070080
-[    4.792692] nvidia_rs 0000:01:00.0: bringup note 47520113 00000000
-[    4.794049] nvidia_rs 0000:01:00.0: bringup note 47520200 00010001
-[    4.795498] nvidia_rs 0000:01:00.0: bringup note 47520201 00000000
-[    4.796895] nvidia_rs 0000:01:00.0: bringup note 47520202 003901f3
-[    4.798256] nvidia_rs 0000:01:00.0: bringup note 47520203 030001bf
-[    4.799673] nvidia_rs 0000:01:00.0: bringup note 47520204 ffffffff
-[    4.801058] nvidia_rs 0000:01:00.0: bringup note 47520205 00000000
-[    4.802486] nvidia_rs 0000:01:00.0: bringup note 47520206 00000000
-[    4.803895] nvidia_rs 0000:01:00.0: bringup note 47520207 00000002
-[    4.805301] nvidia_rs 0000:01:00.0: bringup note 47520208 000e0002
-[    4.806697] nvidia_rs 0000:01:00.0: bringup note 47520209 00020000
-[    4.808122] nvidia_rs 0000:01:00.0: bringup note 4752020a 07fdf800
-[    4.809475] nvidia_rs 0000:01:00.0: bringup note 4752020b 07fdf900
-[    4.810871] nvidia_rs 0000:01:00.0: bringup note 4752020c 00000001
-[    4.812308] nvidia_rs 0000:01:00.0: bringup note 4752020d 00020000
-[    4.813691] nvidia_rs 0000:01:00.0: bringup note 4752020e 07fdf800
-[    4.815060] nvidia_rs 0000:01:00.0: bringup note 4752020f 07fdf900
-[    4.816429] nvidia_rs 0000:01:00.0: bringup note 47520210 00000307
-[    4.817820] nvidia_rs 0000:01:00.0: bringup note 47520211 40040028
-[    4.819229] nvidia_rs 0000:01:00.0: bringup note 47520212 00033334
-[    4.820626] nvidia_rs 0000:01:00.0: bringup note 47520213 00033334
-[    4.821991] nvidia_rs 0000:01:00.0: bringup note 47520214 00777777
-[    4.823348] nvidia_rs 0000:01:00.0: bringup note 47520215 03000000
-[    4.824702] nvidia_rs 0000:01:00.0: bringup note 47520216 0000000f
-[    4.826061] nvidia_rs 0000:01:00.0: bringup note 47520217 00000000
-[    4.827419] nvidia_rs 0000:01:00.0: bringup note 47520218 00000000
-[    4.828814] nvidia_rs 0000:01:00.0: bringup note 47520219 1fecdff1
-[    4.830400] nvidia_rs 0000:01:00.0: bringup note 504d0015 00004000
-[    4.831751] nvidia_rs 0000:01:00.0: bringup note 504d0018 007fdf7d
-[    4.834177] nvidia_rs 0000:01:00.0: bringup note 504d0019 00008000
-[    4.835603] nvidia_rs 0000:01:00.0: bringup note 504d0016 00004208
-[    4.837018] nvidia_rs 0000:01:00.0: bringup note 504d0017 0000420a
-[    4.838399] nvidia_rs 0000:01:00.0: bringup note 504d001b 00083d60
-[    4.839760] nvidia_rs 0000:01:00.0: bringup note 504d001c 00000000
-[    4.841120] nvidia_rs 0000:01:00.0: bringup note 504d0020 00000000
-[    4.842482] nvidia_rs 0000:01:00.0: bringup note 504d0021 00000002
-[    4.843838] nvidia_rs 0000:01:00.0: bringup note 504d0022 202fbf00
-[    4.845223] nvidia_rs 0000:01:00.0: bringup note 504d0023 00000000
-[    4.846673] nvidia_rs 0000:01:00.0: bringup note 504d0024 00010001
-[    4.848044] nvidia_rs 0000:01:00.0: bringup note 504d0025 00000000
-[    4.849416] nvidia_rs 0000:01:00.0: bringup note 504d0100 00003c0f
-[    4.850749] nvidia_rs 0000:01:00.0: bringup note 504d0101 00000f00
-[    4.852161] nvidia_rs 0000:01:00.0: bringup note 504d0102 00380000
-[    4.853521] nvidia_rs 0000:01:00.0: bringup note 504d0103 d2fc0000
-[    4.854858] nvidia_rs 0000:01:00.0: bringup note 504d0104 0e68abe0
-[    4.856189] nvidia_rs 0000:01:00.0: bringup note 504d0105 00000000
-[    4.857517] nvidia_rs 0000:01:00.0: bringup note 504d0106 00000000
-[    4.858858] nvidia_rs 0000:01:00.0: bringup note 504d0107 00000000
-[    4.860185] nvidia_rs 0000:01:00.0: bringup note 504d0108 08000000
-[    4.861531] nvidia_rs 0000:01:00.0: bringup note 504d0109 00001d74
-[    4.862952] nvidia_rs 0000:01:00.0: bringup note 504d010a 00000201
-[    4.864283] nvidia_rs 0000:01:00.0: bringup note 504d010b 00000000
-[    4.865618] nvidia_rs 0000:01:00.0: bringup note 504d010c 00000000
-[    4.866953] nvidia_rs 0000:01:00.0: bringup note 504d010d 00000000
-[    4.868430] nvidia_rs 0000:01:00.0: bringup note 504d010e 00000000
-[    4.869867] nvidia_rs 0000:01:00.0: bringup note 504d0026 00001d74
-[    4.871640] nvidia_rs 0000:01:00.0: bringup note 504d0037 00000000
-[    4.872979] nvidia_rs 0000:01:00.0: bringup note 504d0040 00000000
-[    4.874521] nvidia_rs 0000:01:00.0: bringup note 504d0032 00000000
-[    4.875849] nvidia_rs 0000:01:00.0: bringup note 504d0046 00000000
-[    4.880674] nvidia_rs 0000:01:00.0: bringup note 504d0033 00000000
-[    4.882048] nvidia_rs 0000:01:00.0: bringup note 504d0047 00000000
-[    4.883735] nvidia_rs 0000:01:00.0: bringup note 504d0050 00111800
-[    4.885241] nvidia_rs 0000:01:00.0: bringup note 504d0051 000f0c00
-[    4.886750] nvidia_rs 0000:01:00.0: bringup note 504d0052 0000b300
-[    4.888205] nvidia_rs 0000:01:00.0: bringup note 504d0053 00140e00
-[    4.889531] nvidia_rs 0000:01:00.0: bringup note 504d0054 001c2000
-[    4.891030] nvidia_rs 0000:01:00.0: bringup note 504d0055 00942c80
-[    4.892519] nvidia_rs 0000:01:00.0: bringup note 504d0056 00020000
-[    4.893929] nvidia_rs 0000:01:00.0: bringup note 504d0057 00000000
-[    4.895260] nvidia_rs 0000:01:00.0: bringup note 504d0058 00005000
-[    4.896584] nvidia_rs 0000:01:00.0: bringup note 504d0059 00000000
-[    4.897914] nvidia_rs 0000:01:00.0: bringup note 504d0041 00000000
-[    4.899363] nvidia_rs 0000:01:00.0: bringup note 504d0042 00000001
-[    4.900722] nvidia_rs 0000:01:00.0: bringup note 504d0043 00000000
-[    4.902177] nvidia_rs 0000:01:00.0: bringup note 504d0044 0000000f
-[    4.903629] nvidia_rs 0000:01:00.0: bringup note 504d0045 00000410
-[    4.905367] nvidia_rs 0000:01:00.0: bringup note 504d0034 00000000
-[    4.906721] nvidia_rs 0000:01:00.0: bringup note 56490001 00000000
-[    4.908106] nvidia_rs 0000:01:00.0: bringup note 56490002 00000052
-[    4.915279] nvidia_rs 0000:01:00.0: bringup note 56490010 00000020
-[    4.916718] nvidia_rs 0000:01:00.0: bringup note 56490011 00000020
-[    4.918188] nvidia_rs 0000:01:00.0: bringup note 56490012 00000020
-[    4.921304] nvidia_rs 0000:01:00.0: bringup note 42310007 00000200
-[    4.972990] nvidia_rs 0000:01:00.0: bringup note 474f0001 00000000
-[    4.974340] nvidia_rs 0000:01:00.0: bringup note 474f0002 00000007
-[    4.975698] nvidia_rs 0000:01:00.0: bringup note 474f0003 00000001
-[    4.977054] nvidia_rs 0000:01:00.0: bringup note 474f0004 00000000
-[    4.979611] [drm] Initialized nvidia-drm 0.0.0 20160202 for 0000:01:00.0 on minor 0
-[    4.988903] [drm] [nvidia-drm] [GPU ID 0x00000100] Unloading driver
-[    5.034680] nvidia-modeset: Unloading
-[    5.074849] nvidia_rs_modeset_bridge: unloaded
+[   10.237440] nvidia_rs_modeset_bridge: module license 'MIT' taints kernel.
+[   10.241594] Disabling lock debugging due to kernel taint
+[   10.245330] nvidia_rs_modeset_bridge: loaded (580.178.04 RM<->Modeset bridge)
+[   10.292438] nvidia-modeset: Loading NVIDIA Kernel Mode Setting Driver for UNIX platforms  580.178.04  Tue Jul  7 12:03:04 UTC 2026
+[   10.330745] [drm] [nvidia-drm] [GPU ID 0x00000100] Loading driver
+[   10.359195] nvidia_rs 0000:01:00.0: bringup note 44490001 00000001
+[   10.503287] nvidia_rs 0000:01:00.0: bringup note 44490001 00000002
+[   10.524210] nvidia_rs 0000:01:00.0: bringup note 44490004 00000000
+[   10.526738] nvidia_rs 0000:01:00.0: bringup note 44490002 00000002
+[   10.529238] nvidia_rs 0000:01:00.0: bringup note 44490003 0000020a
+[   10.531787] nvidia_rs 0000:01:00.0: bringup note 4d430003 00000000
+[   10.534295] nvidia_rs 0000:01:00.0: bringup note 4d430004 1fecdff1
+[   10.536821] nvidia_rs 0000:01:00.0: bringup note 4d430001 00000000
+[   10.539325] nvidia_rs 0000:01:00.0: bringup note 544d0001 00000000
+[   10.541823] nvidia_rs 0000:01:00.0: bringup note 42320018 030200a1
+[   10.544364] nvidia_rs 0000:01:00.0: bringup note 42320010 0000020a
+[   10.546875] nvidia_rs 0000:01:00.0: bringup note 42320011 00001000
+[   10.549400] nvidia_rs 0000:01:00.0: bringup note 42320012 40002061
+[   10.551922] nvidia_rs 0000:01:00.0: bringup note 42320013 40001800
+[   10.554424] nvidia_rs 0000:01:00.0: bringup note 42320014 00001000
+[   10.556926] nvidia_rs 0000:01:00.0: bringup note 42320015 000001ff
+[   10.559511] nvidia_rs 0000:01:00.0: bringup note 42320016 401c0002
+[   10.562027] nvidia_rs 0000:01:00.0: bringup note 42320017 00000010
+[   10.564544] nvidia_rs 0000:01:00.0: bringup note 42320020 0a090fff
+[   10.567059] nvidia_rs 0000:01:00.0: bringup note 42320021 007fffa0
+[   10.569567] nvidia_rs 0000:01:00.0: bringup note 42320022 00060000
+[   10.572091] nvidia_rs 0000:01:00.0: bringup note 42320023 007fdfa0
+[   10.574594] nvidia_rs 0000:01:00.0: bringup note 42320024 007fdf90
+[   10.577085] nvidia_rs 0000:01:00.0: bringup note 42320025 007fdf80
+[   10.579615] nvidia_rs 0000:01:00.0: bringup note 42320026 007fdf7f
+[   10.582126] nvidia_rs 0000:01:00.0: bringup note 42320027 007fdf7e
+[   10.584628] nvidia_rs 0000:01:00.0: bringup note 42320028 007fde80
+[   10.587129] nvidia_rs 0000:01:00.0: bringup note 42320029 007f99a0
+[   10.589687] nvidia_rs 0000:01:00.0: bringup note 42320001 00010000
+[   10.610598] nvidia_rs 0000:01:00.0: bringup note 42320001 00020000
+[   10.613197] nvidia_rs 0000:01:00.0: bringup note 42320001 00030000
+[   10.615731] nvidia_rs 0000:01:00.0: bringup note 42320002 c07fffa1
+[   10.618275] nvidia_rs 0000:01:00.0: bringup note 42320003 7fffa302
+[   10.620782] nvidia_rs 0000:01:00.0: bringup note 42320003 00000000
+[   10.623287] nvidia_rs 0000:01:00.0: bringup note 42320004 7fffa302
+[   10.625793] nvidia_rs 0000:01:00.0: bringup note 42320004 00000000
+[   10.628346] nvidia_rs 0000:01:00.0: bringup note 42320005 50000056
+[   10.630872] nvidia_rs 0000:01:00.0: bringup note 4e44000f 1fecdff1
+[   10.633406] nvidia_rs 0000:01:00.0: bringup note 4e44000e 140000a1
+[   10.636026] nvidia_rs 0000:01:00.0: bringup note 4e440003 00000041
+[   10.638553] nvidia_rs 0000:01:00.0: bringup note 4e440004 0000000f
+[   10.641085] nvidia_rs 0000:01:00.0: bringup note 4e440040 00000000
+[   10.643527] nvidia_rs 0000:01:00.0: bringup note 4e440041 00000400
+[   10.645899] nvidia_rs 0000:01:00.0: bringup note 4e440042 00000000
+[   10.648240] nvidia_rs 0000:01:00.0: bringup note 4e440043 00000001
+[   10.650566] nvidia_rs 0000:01:00.0: bringup note 4e440044 00000002
+[   10.652897] nvidia_rs 0000:01:00.0: bringup note 4e440010 1ffff000
+[   10.655243] nvidia_rs 0000:01:00.0: bringup note 4e440011 00000001
+[   10.657575] nvidia_rs 0000:01:00.0: bringup note 4e440012 0000002a
+[   10.659907] nvidia_rs 0000:01:00.0: bringup note 4e440005 00000001
+[   10.662752] nvidia_rs 0000:01:00.0: bringup note 4e440006 01146eb0
+[   10.665082] nvidia_rs 0000:01:00.0: bringup note 4e440007 000e2318
+[   10.667409] nvidia_rs 0000:01:00.0: bringup note 4e440008 00000000
+[   10.669738] nvidia_rs 0000:01:00.0: bringup note 4e440014 1ffff000
+[   10.672067] nvidia_rs 0000:01:00.0: bringup note 4e440015 00000001
+[   10.674401] nvidia_rs 0000:01:00.0: bringup note 4e440016 0000002a
+[   10.676741] nvidia_rs 0000:01:00.0: bringup note 4e440100 207fffff
+[   10.679072] nvidia_rs 0000:01:00.0: bringup note 4e440101 00000000
+[   10.681399] nvidia_rs 0000:01:00.0: bringup note 4e440102 00000001
+[   10.683722] nvidia_rs 0000:01:00.0: bringup note 4e440103 00000000
+[   10.686048] nvidia_rs 0000:01:00.0: bringup note 4e440104 00000004
+[   10.688373] nvidia_rs 0000:01:00.0: bringup note 4e440105 996b1136
+[   10.690703] nvidia_rs 0000:01:00.0: bringup note 4e440106 00000007
+[   10.693023] nvidia_rs 0000:01:00.0: bringup note 4e440107 00000110
+[   10.695356] nvidia_rs 0000:01:00.0: bringup note 4e440108 1fecdff1
+[   10.697682] nvidia_rs 0000:01:00.0: bringup note 4e440180 00000001
+[   10.700006] nvidia_rs 0000:01:00.0: bringup note 4e440181 00000009
+[   10.702338] nvidia_rs 0000:01:00.0: bringup note 4e440009 00000010
+[   10.704668] nvidia_rs 0000:01:00.0: bringup note 4e44000a 00000010
+[   10.707015] nvidia_rs 0000:01:00.0: bringup note 4e44000b 0000003e
+[   10.709341] nvidia_rs 0000:01:00.0: bringup note 4e44000c 00000000
+[   10.711665] nvidia_rs 0000:01:00.0: bringup note 4e44000d 00010360
+[   10.714017] nvidia_rs 0000:01:00.0: bringup note 4e440020 00000000
+[   10.716353] nvidia_rs 0000:01:00.0: bringup note 4e440021 00000001
+[   10.718701] nvidia_rs 0000:01:00.0: bringup note 4e440022 1fecdff1
+[   10.721018] nvidia_rs 0000:01:00.0: bringup note 4e440001 00050000
+[   10.723362] nvidia_rs 0000:01:00.0: bringup note 41430007 007fde80
+[   10.725693] nvidia_rs 0000:01:00.0: bringup note 41430008 007fdda0
+[   10.728032] nvidia_rs 0000:01:00.0: bringup note 41430026 007fdf7e
+[   10.730361] nvidia_rs 0000:01:00.0: bringup note 41430009 007fdb98
+[   10.732717] nvidia_rs 0000:01:00.0: bringup note 46490003 1fecdff1
+[   10.735106] nvidia_rs 0000:01:00.0: bringup note 46490004 00000000
+[   10.737563] nvidia_rs 0000:01:00.0: bringup note 46490006 00001000
+[   10.739905] nvidia_rs 0000:01:00.0: bringup note 46490100 007fdb70
+[   10.742226] nvidia_rs 0000:01:00.0: bringup note 46490106 007fdb30
+[   10.744554] nvidia_rs 0000:01:00.0: bringup note 46490101 007fdaf0
+[   10.746895] nvidia_rs 0000:01:00.0: bringup note 46490103 007fdab0
+[   10.749227] nvidia_rs 0000:01:00.0: bringup note 46490102 007fda70
+[   10.751561] nvidia_rs 0000:01:00.0: bringup note 46490104 007fda30
+[   10.753965] nvidia_rs 0000:01:00.0: bringup note 46490107 007fd9f0
+[   10.756368] nvidia_rs 0000:01:00.0: bringup note 46490108 007fd9b0
+[   10.758783] nvidia_rs 0000:01:00.0: bringup note 46490109 007fd970
+[   10.761232] nvidia_rs 0000:01:00.0: bringup note 46490105 007fd930
+[   10.763628] nvidia_rs 0000:01:00.0: bringup note 4649010a 007fd8f0
+[   10.765983] nvidia_rs 0000:01:00.0: bringup note 4649010b 007fd8b0
+[   10.768376] nvidia_rs 0000:01:00.0: bringup note 4649010c 007fd870
+[   10.770847] nvidia_rs 0000:01:00.0: bringup note 46490005 000f0d0e
+[   10.773210] nvidia_rs 0000:01:00.0: bringup note 46490007 803fffff
+[   10.775604] nvidia_rs 0000:01:00.0: bringup note 46490008 003d0900
+[   10.777981] nvidia_rs 0000:01:00.0: bringup note 46490009 00000000
+[   10.780586] nvidia_rs 0000:01:00.0: bringup note 4649000a 00000000
+[   10.783018] nvidia_rs 0000:01:00.0: bringup note 4649000f 00000000
+[   10.785433] nvidia_rs 0000:01:00.0: bringup note 4649000b 7fffffff
+[   10.787865] nvidia_rs 0000:01:00.0: bringup note 4649000c 0000000f
+[   10.790285] nvidia_rs 0000:01:00.0: bringup note 46490200 00100507
+[   10.792699] nvidia_rs 0000:01:00.0: bringup note 46490201 1fecdff1
+[   10.795122] nvidia_rs 0000:01:00.0: bringup note 46490205 0000000c
+[   10.797526] nvidia_rs 0000:01:00.0: bringup note 46490206 000039b0
+[   10.799861] nvidia_rs 0000:01:00.0: bringup note 46490207 effffeff
+[   10.802186] nvidia_rs 0000:01:00.0: bringup note 46490208 00000000
+[   10.804510] nvidia_rs 0000:01:00.0: bringup note 46490209 80003c00
+[   10.806844] nvidia_rs 0000:01:00.0: bringup note 4649000d 00000000
+[   10.809260] nvidia_rs 0000:01:00.0: bringup note 46490300 61810101
+[   10.811638] nvidia_rs 0000:01:00.0: bringup note 46490301 80000000
+[   10.813984] nvidia_rs 0000:01:00.0: bringup note 46490302 40000000
+[   10.816396] nvidia_rs 0000:01:00.0: bringup note 46490303 00000000
+[   10.818746] nvidia_rs 0000:01:00.0: bringup note 46490304 00000000
+[   10.821147] nvidia_rs 0000:01:00.0: bringup note 46490305 00001fff
+[   10.823567] nvidia_rs 0000:01:00.0: bringup note 46490306 800f4240
+[   10.825921] nvidia_rs 0000:01:00.0: bringup note 46490307 803fffff
+[   10.828301] nvidia_rs 0000:01:00.0: bringup note 46490308 10000000
+[   10.830665] nvidia_rs 0000:01:00.0: bringup note 46490309 00002c00
+[   10.832988] nvidia_rs 0000:01:00.0: bringup note 4649030a 00004042
+[   10.835331] nvidia_rs 0000:01:00.0: bringup note 4649030b 00000000
+[   10.837711] nvidia_rs 0000:01:00.0: bringup note 4649030c effff6ff
+[   10.840044] nvidia_rs 0000:01:00.0: bringup note 4649030d 000f4240
+[   10.842365] nvidia_rs 0000:01:00.0: bringup note 4649030e effff6ff
+[   10.844762] nvidia_rs 0000:01:00.0: bringup note 4649030f 8000001f
+[   10.847123] nvidia_rs 0000:01:00.0: bringup note 46490310 000f4240
+[   10.849509] nvidia_rs 0000:01:00.0: bringup note 46490311 007fd870
+[   10.851846] nvidia_rs 0000:01:00.0: bringup note 46490312 00c00000
+[   10.854196] nvidia_rs 0000:01:00.0: bringup note 46490313 1fecdff1
+[   10.856647] nvidia_rs 0000:01:00.0: bringup note 41430003 00000003
+[   10.859124] nvidia_rs 0000:01:00.0: bringup note 41430006 00000001
+[   10.861576] nvidia_rs 0000:01:00.0: bringup note 41430005 0000001c
+[   10.864588] nvidia_rs 0000:01:00.0: bringup note 4e440040 00000000
+[   10.867070] nvidia_rs 0000:01:00.0: bringup note 4e440041 00000400
+[   10.869497] nvidia_rs 0000:01:00.0: bringup note 4e440042 00000000
+[   10.871883] nvidia_rs 0000:01:00.0: bringup note 4e440043 00000001
+[   10.874283] nvidia_rs 0000:01:00.0: bringup note 4e440044 00000002
+[   10.876689] nvidia_rs 0000:01:00.0: bringup note 4143000b 00100507
+[   10.900185] nvidia_rs 0000:01:00.0: bringup note 504d0006 00010000
+[   10.901653] nvidia_rs 0000:01:00.0: bringup note 504d0007 00000000
+[   10.903302] nvidia_rs 0000:01:00.0: bringup note 504d0008 00005e00
+[   10.904818] nvidia_rs 0000:01:00.0: bringup note 504d0009 02498436
+[   10.906315] nvidia_rs 0000:01:00.0: bringup note 504d000a 018e6cc3
+[   10.908001] nvidia_rs 0000:01:00.0: bringup note 4143000c 00100507
+[   10.909505] nvidia_rs 0000:01:00.0: bringup note 4143000f 00000000
+[   10.911122] nvidia_rs 0000:01:00.0: bringup note 41430027 00000010
+[   10.912642] nvidia_rs 0000:01:00.0: bringup note 41430028 00003000
+[   10.914089] nvidia_rs 0000:01:00.0: bringup note 41430029 0000008c
+[   10.915770] nvidia_rs 0000:01:00.0: bringup note 4143002a 10005045
+[   10.917262] nvidia_rs 0000:01:00.0: bringup note 4143002b 22082045
+[   11.305652] nvidia_rs 0000:01:00.0: bringup note 41430024 007fdf79
+[   11.308195] nvidia_rs 0000:01:00.0: bringup note 41430025 007fdf78
+[   11.327977] nvidia_rs 0000:01:00.0: bringup note 41430030 00000000
+[   11.329427] nvidia_rs 0000:01:00.0: bringup note 41430023 00000010
+[   11.330952] nvidia_rs 0000:01:00.0: bringup note 41430020 00000000
+[   11.332493] nvidia_rs 0000:01:00.0: bringup note 41430021 00000000
+[   11.334009] nvidia_rs 0000:01:00.0: bringup note 41430022 00000050
+[   11.335644] nvidia_rs 0000:01:00.0: bringup note 4143002d 0000008c
+[   11.337069] nvidia_rs 0000:01:00.0: bringup note 4143002e 22082045
+[   11.338521] nvidia_rs 0000:01:00.0: bringup note 41430010 080000c0
+[   11.339983] nvidia_rs 0000:01:00.0: bringup note 41430011 080000c1
+[   11.341433] nvidia_rs 0000:01:00.0: bringup note 41430012 07fde802
+[   11.342948] nvidia_rs 0000:01:00.0: bringup note 41430013 07fdf403
+[   11.344399] nvidia_rs 0000:01:00.0: bringup note 41430014 1ffffe04
+[   11.345823] nvidia_rs 0000:01:00.0: bringup note 41430015 00000005
+[   11.347280] nvidia_rs 0000:01:00.0: bringup note 41430032 00000001
+[   11.348728] nvidia_rs 0000:01:00.0: bringup note 504d0010 00000040
+[   11.350395] nvidia_rs 0000:01:00.0: bringup note 504d0011 00000000
+[   11.453104] nvidia_rs 0000:01:00.0: bringup note 504d0012 00000000
+[   11.454711] nvidia_rs 0000:01:00.0: bringup note 504d0013 00004cb8
+[   11.456244] nvidia_rs 0000:01:00.0: bringup note 504d0014 00004d00
+[   11.457782] nvidia_rs 0000:01:00.0: bringup note 47520004 1fecdff1
+[   11.459462] nvidia_rs 0000:01:00.0: bringup note 47520005 00000004
+[   11.463042] nvidia_rs 0000:01:00.0: bringup note 4752000f 00000a90
+[   11.723656] nvidia_rs 0000:01:00.0: bringup note 47520020 0000e400
+[   11.725121] nvidia_rs 0000:01:00.0: bringup note 47520021 00011800
+[   11.726606] nvidia_rs 0000:01:00.0: bringup note 47520022 000001b0
+[   11.728140] nvidia_rs 0000:01:00.0: bringup note 47520008 00021a33
+[   11.729585] nvidia_rs 0000:01:00.0: bringup note 47520009 00200000
+[   11.731212] nvidia_rs 0000:01:00.0: bringup note 47520010 007fdf80
+[   11.732725] nvidia_rs 0000:01:00.0: bringup note 47520011 007fdf90
+[   11.734170] nvidia_rs 0000:01:00.0: bringup note 47520006 08070606
+[   11.735802] nvidia_rs 0000:01:00.0: bringup note 47520007 00000000
+[   11.737385] nvidia_rs 0000:01:00.0: bringup note 4752001e 00010040
+[   11.738922] nvidia_rs 0000:01:00.0: bringup note 4752000b 00676777
+[   11.740442] nvidia_rs 0000:01:00.0: bringup note 4752000c 7e7f7f7f
+[   11.741863] nvidia_rs 0000:01:00.0: bringup note 4752000d 00007e7f
+[   11.743315] nvidia_rs 0000:01:00.0: bringup note 4752000e 00032812
+[   11.744736] nvidia_rs 0000:01:00.0: bringup note 4752000a 00000000
+[   11.747269] nvidia_rs 0000:01:00.0: bringup note 47520012 00000000
+[   11.748758] nvidia_rs 0000:01:00.0: bringup note 47520013 00000000
+[   11.750226] nvidia_rs 0000:01:00.0: bringup note 47520014 00000fff
+[   11.751680] nvidia_rs 0000:01:00.0: bringup note 47520015 00000040
+[   11.753094] nvidia_rs 0000:01:00.0: bringup note 47520016 0000015d
+[   11.754578] nvidia_rs 0000:01:00.0: bringup note 47520017 00000500
+[   11.756155] nvidia_rs 0000:01:00.0: bringup note 47520018 00000000
+[   11.757556] nvidia_rs 0000:01:00.0: bringup note 47520023 00000000
+[   11.759117] nvidia_rs 0000:01:00.0: bringup note 47520019 00000007
+[   11.760629] nvidia_rs 0000:01:00.0: bringup note 47520100 00000000
+[   11.762059] nvidia_rs 0000:01:00.0: bringup note 47520101 00208001
+[   11.763642] nvidia_rs 0000:01:00.0: bringup note 47520102 07fdf800
+[   11.765081] nvidia_rs 0000:01:00.0: bringup note 47520103 07fdf900
+[   11.766528] nvidia_rs 0000:01:00.0: bringup note 47520104 00000000
+[   11.767982] nvidia_rs 0000:01:00.0: bringup note 47520105 00000000
+[   11.769389] nvidia_rs 0000:01:00.0: bringup note 47520106 00000000
+[   11.770843] nvidia_rs 0000:01:00.0: bringup note 47520107 10001000
+[   11.772277] nvidia_rs 0000:01:00.0: bringup note 47520108 10001000
+[   11.773684] nvidia_rs 0000:01:00.0: bringup note 47520109 00000000
+[   11.775257] nvidia_rs 0000:01:00.0: bringup note 4752010a 00000000
+[   11.776718] nvidia_rs 0000:01:00.0: bringup note 4752010b 00000000
+[   11.778148] nvidia_rs 0000:01:00.0: bringup note 4752010c 00000010
+[   11.779597] nvidia_rs 0000:01:00.0: bringup note 4752010d 00000000
+[   11.781031] nvidia_rs 0000:01:00.0: bringup note 4752010e 00000010
+[   11.782502] nvidia_rs 0000:01:00.0: bringup note 4752010f 00000007
+[   11.784107] nvidia_rs 0000:01:00.0: bringup note 47520110 0003f100
+[   11.785511] nvidia_rs 0000:01:00.0: bringup note 47520111 00000000
+[   11.786980] nvidia_rs 0000:01:00.0: bringup note 47520112 70070080
+[   11.788410] nvidia_rs 0000:01:00.0: bringup note 47520113 00000000
+[   11.789836] nvidia_rs 0000:01:00.0: bringup note 47520200 00010001
+[   11.791328] nvidia_rs 0000:01:00.0: bringup note 47520201 00000000
+[   11.792807] nvidia_rs 0000:01:00.0: bringup note 47520202 003901f3
+[   11.794256] nvidia_rs 0000:01:00.0: bringup note 47520203 030001bf
+[   11.795877] nvidia_rs 0000:01:00.0: bringup note 47520204 ffffffff
+[   11.797331] nvidia_rs 0000:01:00.0: bringup note 47520205 00000000
+[   11.798779] nvidia_rs 0000:01:00.0: bringup note 47520206 00000000
+[   11.800225] nvidia_rs 0000:01:00.0: bringup note 47520207 00000002
+[   11.801683] nvidia_rs 0000:01:00.0: bringup note 47520208 000e0002
+[   11.803133] nvidia_rs 0000:01:00.0: bringup note 47520209 00020000
+[   11.804578] nvidia_rs 0000:01:00.0: bringup note 4752020a 07fdf800
+[   11.806030] nvidia_rs 0000:01:00.0: bringup note 4752020b 07fdf900
+[   11.807479] nvidia_rs 0000:01:00.0: bringup note 4752020c 00000001
+[   11.808919] nvidia_rs 0000:01:00.0: bringup note 4752020d 00020000
+[   11.810363] nvidia_rs 0000:01:00.0: bringup note 4752020e 07fdf800
+[   11.811813] nvidia_rs 0000:01:00.0: bringup note 4752020f 07fdf900
+[   11.813255] nvidia_rs 0000:01:00.0: bringup note 47520210 00000307
+[   11.814760] nvidia_rs 0000:01:00.0: bringup note 47520211 40040028
+[   11.816300] nvidia_rs 0000:01:00.0: bringup note 47520212 00033334
+[   11.817709] nvidia_rs 0000:01:00.0: bringup note 47520213 00033334
+[   11.819174] nvidia_rs 0000:01:00.0: bringup note 47520214 00777777
+[   11.820601] nvidia_rs 0000:01:00.0: bringup note 47520215 03000000
+[   11.822038] nvidia_rs 0000:01:00.0: bringup note 47520216 0000000f
+[   11.823491] nvidia_rs 0000:01:00.0: bringup note 47520217 00000000
+[   11.824937] nvidia_rs 0000:01:00.0: bringup note 47520218 00000000
+[   11.826414] nvidia_rs 0000:01:00.0: bringup note 47520219 1fecdff1
+[   11.828106] nvidia_rs 0000:01:00.0: bringup note 504d0015 00004000
+[   11.829538] nvidia_rs 0000:01:00.0: bringup note 504d0018 007fdf7d
+[   11.832559] nvidia_rs 0000:01:00.0: bringup note 504d0019 00008000
+[   11.834030] nvidia_rs 0000:01:00.0: bringup note 504d0016 00004208
+[   11.835663] nvidia_rs 0000:01:00.0: bringup note 504d0017 0000420a
+[   11.837102] nvidia_rs 0000:01:00.0: bringup note 504d001b 00083d60
+[   11.838577] nvidia_rs 0000:01:00.0: bringup note 504d001c 00000000
+[   11.840187] nvidia_rs 0000:01:00.0: bringup note 504d0020 00000000
+[   11.841552] nvidia_rs 0000:01:00.0: bringup note 504d0021 00000002
+[   11.843114] nvidia_rs 0000:01:00.0: bringup note 504d0022 202fbf00
+[   11.844572] nvidia_rs 0000:01:00.0: bringup note 504d0023 00000000
+[   11.846014] nvidia_rs 0000:01:00.0: bringup note 504d0024 00010001
+[   11.847541] nvidia_rs 0000:01:00.0: bringup note 504d0025 00000000
+[   11.848985] nvidia_rs 0000:01:00.0: bringup note 504d0100 00003c0f
+[   11.850430] nvidia_rs 0000:01:00.0: bringup note 504d0101 00000f00
+[   11.852081] nvidia_rs 0000:01:00.0: bringup note 504d0102 00380000
+[   11.853542] nvidia_rs 0000:01:00.0: bringup note 504d0103 a2900000
+[   11.855131] nvidia_rs 0000:01:00.0: bringup note 504d0104 6bb47f00
+[   11.856660] nvidia_rs 0000:01:00.0: bringup note 504d0105 00000000
+[   11.858133] nvidia_rs 0000:01:00.0: bringup note 504d0106 00000000
+[   11.859718] nvidia_rs 0000:01:00.0: bringup note 504d0107 00000000
+[   11.861203] nvidia_rs 0000:01:00.0: bringup note 504d0108 08000000
+[   11.862714] nvidia_rs 0000:01:00.0: bringup note 504d0109 00001d74
+[   11.864237] nvidia_rs 0000:01:00.0: bringup note 504d010a 00000201
+[   11.865733] nvidia_rs 0000:01:00.0: bringup note 504d010b 00000000
+[   11.867257] nvidia_rs 0000:01:00.0: bringup note 504d010c 00000000
+[   11.868644] nvidia_rs 0000:01:00.0: bringup note 504d010d 00000000
+[   11.870069] nvidia_rs 0000:01:00.0: bringup note 504d010e 00000000
+[   11.871671] nvidia_rs 0000:01:00.0: bringup note 504d0026 00001d74
+[   11.873648] nvidia_rs 0000:01:00.0: bringup note 504d0037 00000000
+[   11.875206] nvidia_rs 0000:01:00.0: bringup note 504d0040 00000000
+[   11.876836] nvidia_rs 0000:01:00.0: bringup note 504d0032 00000000
+[   11.878249] nvidia_rs 0000:01:00.0: bringup note 504d0046 00000000
+[   11.883187] nvidia_rs 0000:01:00.0: bringup note 504d0033 00000000
+[   11.884691] nvidia_rs 0000:01:00.0: bringup note 504d0047 00000000
+[   11.886317] nvidia_rs 0000:01:00.0: bringup note 504d0050 00111800
+[   11.887838] nvidia_rs 0000:01:00.0: bringup note 504d0051 000f0c00
+[   11.889167] nvidia_rs 0000:01:00.0: bringup note 504d0052 0000b300
+[   11.890626] nvidia_rs 0000:01:00.0: bringup note 504d0053 00140e00
+[   11.892129] nvidia_rs 0000:01:00.0: bringup note 504d0054 001c2000
+[   11.893517] nvidia_rs 0000:01:00.0: bringup note 504d0055 00942c80
+[   11.895093] nvidia_rs 0000:01:00.0: bringup note 504d0056 00020000
+[   11.896705] nvidia_rs 0000:01:00.0: bringup note 504d0057 00000000
+[   11.898278] nvidia_rs 0000:01:00.0: bringup note 504d0058 00005000
+[   11.899896] nvidia_rs 0000:01:00.0: bringup note 504d0059 00000000
+[   11.901394] nvidia_rs 0000:01:00.0: bringup note 504d0041 00000000
+[   11.902870] nvidia_rs 0000:01:00.0: bringup note 504d0042 00000001
+[   11.904401] nvidia_rs 0000:01:00.0: bringup note 504d0043 00000000
+[   11.905926] nvidia_rs 0000:01:00.0: bringup note 504d0044 0000000f
+[   11.907491] nvidia_rs 0000:01:00.0: bringup note 504d0045 00000410
+[   11.909248] nvidia_rs 0000:01:00.0: bringup note 504d0034 00000000
+[   11.910788] nvidia_rs 0000:01:00.0: bringup note 56490001 00000000
+[   11.912402] nvidia_rs 0000:01:00.0: bringup note 56490002 00000052
+[   11.921630] nvidia_rs 0000:01:00.0: bringup note 56490010 00000020
+[   11.923313] nvidia_rs 0000:01:00.0: bringup note 56490011 00000020
+[   11.924911] nvidia_rs 0000:01:00.0: bringup note 56490012 00000020
+[   11.928790] nvidia_rs 0000:01:00.0: bringup note 42310007 00000200
+[   12.000315] nvidia_rs 0000:01:00.0: bringup note 474f0001 00000000
+[   12.001724] nvidia_rs 0000:01:00.0: bringup note 474f0002 00000007
+[   12.003182] nvidia_rs 0000:01:00.0: bringup note 474f0003 00000001
+[   12.004607] nvidia_rs 0000:01:00.0: bringup note 474f0004 00000000
+[   12.007527] [drm] Initialized nvidia-drm 0.0.0 20160202 for 0000:01:00.0 on minor 0
+[   12.016955] [drm] [nvidia-drm] [GPU ID 0x00000100] Unloading driver
+[   12.062459] nvidia-modeset: Unloading
+[   12.102587] nvidia_rs_modeset_bridge: unloaded
 {"passed":true,"modeset_drm_clean":true,"card0":true,"renderD128":true}
 NV_RS_VFIO_RUN_END rc=0
-[    5.120825] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000000
-[    5.122264] nvidia_rs 0000:01:00.0: bringup note 504d0200 00000060
-[    5.123718] nvidia_rs 0000:01:00.0: bringup note 504d0201 00000000
-[    5.125080] nvidia_rs 0000:01:00.0: bringup note 504d0202 0000387d
-[    5.126530] nvidia_rs 0000:01:00.0: bringup note 504d0203 00010072
-[    5.127974] nvidia_rs 0000:01:00.0: bringup note 504d0204 00000000
-[    5.129394] nvidia_rs 0000:01:00.0: bringup note 504d0205 00000000
-[    5.130865] nvidia_rs 0000:01:00.0: bringup note 504d0206 00000006
-[    5.132297] nvidia_rs 0000:01:00.0: bringup note 504d0207 00000006
-[    5.133695] nvidia_rs 0000:01:00.0: bringup note 504d0208 00000000
-[    5.135144] nvidia_rs 0000:01:00.0: bringup note 504d0209 00000005
-[    5.136566] nvidia_rs 0000:01:00.0: bringup note 504d020a 407fdf7e
-[    5.137977] nvidia_rs 0000:01:00.0: bringup note 504d020b 00000060
-[    5.139424] nvidia_rs 0000:01:00.0: bringup note 504d020c 00000040
-[    5.140803] nvidia_rs 0000:01:00.0: bringup note 504d020d 000030fe
-[    5.142229] nvidia_rs 0000:01:00.0: bringup note 504d020e 00000001
-[    5.143686] nvidia_rs 0000:01:00.0: bringup note 504d020f 00000000
-[    5.145092] nvidia_rs 0000:01:00.0: bringup note 504d0210 00000007
-[    5.146548] nvidia_rs 0000:01:00.0: bringup note 504d0211 000000ff
-[    5.147994] nvidia_rs 0000:01:00.0: bringup note 504d0212 00000060
-[    5.149353] nvidia_rs 0000:01:00.0: bringup note 504d0213 00000000
-[    5.150822] nvidia_rs 0000:01:00.0: bringup note 504d0214 00000002
-[    5.152269] nvidia_rs 0000:01:00.0: bringup note 504d0215 000000ff
-[    5.153710] nvidia_rs 0000:01:00.0: bringup note 504d0216 00000001
-[    5.155157] nvidia_rs 0000:01:00.0: bringup note 504d0217 00000000
-[    5.156586] nvidia_rs 0000:01:00.0: bringup note 504d0218 000e0002
-[    5.158026] nvidia_rs 0000:01:00.0: bringup note 504d0219 00000060
-[    5.159472] nvidia_rs 0000:01:00.0: bringup note 504d021a 00000002
-[    5.160846] nvidia_rs 0000:01:00.0: bringup note 504d021b 000000ff
-[    5.162285] nvidia_rs 0000:01:00.0: bringup note 504d021c 50008000
-[    5.163743] nvidia_rs 0000:01:00.0: bringup note 504d021d 1fecdff1
-[    5.165115] nvidia_rs 0000:01:00.0: bringup note 504d0070 00000000
-[    5.166596] nvidia_rs 0000:01:00.0: bringup note 4752001a 00000000
-[    5.168054] nvidia_rs 0000:01:00.0: bringup note 4752001b 00000008
-[    5.169466] nvidia_rs 0000:01:00.0: bringup note 4752001c 00000089
-[    5.170941] nvidia_rs 0000:01:00.0: bringup note 47520300 00000000
-[    5.172372] nvidia_rs 0000:01:00.0: bringup note 47520301 00000000
-[    5.173768] nvidia_rs 0000:01:00.0: bringup note 47520302 00000000
-[    5.175216] nvidia_rs 0000:01:00.0: bringup note 47520303 00000000
-[    5.176619] nvidia_rs 0000:01:00.0: bringup note 47520304 00000000
-[    5.178025] nvidia_rs 0000:01:00.0: bringup note 47520305 00000000
-[    5.179472] nvidia_rs 0000:01:00.0: bringup note 47520306 00000000
-[    5.180836] nvidia_rs 0000:01:00.0: bringup note 47520307 00000000
-[    5.182267] nvidia_rs 0000:01:00.0: bringup note 47520308 00000000
-[    5.183724] nvidia_rs 0000:01:00.0: bringup note 47520309 00000000
-[    5.185127] nvidia_rs 0000:01:00.0: bringup note 4752030a 00000000
-[    5.186594] nvidia_rs 0000:01:00.0: bringup note 4752030b 00000000
-[    5.188129] nvidia_rs 0000:01:00.0: bringup note 4752030c 00000000
-[    5.189524] nvidia_rs 0000:01:00.0: bringup note 4752030d 00000000
-[    5.191004] nvidia_rs 0000:01:00.0: bringup note 4752030e 00000000
-[    5.192421] nvidia_rs 0000:01:00.0: bringup note 4752030f 1fec9ff1
-[    5.193841] nvidia_rs 0000:01:00.0: bringup note 47520001 00070000
-[    5.195286] nvidia_rs 0000:01:00.0: bringup note 504d0071 00000000
-[    5.196807] nvidia_rs 0000:01:00.0: bringup note 504d0073 00000000
-[    5.198409] nvidia_rs 0000:01:00.0: bringup note 504d0060 0f011403
-[    5.199853] nvidia_rs 0000:01:00.0: bringup note 504d0061 00070010
-[    5.201622] nvidia_rs 0000:01:00.0: bringup note 504d0076 00000000
-[    5.203071] nvidia_rs 0000:01:00.0: bringup note 504d0072 00000003
-[    5.204497] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000001
-[    5.205983] nvidia_rs 0000:01:00.0: bringup note 504d0075 0000003f
-[    5.207428] nvidia_rs 0000:01:00.0: bringup note 504d0004 000001ff
-[    5.208801] nvidia_rs 0000:01:00.0: bringup note 504d0300 00000060
-[    5.210229] nvidia_rs 0000:01:00.0: bringup note 504d0301 00000000
-[    5.211683] nvidia_rs 0000:01:00.0: bringup note 504d0302 00000025
-[    5.213084] nvidia_rs 0000:01:00.0: bringup note 504d0303 00000000
-[    5.214537] nvidia_rs 0000:01:00.0: bringup note 504d0304 00000008
-[    5.215971] nvidia_rs 0000:01:00.0: bringup note 504d0305 00000008
-[    5.217334] nvidia_rs 0000:01:00.0: bringup note 504d0306 00000001
-[    5.218806] nvidia_rs 0000:01:00.0: bringup note 504d0307 407fdf7e
-[    5.220243] nvidia_rs 0000:01:00.0: bringup note 504d0308 00000000
-[    5.221650] nvidia_rs 0000:01:00.0: bringup note 504d0309 00000060
-[    5.223102] nvidia_rs 0000:01:00.0: bringup note 504d030a 00000001
-[    5.224506] nvidia_rs 0000:01:00.0: bringup note 504d030b 00000000
-[    5.225926] nvidia_rs 0000:01:00.0: bringup note 504d030c 00000060
-[    5.227375] nvidia_rs 0000:01:00.0: bringup note 504d030d 00000060
-[    5.228802] nvidia_rs 0000:01:00.0: bringup note 504d030e 50000000
-[    5.230271] nvidia_rs 0000:01:00.0: bringup note 504d030f 1fec9ff1
-[    5.231715] nvidia_rs 0000:01:00.0: bringup note 504d0001 00090000
-[    5.233236] nvidia_rs 0000:01:00.0: bringup note 4143000a 0004cb80
-[    5.234713] nvidia_rs 0000:01:00.0: bringup note 41430070 00000000
-[    5.236161] nvidia_rs 0000:01:00.0: bringup note 41430071 0004cf60
-[    5.237756] nvidia_rs 0000:01:00.0: bringup note 41430040 00000000
-[    5.239200] nvidia_rs 0000:01:00.0: bringup note 41430041 00000000
-[    5.240606] nvidia_rs 0000:01:00.0: bringup note 41430042 00000010
-[    5.242056] nvidia_rs 0000:01:00.0: bringup note 41430050 08000000
-[    5.243584] nvidia_rs 0000:01:00.0: bringup note 41430051 08000001
-[    5.244941] nvidia_rs 0000:01:00.0: bringup note 41430052 00fffe02
-[    5.246462] nvidia_rs 0000:01:00.0: bringup note 41430053 00000003
-[    5.247972] nvidia_rs 0000:01:00.0: bringup note 41430054 1ffffe04
-[    5.249300] nvidia_rs 0000:01:00.0: bringup note 41430055 00000005
-[    5.250841] nvidia_rs 0000:01:00.0: bringup note 41430072 00000007
-[    5.252334] nvidia_rs 0000:01:00.0: bringup note 4143000d 00100507
-[    5.253753] nvidia_rs 0000:01:00.0: bringup note 41430073 00000000
-[    5.255304] nvidia_rs 0000:01:00.0: bringup note 41430001 00080000
-[    5.256676] nvidia_rs 0000:01:00.0: bringup note 4649000e 00000000
-[    5.258103] nvidia_rs 0000:01:00.0: bringup note 46490010 00000000
-[    5.259628] nvidia_rs 0000:01:00.0: bringup note 46490400 00000000
-[    5.261024] nvidia_rs 0000:01:00.0: bringup note 46490401 00000000
-[    5.262511] nvidia_rs 0000:01:00.0: bringup note 46490402 00000000
-[    5.263990] nvidia_rs 0000:01:00.0: bringup note 46490403 00000000
-[    5.265317] nvidia_rs 0000:01:00.0: bringup note 46490404 0000fffe
-[    5.266856] nvidia_rs 0000:01:00.0: bringup note 46490405 00000000
-[    5.268349] nvidia_rs 0000:01:00.0: bringup note 46490001 00060000
-[    5.269818] nvidia_rs 0000:01:00.0: bringup note 504d0077 00000000
-[    5.271376] nvidia_rs 0000:01:00.0: bringup note 42320006 00000000
-[    5.272752] nvidia_rs 0000:01:00.0: bringup note 41430076 00000000
+[   12.149133] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000000
+[   12.150626] nvidia_rs 0000:01:00.0: bringup note 504d0200 00000060
+[   12.152177] nvidia_rs 0000:01:00.0: bringup note 504d0201 00000000
+[   12.153592] nvidia_rs 0000:01:00.0: bringup note 504d0202 0000387d
+[   12.155164] nvidia_rs 0000:01:00.0: bringup note 504d0203 00010072
+[   12.156687] nvidia_rs 0000:01:00.0: bringup note 504d0204 00000000
+[   12.158121] nvidia_rs 0000:01:00.0: bringup note 504d0205 00000000
+[   12.159827] nvidia_rs 0000:01:00.0: bringup note 504d0206 00000006
+[   12.161240] nvidia_rs 0000:01:00.0: bringup note 504d0207 00000006
+[   12.162718] nvidia_rs 0000:01:00.0: bringup note 504d0208 00000000
+[   12.164365] nvidia_rs 0000:01:00.0: bringup note 504d0209 00000005
+[   12.165816] nvidia_rs 0000:01:00.0: bringup note 504d020a 407fdf7e
+[   12.167410] nvidia_rs 0000:01:00.0: bringup note 504d020b 00000060
+[   12.168858] nvidia_rs 0000:01:00.0: bringup note 504d020c 00000040
+[   12.170266] nvidia_rs 0000:01:00.0: bringup note 504d020d 000030fe
+[   12.171972] nvidia_rs 0000:01:00.0: bringup note 504d020e 00000001
+[   12.173379] nvidia_rs 0000:01:00.0: bringup note 504d020f 00000000
+[   12.174923] nvidia_rs 0000:01:00.0: bringup note 504d0210 00000007
+[   12.176503] nvidia_rs 0000:01:00.0: bringup note 504d0211 000000ff
+[   12.177911] nvidia_rs 0000:01:00.0: bringup note 504d0212 00000060
+[   12.179562] nvidia_rs 0000:01:00.0: bringup note 504d0213 00000000
+[   12.181007] nvidia_rs 0000:01:00.0: bringup note 504d0214 00000002
+[   12.182491] nvidia_rs 0000:01:00.0: bringup note 504d0215 000000ff
+[   12.184065] nvidia_rs 0000:01:00.0: bringup note 504d0216 00000001
+[   12.185471] nvidia_rs 0000:01:00.0: bringup note 504d0217 00000000
+[   12.187013] nvidia_rs 0000:01:00.0: bringup note 504d0218 000e0002
+[   12.188570] nvidia_rs 0000:01:00.0: bringup note 504d0219 00000060
+[   12.190017] nvidia_rs 0000:01:00.0: bringup note 504d021a 00000002
+[   12.191706] nvidia_rs 0000:01:00.0: bringup note 504d021b 000000ff
+[   12.193128] nvidia_rs 0000:01:00.0: bringup note 504d021c 50008000
+[   12.194595] nvidia_rs 0000:01:00.0: bringup note 504d021d 1fecdff1
+[   12.196263] nvidia_rs 0000:01:00.0: bringup note 504d0070 00000000
+[   12.197738] nvidia_rs 0000:01:00.0: bringup note 4752001a 00000000
+[   12.199321] nvidia_rs 0000:01:00.0: bringup note 4752001b 00000008
+[   12.200822] nvidia_rs 0000:01:00.0: bringup note 4752001c 00000089
+[   12.202276] nvidia_rs 0000:01:00.0: bringup note 47520300 00000000
+[   12.203972] nvidia_rs 0000:01:00.0: bringup note 47520301 00000000
+[   12.205382] nvidia_rs 0000:01:00.0: bringup note 47520302 00000000
+[   12.206851] nvidia_rs 0000:01:00.0: bringup note 47520303 00000000
+[   12.208405] nvidia_rs 0000:01:00.0: bringup note 47520304 00000000
+[   12.209813] nvidia_rs 0000:01:00.0: bringup note 47520305 00000000
+[   12.211440] nvidia_rs 0000:01:00.0: bringup note 47520306 00000000
+[   12.212912] nvidia_rs 0000:01:00.0: bringup note 47520307 00000000
+[   12.214327] nvidia_rs 0000:01:00.0: bringup note 47520308 00000000
+[   12.216074] nvidia_rs 0000:01:00.0: bringup note 47520309 00000000
+[   12.217753] nvidia_rs 0000:01:00.0: bringup note 4752030a 00000000
+[   12.219359] nvidia_rs 0000:01:00.0: bringup note 4752030b 00000000
+[   12.220849] nvidia_rs 0000:01:00.0: bringup note 4752030c 00000000
+[   12.222262] nvidia_rs 0000:01:00.0: bringup note 4752030d 00000000
+[   12.223843] nvidia_rs 0000:01:00.0: bringup note 4752030e 00000000
+[   12.225274] nvidia_rs 0000:01:00.0: bringup note 4752030f 1fec9ff1
+[   12.226788] nvidia_rs 0000:01:00.0: bringup note 47520001 00070000
+[   12.228401] nvidia_rs 0000:01:00.0: bringup note 504d0071 00000000
+[   12.229976] nvidia_rs 0000:01:00.0: bringup note 504d0073 00000000
+[   12.231921] nvidia_rs 0000:01:00.0: bringup note 504d0060 0f011403
+[   12.233350] nvidia_rs 0000:01:00.0: bringup note 504d0061 00070010
+[   12.235320] nvidia_rs 0000:01:00.0: bringup note 504d0076 00000000
+[   12.236779] nvidia_rs 0000:01:00.0: bringup note 504d0072 00000003
+[   12.238214] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000001
+[   12.239908] nvidia_rs 0000:01:00.0: bringup note 504d0075 0000003f
+[   12.241326] nvidia_rs 0000:01:00.0: bringup note 504d0004 000001ff
+[   12.242790] nvidia_rs 0000:01:00.0: bringup note 504d0300 00000060
+[   12.244306] nvidia_rs 0000:01:00.0: bringup note 504d0301 00000000
+[   12.245723] nvidia_rs 0000:01:00.0: bringup note 504d0302 00000025
+[   12.247321] nvidia_rs 0000:01:00.0: bringup note 504d0303 00000000
+[   12.248843] nvidia_rs 0000:01:00.0: bringup note 504d0304 00000008
+[   12.250316] nvidia_rs 0000:01:00.0: bringup note 504d0305 00000008
+[   12.251884] nvidia_rs 0000:01:00.0: bringup note 504d0306 00000001
+[   12.253302] nvidia_rs 0000:01:00.0: bringup note 504d0307 407fdf7e
+[   12.254796] nvidia_rs 0000:01:00.0: bringup note 504d0308 00000000
+[   12.256400] nvidia_rs 0000:01:00.0: bringup note 504d0309 00000060
+[   12.257817] nvidia_rs 0000:01:00.0: bringup note 504d030a 00000001
+[   12.259439] nvidia_rs 0000:01:00.0: bringup note 504d030b 00000000
+[   12.260885] nvidia_rs 0000:01:00.0: bringup note 504d030c 00000060
+[   12.262304] nvidia_rs 0000:01:00.0: bringup note 504d030d 00000060
+[   12.263994] nvidia_rs 0000:01:00.0: bringup note 504d030e 50000000
+[   12.265456] nvidia_rs 0000:01:00.0: bringup note 504d030f 1fec9ff1
+[   12.266979] nvidia_rs 0000:01:00.0: bringup note 504d0001 00090000
+[   12.268652] nvidia_rs 0000:01:00.0: bringup note 4143000a 0004cb80
+[   12.270095] nvidia_rs 0000:01:00.0: bringup note 41430070 00000000
+[   12.271668] nvidia_rs 0000:01:00.0: bringup note 41430071 0004cee0
+[   12.273298] nvidia_rs 0000:01:00.0: bringup note 41430040 00000000
+[   12.274760] nvidia_rs 0000:01:00.0: bringup note 41430041 00000000
+[   12.276294] nvidia_rs 0000:01:00.0: bringup note 41430042 00000010
+[   12.277709] nvidia_rs 0000:01:00.0: bringup note 41430050 08000000
+[   12.279226] nvidia_rs 0000:01:00.0: bringup note 41430051 08000001
+[   12.280703] nvidia_rs 0000:01:00.0: bringup note 41430052 00fffe02
+[   12.282165] nvidia_rs 0000:01:00.0: bringup note 41430053 00000003
+[   12.283762] nvidia_rs 0000:01:00.0: bringup note 41430054 1ffffe04
+[   12.285435] nvidia_rs 0000:01:00.0: bringup note 41430055 00000005
+[   12.286935] nvidia_rs 0000:01:00.0: bringup note 41430072 00000007
+[   12.288445] nvidia_rs 0000:01:00.0: bringup note 4143000d 00100507
+[   12.289870] nvidia_rs 0000:01:00.0: bringup note 41430073 00000000
+[   12.291405] nvidia_rs 0000:01:00.0: bringup note 41430001 00080000
+[   12.292871] nvidia_rs 0000:01:00.0: bringup note 4649000e 00000000
+[   12.294287] nvidia_rs 0000:01:00.0: bringup note 46490010 00000000
+[   12.295865] nvidia_rs 0000:01:00.0: bringup note 46490400 00000000
+[   12.297224] nvidia_rs 0000:01:00.0: bringup note 46490401 00000000
+[   12.298692] nvidia_rs 0000:01:00.0: bringup note 46490402 00000000
+[   12.300227] nvidia_rs 0000:01:00.0: bringup note 46490403 00000000
+[   12.301665] nvidia_rs 0000:01:00.0: bringup note 46490404 0000fffe
+[   12.303177] nvidia_rs 0000:01:00.0: bringup note 46490405 00000000
+[   12.304623] nvidia_rs 0000:01:00.0: bringup note 46490001 00060000
+[   12.306027] nvidia_rs 0000:01:00.0: bringup note 504d0077 00000000
+[   12.307583] nvidia_rs 0000:01:00.0: bringup note 42320006 00000000
+[   12.309074] nvidia_rs 0000:01:00.0: bringup note 41430076 00000000
 NV_RS_VFIO_RMMOD_OK
-[    5.158026] nvidia_rs 0000:01:00.0: bringup note 504d0219 00000060
-[    5.159472] nvidia_rs 0000:01:00.0: bringup note 504d021a 00000002
-[    5.160846] nvidia_rs 0000:01:00.0: bringup note 504d021b 000000ff
-[    5.162285] nvidia_rs 0000:01:00.0: bringup note 504d021c 50008000
-[    5.163743] nvidia_rs 0000:01:00.0: bringup note 504d021d 1fecdff1
-[    5.165115] nvidia_rs 0000:01:00.0: bringup note 504d0070 00000000
-[    5.166596] nvidia_rs 0000:01:00.0: bringup note 4752001a 00000000
-[    5.168054] nvidia_rs 0000:01:00.0: bringup note 4752001b 00000008
-[    5.169466] nvidia_rs 0000:01:00.0: bringup note 4752001c 00000089
-[    5.170941] nvidia_rs 0000:01:00.0: bringup note 47520300 00000000
-[    5.172372] nvidia_rs 0000:01:00.0: bringup note 47520301 00000000
-[    5.173768] nvidia_rs 0000:01:00.0: bringup note 47520302 00000000
-[    5.175216] nvidia_rs 0000:01:00.0: bringup note 47520303 00000000
-[    5.176619] nvidia_rs 0000:01:00.0: bringup note 47520304 00000000
-[    5.178025] nvidia_rs 0000:01:00.0: bringup note 47520305 00000000
-[    5.179472] nvidia_rs 0000:01:00.0: bringup note 47520306 00000000
-[    5.180836] nvidia_rs 0000:01:00.0: bringup note 47520307 00000000
-[    5.182267] nvidia_rs 0000:01:00.0: bringup note 47520308 00000000
-[    5.183724] nvidia_rs 0000:01:00.0: bringup note 47520309 00000000
-[    5.185127] nvidia_rs 0000:01:00.0: bringup note 4752030a 00000000
-[    5.186594] nvidia_rs 0000:01:00.0: bringup note 4752030b 00000000
-[    5.188129] nvidia_rs 0000:01:00.0: bringup note 4752030c 00000000
-[    5.189524] nvidia_rs 0000:01:00.0: bringup note 4752030d 00000000
-[    5.191004] nvidia_rs 0000:01:00.0: bringup note 4752030e 00000000
-[    5.192421] nvidia_rs 0000:01:00.0: bringup note 4752030f 1fec9ff1
-[    5.193841] nvidia_rs 0000:01:00.0: bringup note 47520001 00070000
-[    5.195286] nvidia_rs 0000:01:00.0: bringup note 504d0071 00000000
-[    5.196807] nvidia_rs 0000:01:00.0: bringup note 504d0073 00000000
-[    5.198409] nvidia_rs 0000:01:00.0: bringup note 504d0060 0f011403
-[    5.199853] nvidia_rs 0000:01:00.0: bringup note 504d0061 00070010
-[    5.201622] nvidia_rs 0000:01:00.0: bringup note 504d0076 00000000
-[    5.203071] nvidia_rs 0000:01:00.0: bringup note 504d0072 00000003
-[    5.204497] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000001
-[    5.205983] nvidia_rs 0000:01:00.0: bringup note 504d0075 0000003f
-[    5.207428] nvidia_rs 0000:01:00.0: bringup note 504d0004 000001ff
-[    5.208801] nvidia_rs 0000:01:00.0: bringup note 504d0300 00000060
-[    5.210229] nvidia_rs 0000:01:00.0: bringup note 504d0301 00000000
-[    5.211683] nvidia_rs 0000:01:00.0: bringup note 504d0302 00000025
-[    5.213084] nvidia_rs 0000:01:00.0: bringup note 504d0303 00000000
-[    5.214537] nvidia_rs 0000:01:00.0: bringup note 504d0304 00000008
-[    5.215971] nvidia_rs 0000:01:00.0: bringup note 504d0305 00000008
-[    5.217334] nvidia_rs 0000:01:00.0: bringup note 504d0306 00000001
-[    5.218806] nvidia_rs 0000:01:00.0: bringup note 504d0307 407fdf7e
-[    5.220243] nvidia_rs 0000:01:00.0: bringup note 504d0308 00000000
-[    5.221650] nvidia_rs 0000:01:00.0: bringup note 504d0309 00000060
-[    5.223102] nvidia_rs 0000:01:00.0: bringup note 504d030a 00000001
-[    5.224506] nvidia_rs 0000:01:00.0: bringup note 504d030b 00000000
-[    5.225926] nvidia_rs 0000:01:00.0: bringup note 504d030c 00000060
-[    5.227375] nvidia_rs 0000:01:00.0: bringup note 504d030d 00000060
-[    5.228802] nvidia_rs 0000:01:00.0: bringup note 504d030e 50000000
-[    5.230271] nvidia_rs 0000:01:00.0: bringup note 504d030f 1fec9ff1
-[    5.231715] nvidia_rs 0000:01:00.0: bringup note 504d0001 00090000
-[    5.233236] nvidia_rs 0000:01:00.0: bringup note 4143000a 0004cb80
-[    5.234713] nvidia_rs 0000:01:00.0: bringup note 41430070 00000000
-[    5.236161] nvidia_rs 0000:01:00.0: bringup note 41430071 0004cf60
-[    5.237756] nvidia_rs 0000:01:00.0: bringup note 41430040 00000000
-[    5.239200] nvidia_rs 0000:01:00.0: bringup note 41430041 00000000
-[    5.240606] nvidia_rs 0000:01:00.0: bringup note 41430042 00000010
-[    5.242056] nvidia_rs 0000:01:00.0: bringup note 41430050 08000000
-[    5.243584] nvidia_rs 0000:01:00.0: bringup note 41430051 08000001
-[    5.244941] nvidia_rs 0000:01:00.0: bringup note 41430052 00fffe02
-[    5.246462] nvidia_rs 0000:01:00.0: bringup note 41430053 00000003
-[    5.247972] nvidia_rs 0000:01:00.0: bringup note 41430054 1ffffe04
-[    5.249300] nvidia_rs 0000:01:00.0: bringup note 41430055 00000005
-[    5.250841] nvidia_rs 0000:01:00.0: bringup note 41430072 00000007
-[    5.252334] nvidia_rs 0000:01:00.0: bringup note 4143000d 00100507
-[    5.253753] nvidia_rs 0000:01:00.0: bringup note 41430073 00000000
-[    5.255304] nvidia_rs 0000:01:00.0: bringup note 41430001 00080000
-[    5.256676] nvidia_rs 0000:01:00.0: bringup note 4649000e 00000000
-[    5.258103] nvidia_rs 0000:01:00.0: bringup note 46490010 00000000
-[    5.259628] nvidia_rs 0000:01:00.0: bringup note 46490400 00000000
-[    5.261024] nvidia_rs 0000:01:00.0: bringup note 46490401 00000000
-[    5.262511] nvidia_rs 0000:01:00.0: bringup note 46490402 00000000
-[    5.263990] nvidia_rs 0000:01:00.0: bringup note 46490403 00000000
-[    5.265317] nvidia_rs 0000:01:00.0: bringup note 46490404 0000fffe
-[    5.266856] nvidia_rs 0000:01:00.0: bringup note 46490405 00000000
-[    5.268349] nvidia_rs 0000:01:00.0: bringup note 46490001 00060000
-[    5.269818] nvidia_rs 0000:01:00.0: bringup note 504d0077 00000000
-[    5.271376] nvidia_rs 0000:01:00.0: bringup note 42320006 00000000
-[    5.272752] nvidia_rs 0000:01:00.0: bringup note 41430076 00000000
-[    5.452731] ACPI: PM: Preparing to enter system sleep state S5
-[    5.454244] reboot: Power down
+[   12.188570] nvidia_rs 0000:01:00.0: bringup note 504d0219 00000060
+[   12.190017] nvidia_rs 0000:01:00.0: bringup note 504d021a 00000002
+[   12.191706] nvidia_rs 0000:01:00.0: bringup note 504d021b 000000ff
+[   12.193128] nvidia_rs 0000:01:00.0: bringup note 504d021c 50008000
+[   12.194595] nvidia_rs 0000:01:00.0: bringup note 504d021d 1fecdff1
+[   12.196263] nvidia_rs 0000:01:00.0: bringup note 504d0070 00000000
+[   12.197738] nvidia_rs 0000:01:00.0: bringup note 4752001a 00000000
+[   12.199321] nvidia_rs 0000:01:00.0: bringup note 4752001b 00000008
+[   12.200822] nvidia_rs 0000:01:00.0: bringup note 4752001c 00000089
+[   12.202276] nvidia_rs 0000:01:00.0: bringup note 47520300 00000000
+[   12.203972] nvidia_rs 0000:01:00.0: bringup note 47520301 00000000
+[   12.205382] nvidia_rs 0000:01:00.0: bringup note 47520302 00000000
+[   12.206851] nvidia_rs 0000:01:00.0: bringup note 47520303 00000000
+[   12.208405] nvidia_rs 0000:01:00.0: bringup note 47520304 00000000
+[   12.209813] nvidia_rs 0000:01:00.0: bringup note 47520305 00000000
+[   12.211440] nvidia_rs 0000:01:00.0: bringup note 47520306 00000000
+[   12.212912] nvidia_rs 0000:01:00.0: bringup note 47520307 00000000
+[   12.214327] nvidia_rs 0000:01:00.0: bringup note 47520308 00000000
+[   12.216074] nvidia_rs 0000:01:00.0: bringup note 47520309 00000000
+[   12.217753] nvidia_rs 0000:01:00.0: bringup note 4752030a 00000000
+[   12.219359] nvidia_rs 0000:01:00.0: bringup note 4752030b 00000000
+[   12.220849] nvidia_rs 0000:01:00.0: bringup note 4752030c 00000000
+[   12.222262] nvidia_rs 0000:01:00.0: bringup note 4752030d 00000000
+[   12.223843] nvidia_rs 0000:01:00.0: bringup note 4752030e 00000000
+[   12.225274] nvidia_rs 0000:01:00.0: bringup note 4752030f 1fec9ff1
+[   12.226788] nvidia_rs 0000:01:00.0: bringup note 47520001 00070000
+[   12.228401] nvidia_rs 0000:01:00.0: bringup note 504d0071 00000000
+[   12.229976] nvidia_rs 0000:01:00.0: bringup note 504d0073 00000000
+[   12.231921] nvidia_rs 0000:01:00.0: bringup note 504d0060 0f011403
+[   12.233350] nvidia_rs 0000:01:00.0: bringup note 504d0061 00070010
+[   12.235320] nvidia_rs 0000:01:00.0: bringup note 504d0076 00000000
+[   12.236779] nvidia_rs 0000:01:00.0: bringup note 504d0072 00000003
+[   12.238214] nvidia_rs 0000:01:00.0: bringup note 504d0062 00000001
+[   12.239908] nvidia_rs 0000:01:00.0: bringup note 504d0075 0000003f
+[   12.241326] nvidia_rs 0000:01:00.0: bringup note 504d0004 000001ff
+[   12.242790] nvidia_rs 0000:01:00.0: bringup note 504d0300 00000060
+[   12.244306] nvidia_rs 0000:01:00.0: bringup note 504d0301 00000000
+[   12.245723] nvidia_rs 0000:01:00.0: bringup note 504d0302 00000025
+[   12.247321] nvidia_rs 0000:01:00.0: bringup note 504d0303 00000000
+[   12.248843] nvidia_rs 0000:01:00.0: bringup note 504d0304 00000008
+[   12.250316] nvidia_rs 0000:01:00.0: bringup note 504d0305 00000008
+[   12.251884] nvidia_rs 0000:01:00.0: bringup note 504d0306 00000001
+[   12.253302] nvidia_rs 0000:01:00.0: bringup note 504d0307 407fdf7e
+[   12.254796] nvidia_rs 0000:01:00.0: bringup note 504d0308 00000000
+[   12.256400] nvidia_rs 0000:01:00.0: bringup note 504d0309 00000060
+[   12.257817] nvidia_rs 0000:01:00.0: bringup note 504d030a 00000001
+[   12.259439] nvidia_rs 0000:01:00.0: bringup note 504d030b 00000000
+[   12.260885] nvidia_rs 0000:01:00.0: bringup note 504d030c 00000060
+[   12.262304] nvidia_rs 0000:01:00.0: bringup note 504d030d 00000060
+[   12.263994] nvidia_rs 0000:01:00.0: bringup note 504d030e 50000000
+[   12.265456] nvidia_rs 0000:01:00.0: bringup note 504d030f 1fec9ff1
+[   12.266979] nvidia_rs 0000:01:00.0: bringup note 504d0001 00090000
+[   12.268652] nvidia_rs 0000:01:00.0: bringup note 4143000a 0004cb80
+[   12.270095] nvidia_rs 0000:01:00.0: bringup note 41430070 00000000
+[   12.271668] nvidia_rs 0000:01:00.0: bringup note 41430071 0004cee0
+[   12.273298] nvidia_rs 0000:01:00.0: bringup note 41430040 00000000
+[   12.274760] nvidia_rs 0000:01:00.0: bringup note 41430041 00000000
+[   12.276294] nvidia_rs 0000:01:00.0: bringup note 41430042 00000010
+[   12.277709] nvidia_rs 0000:01:00.0: bringup note 41430050 08000000
+[   12.279226] nvidia_rs 0000:01:00.0: bringup note 41430051 08000001
+[   12.280703] nvidia_rs 0000:01:00.0: bringup note 41430052 00fffe02
+[   12.282165] nvidia_rs 0000:01:00.0: bringup note 41430053 00000003
+[   12.283762] nvidia_rs 0000:01:00.0: bringup note 41430054 1ffffe04
+[   12.285435] nvidia_rs 0000:01:00.0: bringup note 41430055 00000005
+[   12.286935] nvidia_rs 0000:01:00.0: bringup note 41430072 00000007
+[   12.288445] nvidia_rs 0000:01:00.0: bringup note 4143000d 00100507
+[   12.289870] nvidia_rs 0000:01:00.0: bringup note 41430073 00000000
+[   12.291405] nvidia_rs 0000:01:00.0: bringup note 41430001 00080000
+[   12.292871] nvidia_rs 0000:01:00.0: bringup note 4649000e 00000000
+[   12.294287] nvidia_rs 0000:01:00.0: bringup note 46490010 00000000
+[   12.295865] nvidia_rs 0000:01:00.0: bringup note 46490400 00000000
+[   12.297224] nvidia_rs 0000:01:00.0: bringup note 46490401 00000000
+[   12.298692] nvidia_rs 0000:01:00.0: bringup note 46490402 00000000
+[   12.300227] nvidia_rs 0000:01:00.0: bringup note 46490403 00000000
+[   12.301665] nvidia_rs 0000:01:00.0: bringup note 46490404 0000fffe
+[   12.303177] nvidia_rs 0000:01:00.0: bringup note 46490405 00000000
+[   12.304623] nvidia_rs 0000:01:00.0: bringup note 46490001 00060000
+[   12.306027] nvidia_rs 0000:01:00.0: bringup note 504d0077 00000000
+[   12.307583] nvidia_rs 0000:01:00.0: bringup note 42320006 00000000
+[   12.309074] nvidia_rs 0000:01:00.0: bringup note 41430076 00000000
+[   12.539258] ACPI: PM: Preparing to enter system sleep state S5
+[   12.540804] reboot: Power down

@@ -66,12 +66,17 @@ static void bridge_op(nvidia_modeset_stack_ptr sp, void *ops_cmd)
 		const u32 *p = (const u32 *)((const u8 *)ops_cmd + 8);
 		switch (op) {
 		case NV_RM_KERNEL_OP_ALLOC:
-			pr_info("nvidia_rs_modeset_bridge: op(ALLOC hRoot=0x%x hParent=0x%x hNew=0x%x hClass=0x%x) -> status=0x%x\n",
-				p[0], p[1], p[2], p[3], p[6]);
+			pr_info("nvidia_rs_modeset_bridge: op(ALLOC hRoot=0x%x hParent=0x%x hNew=0x%x hClass=0x%x%s) -> status=0x%x\n",
+				p[0], p[1], p[2], p[3],
+				(p[3] == NV_RM_DISP_CLASS_COMMON || (p[3] & 0x00f0U) == 0x0070U)
+					? " [DISP]" : "",
+				p[6]);
 			break;
 		case NV_RM_KERNEL_OP_CONTROL:
-			pr_info("nvidia_rs_modeset_bridge: op(CTRL hClient=0x%x hObj=0x%x cmd=0x%x sz=%u) -> status=0x%x\n",
-				p[0], p[1], p[2], p[6], p[7]);
+			pr_info("nvidia_rs_modeset_bridge: op(CTRL hClient=0x%x hObj=0x%x cmd=0x%x%s sz=%u) -> status=0x%x\n",
+				p[0], p[1], p[2],
+				(p[2] >> 16) == NV_RM_DISP_CLASS_COMMON ? " [NV0073]" : "",
+				p[6], p[7]);
 			break;
 		case NV_RM_KERNEL_OP_FREE:
 			pr_info("nvidia_rs_modeset_bridge: op(FREE hRoot=0x%x hObj=0x%x) -> status=0x%x\n",

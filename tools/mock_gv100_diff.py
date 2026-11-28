@@ -5646,6 +5646,10 @@ def main() -> int:
         "oracle_display_modeset",
         "oracle_maxwell_pascal",
         "oracle_enterprise_subsystems",
+        "oracle_live_runtime_wiring",
+        "oracle_display_advanced_e2e",
+        "oracle_fabric_sriov",
+        "oracle_vbios_inforom_tegra",
     ):
         mod = importlib.import_module(mod_name)
         results["checks"].extend(mod.run_checks())

@@ -1581,6 +1581,129 @@ fn run_first_open_stages(
     stages.finish_result(pre_init_outcome, init_outcome, load_outcome)
 }
 
+/// Note codes for Maxwell (`GM107`–`GM206`) & Pascal (`GP100`–`GP108`) pre-GSP bring-up.
+const NOTE_LEGACY_CHIP: u32 = 0x4c47_0001;
+const NOTE_LEGACY_STAGE: u32 = 0x4c47_0002;
+const NOTE_LEGACY_ACR: u32 = 0x4c47_0003;
+const NOTE_LEGACY_FECS_SZ: u32 = 0x4c47_0004;
+
+/// Executes a slice of `legacy_hal::MmioOp` against a locked BAR0 register guard,
+/// returning the last read value (if any).
+#[inline(never)]
+fn exec_legacy_mmio_ops(
+    guard: &mut LockedGpuRegisters,
+    ops: &[nv_rs_core::gpu::legacy_hal::MmioOp],
+) -> Result<u32, i32> {
+    use nv_rs_core::gpu::legacy_hal::MmioOp;
+    let mut last_read = 0u32;
+    for &op in ops {
+        match op {
+            MmioOp::Write32 { reg, val } => guard.write(reg, val)?,
+            MmioOp::Read32 { reg } => last_read = guard.read(reg)?,
+            MmioOp::Poll32 { reg, mask, expect } => {
+                for _ in 0..10_000 {
+                    let v = guard.read(reg)?;
+                    last_read = v;
+                    if (v & mask) == expect {
+                        break;
+                    }
+                    unsafe { nv_rs_os_busy_us(1) };
+                }
+            }
+        }
+    }
+    Ok(last_read)
+}
+
+/// Live pre-GSP bring-up for Maxwell (`GM107`–`GM206`) and Pascal (`GP100`–`GP108`),
+/// wired directly to `nv_rs_core::gpu::legacy_hal::{chip, mmu_v1, mmu_v2_pascal, pre_gsp_boot, fifo}`.
+///
+/// GV100 (Volta) never enters this function and remains 100% on the existing faithful
+/// `run_first_open_stages` path.
+#[inline(never)]
+fn boot_maxwell_pascal_pre_gsp(
+    lease: &GpuLease,
+    profile: &'static nv_rs_core::gpu::legacy_hal::chip::ChipProfile,
+    level: u32,
+    runtime: bool,
+) -> Result<(), i32> {
+    use nv_rs_core::gpu::legacy_hal::{mmu_v2_pascal, pre_gsp_boot, MmioOp};
+
+    let pci = lease.pci_token();
+    unsafe {
+        nv_rs_bringup_note(pci, NOTE_LEGACY_CHIP, profile.hal_index);
+        nv_rs_bringup_note(pci, NOTE_LEGACY_STAGE, 1);
+    }
+    if level == 0 {
+        return Err(-95);
+    }
+
+    let mut guard = unsafe { lease.lock_register_io() }?;
+
+    // 1. ACR bootstrap plan (`_nv016915rm` GM10X unsupported, `_nv016827rm` GM20X PMU,
+    //    `_nv016828rm` GP100 PMU, `_nv016888rm` GP102..GP108 SEC2) + WPR1 bounds query.
+    match pre_gsp_boot::acr_bootstrap_plan(profile.id) {
+        Ok(plan) => {
+            unsafe { nv_rs_bringup_note(pci, NOTE_LEGACY_ACR, plan.falcon_base) };
+            let wpr_ops = pre_gsp_boot::encode_wpr_query_mmio();
+            let _ = exec_legacy_mmio_ops(&mut guard, &wpr_ops)?;
+        }
+        Err(_) => {
+            // GM107/GM108: ACR not supported (`0x56`), proceed cleanly without ACR.
+            unsafe { nv_rs_bringup_note(pci, NOTE_LEGACY_ACR, 0) };
+        }
+    }
+
+    // 2. PMU PRI engine reset (`_nv052252rm` on GP102..GP108: `0x10a3c0` + 10 readbacks).
+    if profile.pmu_pri_reset {
+        let mut pmu_ops = [MmioOp::Read32 { reg: 0 }; 11];
+        if let Ok(n) = pre_gsp_boot::pmu_pri_reset_mmio(profile.id, false, &mut pmu_ops) {
+            let _ = exec_legacy_mmio_ops(&mut guard, &pmu_ops[..n])?;
+        }
+    }
+
+    // 3. Pascal `0xb069` single-queue replayable fault interrupt (`_nv040696rm`: `0x160 = 0x200`).
+    if profile.id.is_pascal() {
+        if let Ok(op) = mmu_v2_pascal::fault_intr_mmio(
+            mmu_v2_pascal::PASCAL_FAULT_QUEUE_REPLAYABLE,
+            true,
+        ) {
+            let _ = exec_legacy_mmio_ops(&mut guard, &[op])?;
+        }
+    }
+
+    // 4. FECS golden context size discovery (`FECS_METHOD_DISCOVER_IMAGE_SIZE = 0x10`).
+    let fecs_ops =
+        pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0);
+    let fecs_size = exec_legacy_mmio_ops(&mut guard, &fecs_ops)?;
+    let main_ctx_size = if fecs_size >= 0x1000 && fecs_size != u32::MAX {
+        u64::from(fecs_size)
+    } else {
+        0x18_0000
+    };
+    unsafe {
+        nv_rs_bringup_note(pci, NOTE_LEGACY_FECS_SZ, main_ctx_size as u32);
+        nv_rs_bringup_note(pci, NOTE_LEGACY_STAGE, 2);
+    }
+
+    drop(guard);
+
+    #[cfg(not(nv_rs_edu_guest))]
+    if runtime {
+        unsafe {
+            crate::rmapi_node::activate_legacy_runtime(pci, profile, main_ctx_size);
+        }
+        unsafe { nv_rs_bringup_note(pci, NOTE_LEGACY_STAGE, 3) };
+        return Ok(());
+    }
+
+    if runtime {
+        Ok(())
+    } else {
+        Err(-95)
+    }
+}
+
 /// # Safety
 /// A published owner serializes device-node access against destruction of
 /// the key storage. This entry runs in sleepable VFS context.
@@ -1593,8 +1716,9 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
         let lease = gpu_registry::acquire(key.read())?;
         lease.with_open_power(|| {
             // Detect architecture from (PMC_BOOT_0, PMC_BOOT_42):
-            // - Maxwell / Pascal / Volta -> existing pre-GSP faithful first-open path (unchanged).
-            // - Turing / Ampere / Ada / Hopper / Blackwell -> GSP-RM firmware loader & RPC boot.
+            // - Turing / Ampere / Ada / Hopper / Blackwell -> GSP-RM firmware loader & live RPC session.
+            // - Maxwell (GM107-GM206) / Pascal (GP100-GP108) -> pre-GSP legacy_hal bring-up & runtime.
+            // - Volta (GV100) -> existing pre-GSP faithful first-open path (100% unchanged).
             let boot = lease.boot()?;
             let boot_id = nv_rs_core::gpu::chip_arch::BootId::from_pmc_boot(boot.boot0, boot.boot42);
             if crate::gsp_bringup::is_gsp_rm_arch(&boot_id) {
@@ -1605,6 +1729,17 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                     unsafe { nv_rs_bringup_level() }
                 };
                 return crate::gsp_bringup::boot_gsp_rm(&lease, boot_id, level);
+            }
+            if let Some(legacy_profile) =
+                nv_rs_core::gpu::legacy_hal::chip::profile_for_pmc_boot(boot.boot0, boot.boot42)
+            {
+                let runtime = unsafe { nv_rs_runtime_engines() };
+                let level = if runtime {
+                    9
+                } else {
+                    unsafe { nv_rs_bringup_level() }
+                };
+                return boot_maxwell_pascal_pre_gsp(&lease, legacy_profile, level, runtime);
             }
             let _irq = {
                 let mut guard = lease.lock_register_io()?;

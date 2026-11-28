@@ -8,7 +8,7 @@
     "0000:89:00.0"
   ],
   "driver": "rust",
-  "elapsed_ms": 204621.8,
+  "elapsed_ms": 211036.6,
   "timed_out": false,
   "qemu_rc": 0,
   "guest_run_rc": 0,

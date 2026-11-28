@@ -172,6 +172,338 @@ pub const fn unpack_err_info_flags(err_flags: u32) -> [u8; 4] {
     ]
 }
 
+/// NVSwitch ASIC generation and SHARP (Scalable Hierarchical Aggregation and Reduction Protocol)
+/// hardware capability profile across Volta–Blackwell fabric fabrics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum NvswitchGeneration {
+    None = 0,
+    /// SV10 / Willow (NVLink 2.0, 18 ports, 25 GB/s uni per port, no SHARP).
+    WillowSv10 = 1,
+    /// LR10 / LimeRock (NVLink 3.0, 36 ports, 25 GB/s uni per port, no SHARP).
+    LimeRockLr10 = 2,
+    /// LS10 / Laguna (NVLink 4.0, 64 ports, 25 GB/s uni per port, SHARP v3).
+    LagunaLs10 = 3,
+    /// NVSwitch4 / Blackwell (NVLink 5.0, 72 ports, 50 GB/s uni per port, SHARP v4).
+    BlackwellNvswitch4 = 4,
+}
+
+/// Hardware capabilities of an NVSwitch generation, including SHARP in-network reductions
+/// and multicast FLA routing capacity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NvswitchCapabilities {
+    pub generation: NvswitchGeneration,
+    pub nvlink_version: NvlinkVersion,
+    pub port_count: u8,
+    pub per_port_uni_mbps: u32,
+    pub sharp_version: u8,
+    pub max_multicast_groups: u16,
+    pub supports_fla_routing: bool,
+    pub supports_multicast_fla: bool,
+}
+
+impl NvswitchCapabilities {
+    pub const fn for_generation(generation: NvswitchGeneration) -> Self {
+        match generation {
+            NvswitchGeneration::None => Self {
+                generation,
+                nvlink_version: NvlinkVersion::None,
+                port_count: 0,
+                per_port_uni_mbps: 0,
+                sharp_version: 0,
+                max_multicast_groups: 0,
+                supports_fla_routing: false,
+                supports_multicast_fla: false,
+            },
+            NvswitchGeneration::WillowSv10 => Self {
+                generation,
+                nvlink_version: NvlinkVersion::V2_0,
+                port_count: 18,
+                per_port_uni_mbps: 25_000,
+                sharp_version: 0,
+                max_multicast_groups: 0,
+                supports_fla_routing: true,
+                supports_multicast_fla: false,
+            },
+            NvswitchGeneration::LimeRockLr10 => Self {
+                generation,
+                nvlink_version: NvlinkVersion::V3_0,
+                port_count: 36,
+                per_port_uni_mbps: 25_000,
+                sharp_version: 0,
+                max_multicast_groups: 0,
+                supports_fla_routing: true,
+                supports_multicast_fla: false,
+            },
+            NvswitchGeneration::LagunaLs10 => Self {
+                generation,
+                nvlink_version: NvlinkVersion::V4_0,
+                port_count: 64,
+                per_port_uni_mbps: 25_000,
+                sharp_version: 3,
+                max_multicast_groups: 1024,
+                supports_fla_routing: true,
+                supports_multicast_fla: true,
+            },
+            NvswitchGeneration::BlackwellNvswitch4 => Self {
+                generation,
+                nvlink_version: NvlinkVersion::V5_0,
+                port_count: 72,
+                per_port_uni_mbps: 50_000,
+                sharp_version: 4,
+                max_multicast_groups: 2048,
+                supports_fla_routing: true,
+                supports_multicast_fla: true,
+            },
+        }
+    }
+
+    pub const fn for_gpu_family(family: ArchFamily) -> Self {
+        match family {
+            ArchFamily::Volta | ArchFamily::Turing => {
+                Self::for_generation(NvswitchGeneration::WillowSv10)
+            }
+            ArchFamily::Ampere => Self::for_generation(NvswitchGeneration::LimeRockLr10),
+            ArchFamily::Hopper => Self::for_generation(NvswitchGeneration::LagunaLs10),
+            ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => {
+                Self::for_generation(NvswitchGeneration::BlackwellNvswitch4)
+            }
+            _ => Self::for_generation(NvswitchGeneration::None),
+        }
+    }
+
+    /// Aggregate bidirectional switching bandwidth in MB/s (`port_count * per_port_uni_mbps * 2`).
+    pub const fn total_bidi_bandwidth_mbps(&self) -> u32 {
+        (self.port_count as u32)
+            .saturating_mul(self.per_port_uni_mbps)
+            .saturating_mul(2)
+    }
+}
+
+/// NVLink 5.0 (Blackwell GB100/GB200) per-GPU link & SHARP v4 fabric descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Nvlink5Capabilities {
+    pub active_links: u8,
+    pub per_link_uni_mbps: u32,
+    pub sharp_v4_enabled: bool,
+    pub multicast_fla_enabled: bool,
+    pub caps_tbl: u32,
+}
+
+impl Nvlink5Capabilities {
+    pub const MAX_LINKS: u8 = 18;
+    pub const PER_LINK_UNI_MBPS: u32 = 50_000;
+
+    pub const fn new(
+        active_links: u8,
+        sharp_v4_enabled: bool,
+        multicast_fla_enabled: bool,
+    ) -> Self {
+        let clamped = if active_links > Self::MAX_LINKS {
+            Self::MAX_LINKS
+        } else {
+            active_links
+        };
+        Self {
+            active_links: clamped,
+            per_link_uni_mbps: Self::PER_LINK_UNI_MBPS,
+            sharp_v4_enabled,
+            multicast_fla_enabled,
+            caps_tbl: NvlinkProfile::caps_tbl_for_version(NvlinkVersion::V5_0, clamped > 0),
+        }
+    }
+
+    pub const fn aggregate_uni_mbps(&self) -> u32 {
+        (self.active_links as u32).saturating_mul(self.per_link_uni_mbps)
+    }
+
+    pub const fn aggregate_bidi_mbps(&self) -> u32 {
+        self.aggregate_uni_mbps().saturating_mul(2)
+    }
+}
+
+/// Endpoint kind attached to an NVSwitch physical port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SwitchPortPeerKind {
+    Disconnected = 0,
+    Gpu = 1,
+    NvSwitch = 2,
+    Trunk = 3,
+}
+
+/// Per-port topology descriptor for an NVSwitch ingress/egress NPORT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NvswitchPortDescriptor {
+    pub port_id: u8,
+    pub peer_kind: SwitchPortPeerKind,
+    pub peer_node_id: u16,
+    pub peer_device_id: u16,
+    pub peer_port_id: u8,
+    pub link_active: bool,
+    pub line_rate_mbps: u32,
+}
+
+impl NvswitchPortDescriptor {
+    pub const fn empty(port_id: u8) -> Self {
+        Self {
+            port_id,
+            peer_kind: SwitchPortPeerKind::Disconnected,
+            peer_node_id: 0,
+            peer_device_id: 0,
+            peer_port_id: 0,
+            link_active: false,
+            line_rate_mbps: 0,
+        }
+    }
+}
+
+/// FLA (Fabric Linear Address) ingress routing entry mapping a target FLA range
+/// to an egress port mask on an NVSwitch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NvswitchFlaRoute {
+    pub valid: bool,
+    pub fla_base: u64,
+    pub fla_size: u64,
+    pub target_node_id: u16,
+    pub target_gpu_id: u16,
+    pub egress_port_mask: u64,
+}
+
+impl NvswitchFlaRoute {
+    pub const fn empty() -> Self {
+        Self {
+            valid: false,
+            fla_base: 0,
+            fla_size: 0,
+            target_node_id: 0,
+            target_gpu_id: 0,
+            egress_port_mask: 0,
+        }
+    }
+
+    pub const fn contains(&self, fla_addr: u64) -> bool {
+        if !self.valid || self.fla_size == 0 {
+            return false;
+        }
+        match self.fla_base.checked_add(self.fla_size) {
+            Some(end) => fla_addr >= self.fla_base && fla_addr < end,
+            None => false,
+        }
+    }
+}
+
+/// SHARP multicast reduction group entry bound to a multicast FLA offset slot.
+///
+/// Mirrors the NVSwitch multicast FLA offset table (`NV_ERR_MC_FLA_OFFSET_TABLE_FULL` when full).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SharpMulticastGroup {
+    pub active: bool,
+    pub group_id: u16,
+    pub mc_fla_base: u64,
+    pub mc_fla_size: u64,
+    pub member_port_mask: u64,
+    pub sharp_reduction_ops: u32,
+}
+
+impl SharpMulticastGroup {
+    pub const fn empty() -> Self {
+        Self {
+            active: false,
+            group_id: 0,
+            mc_fla_base: 0,
+            mc_fla_size: 0,
+            member_port_mask: 0,
+            sharp_reduction_ops: 0,
+        }
+    }
+}
+
+/// Compact `#![no_std]` NVSwitch routing & SHARP multicast table (stack-safe).
+pub const MAX_SWITCH_ROUTES: usize = 16;
+pub const MAX_SHARP_GROUPS: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NvswitchRoutingTable {
+    pub caps: NvswitchCapabilities,
+    pub routes: [NvswitchFlaRoute; MAX_SWITCH_ROUTES],
+    pub sharp_groups: [SharpMulticastGroup; MAX_SHARP_GROUPS],
+}
+
+impl NvswitchRoutingTable {
+    pub const fn new(generation: NvswitchGeneration) -> Self {
+        Self {
+            caps: NvswitchCapabilities::for_generation(generation),
+            routes: [NvswitchFlaRoute::empty(); MAX_SWITCH_ROUTES],
+            sharp_groups: [SharpMulticastGroup::empty(); MAX_SHARP_GROUPS],
+        }
+    }
+
+    pub fn install_fla_route(&mut self, route: NvswitchFlaRoute) -> NvStatus {
+        if !self.caps.supports_fla_routing {
+            return NvStatus(0x56); // NV_ERR_NOT_SUPPORTED
+        }
+        if !route.valid || route.fla_size == 0 || route.egress_port_mask == 0 {
+            return NvStatus(0x1f); // NV_ERR_INVALID_ARGUMENT
+        }
+        for slot in self.routes.iter_mut() {
+            if !slot.valid {
+                *slot = route;
+                return NvStatus::OK;
+            }
+        }
+        NvStatus(0x1a) // NV_ERR_INSUFFICIENT_RESOURCES
+    }
+
+    pub fn lookup_fla_egress_mask(&self, fla_addr: u64) -> Option<u64> {
+        for slot in self.routes.iter() {
+            if slot.contains(fla_addr) {
+                return Some(slot.egress_port_mask);
+            }
+        }
+        None
+    }
+
+    pub fn alloc_sharp_group(
+        &mut self,
+        mc_fla_base: u64,
+        mc_fla_size: u64,
+        member_port_mask: u64,
+        sharp_reduction_ops: u32,
+    ) -> Result<u16, NvStatus> {
+        if !self.caps.supports_multicast_fla || self.caps.sharp_version == 0 {
+            return Err(NvStatus(0x56)); // NV_ERR_NOT_SUPPORTED
+        }
+        if mc_fla_size == 0 || member_port_mask == 0 {
+            return Err(NvStatus(0x1f)); // NV_ERR_INVALID_ARGUMENT
+        }
+        for (idx, slot) in self.sharp_groups.iter_mut().enumerate() {
+            if !slot.active {
+                let group_id = idx as u16;
+                *slot = SharpMulticastGroup {
+                    active: true,
+                    group_id,
+                    mc_fla_base,
+                    mc_fla_size,
+                    member_port_mask,
+                    sharp_reduction_ops,
+                };
+                return Ok(group_id);
+            }
+        }
+        Err(NvStatus(0x1a)) // NV_ERR_INSUFFICIENT_RESOURCES (table full)
+    }
+
+    pub fn free_sharp_group(&mut self, group_id: u16) -> NvStatus {
+        let idx = group_id as usize;
+        if idx >= MAX_SHARP_GROUPS || !self.sharp_groups[idx].active {
+            return NvStatus(0x57); // NV_ERR_OBJECT_NOT_FOUND
+        }
+        self.sharp_groups[idx] = SharpMulticastGroup::empty();
+        NvStatus::OK
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +576,47 @@ mod tests {
         let mut status_buf = [0xffu8; 24];
         assert_eq!(encode_status(0, &mut status_buf), NvStatus::OK);
         assert_eq!(status_buf, [0u8; 24]);
+    }
+
+    #[test]
+    fn nvlink5_sharp_and_nvswitch_routing_table() {
+        let nv5 = Nvlink5Capabilities::new(18, true, true);
+        assert_eq!(nv5.caps_tbl, 0x131f);
+        assert_eq!(nv5.aggregate_uni_mbps(), 900_000);
+        assert_eq!(nv5.aggregate_bidi_mbps(), 1_800_000);
+
+        let bw_sw = NvswitchCapabilities::for_gpu_family(ArchFamily::Blackwell1);
+        assert_eq!(bw_sw.generation, NvswitchGeneration::BlackwellNvswitch4);
+        assert_eq!(bw_sw.port_count, 72);
+        assert_eq!(bw_sw.sharp_version, 4);
+        assert_eq!(bw_sw.total_bidi_bandwidth_mbps(), 7_200_000);
+
+        let mut rt = NvswitchRoutingTable::new(NvswitchGeneration::BlackwellNvswitch4);
+        assert_eq!(
+            rt.install_fla_route(NvswitchFlaRoute {
+                valid: true,
+                fla_base: 0x0001_0000_0000,
+                fla_size: 0x0000_4000_0000,
+                target_node_id: 2,
+                target_gpu_id: 3,
+                egress_port_mask: 0x00ff,
+            }),
+            NvStatus::OK
+        );
+        assert_eq!(rt.lookup_fla_egress_mask(0x0001_1000_0000), Some(0x00ff));
+        assert_eq!(rt.lookup_fla_egress_mask(0x0002_0000_0000), None);
+
+        let gid = rt
+            .alloc_sharp_group(0x0040_0000_0000, 0x2000_0000, 0x000f, 0x7)
+            .unwrap();
+        assert_eq!(gid, 0);
+        assert_eq!(rt.free_sharp_group(gid), NvStatus::OK);
+        assert_eq!(rt.free_sharp_group(gid), NvStatus(0x57));
+
+        let mut willow = NvswitchRoutingTable::new(NvswitchGeneration::WillowSv10);
+        assert_eq!(
+            willow.alloc_sharp_group(0x1000, 0x1000, 1, 1),
+            Err(NvStatus(0x56))
+        );
     }
 }

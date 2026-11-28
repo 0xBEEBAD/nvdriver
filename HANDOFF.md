@@ -4,7 +4,26 @@ Written 2026-11-23 UTC for an agent taking over; updated **2026-11-24 07:00 UTC*
 of every step, is preserved unchanged as `reports/HANDOFF-history-through-2026-11-20.md`. This
 file is the current entry point; go to the history file for detail on any item.
 
-## 0. Latest status (2026-11-27 21:30 UTC)
+## 0. Latest status (2026-11-28 00:38 UTC)
+
+- **END-TO-END LIVE KERNEL RUNTIME WIRING (GSP-RM, MAXWELL/PASCAL, DISPLAY/KMS, MIG, PMU) + LONG-TAIL ENTERPRISE/LEGACY SUBSYSTEMS COMPLETE & VERIFIED ON FINAL UNIFIED `nvidia_rs.ko` (`35c25b0e19754ccb0a3073929c004777a49af896ade2ce7b5bf9e5d74051f46e`): `119 / 119` UNICORN + E2E ORACLES (`0` DIFFS) + `30/30 validate_all.sh` (`860` TESTS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 1000`) + 5/5 PARALLEL LIVE V100 VFIO ZERO-REGRESSION VMs PASS (`clean_unload: true`)!**
+  - **Pillar 1A & 2A — Live GSP-RM RPC Forwarding, Maxwell/Pascal Pre-GSP Runtime, MIG Routing & Dynamic PMU Loops (`gsp_bringup.rs`, `adapter_start.rs`, `rmapi_engine.rs`, `rmapi_node.rs`, `tools/oracle_live_runtime_wiring.py`):**
+    - Wired live `GspRpcEngine` + `GspSessionPool` forwarding (`ALLOC_ROOT`/`GSP_RM_ALLOC`/`GSP_RM_CONTROL`/`FREE`/`DUP_OBJECT`/`MAP_MEMORY_DMA`/`UNLOADING_GUEST_DRIVER` with `CONTINUATION_RECORD` fragmentation & async `GSP_RUN_CPU_SEQUENCER`/`GSP_POST_NOCAT_RECORD`), Maxwell/Pascal `BootId::from_pmc_boot` pre-GSP runtime (`EngineArchMode::{Maxwell, Pascal, VoltaGv100, GspRm}`, MMU v1/v2, 8B runlists, Pascal `0xb069` fault IRQ), `KernelMigManager`, and `pmu_control_tick` dynamic thermal/fan/clock loops.
+    - Verified **14/14 PASS, 0 diffs** (4 Unicorn checks + 7 synthetic GSP-RM Boot-to-CUDA checks for `TU102`/`GA100`/`GA102`/`AD102`/`GH100`/`GB100`/`GB202` + `GM204` + `GP100`/`GP102` + MIG/PMU).
+  - **Pillar 1B, 2B & 3C — Live Display/KMS Channel Commit & Advanced Display (`display.rs`, `display_channels.rs`, `modeset_ffi.rs`, `nv_modeset_abi.h`, `modeset_bridge.c`, `tools/oracle_display_advanced_e2e.py`):**
+    - Wired `DisplayEngineState` into `nv_rs_modeset_op` for live Display RM channel allocation/commit & `NV0073` control/EDID/SOR/head/IRQ dispatch; ported DP-MST (`0x00731362`/`136c`), VRR/G-Sync (`0x00731703`/`1704`), HDR10 CTA-861.3 DRM (`0x87`) InfoFrames (`0x00730273`/`0288`), and multi-head SLI/Mosaic Framelock with NVIDIA's Quadro-only gate (`pGpu+0x541b`) **UNLOCKED**.
+    - Verified **7/7 PASS (47/47 cases, 0 diffs)** including full E2E Boot-to-KMS pipeline (`EDID -> modeset -> Core/Window commit -> atomic page-flip -> vblank/RG-line IRQ -> DMA-BUF/PRIME export -> clean teardown`).
+  - **Pillar 3A & 3B — NVSwitch / Fabric Manager & IMEX + Unlocked SR-IOV / vGPU Host Hypervisor (`nvlink.rs`, `multi_gpu.rs`, `src/hypervisor.rs`, `kernel/hypervisor.rs`, `tools/oracle_fabric_sriov.py`):**
+    - Ported NVSwitch generations (`Willow`/`LimeRock`/`Laguna`/`Blackwell`), NVLink5/SHARP routing, Fabric Manager (`0x00000136`/`0x000f0101`/`0102`), IMEX (`0x00f8`..`0x00fd`), SR-IOV VF BAR/config enablement (`_nv030844rm`), and vGPU host lifecycle (`VgpuHostManager`, GFID `1..=64`) with all artificial GRID/CSP/CPUID/throttling restrictions **UNLOCKED**.
+    - Verified **9/9 PASS, 0 diffs**.
+  - **Pillar 3D — VBIOS / InfoROM / Board SKU Quirks & Shared Tegra SoC Descriptors (`vbios_devinit.rs`, `rom_bit.rs`, `rom_dcb.rs`, `chip_arch.rs`, `tools/oracle_vbios_inforom_tegra.py`):**
+    - Ported InfoROM filesystem & object parsers (`RFR`/`ROX`/`OBD`/`OEM`/`IMG`/`ECC`/`RRL`/`PBL`/`PWR`/`SEN`/`GXI`), BIT token & DCB 4.x device/connector/I2C/GPIO decoders, `BoardSkuQuirks`, and shared Tegra SoC (`T194`/`T234`/`T264`) profiles.
+    - Verified **7/7 PASS, 0 diffs**.
+  - **Final Unified Gate & Live V100 VFIO Zero-Regression (`nvidia_rs.ko` SHA-256 `35c25b0e19754ccb0a3073929c004777a49af896ade2ce7b5bf9e5d74051f46e`):**
+    - Offline & Conformance: **`30/30` `tools/validate_all.sh` PASS** (`860` tests passed, `0` failed), **`119/119` `tools/mock_gv100_diff.py` PASS**, **`76/76` UVM CRCs PASS**, **`1/1` Modeset CRC PASS (`0xfb08ecf0`)**, **`10/10` `check_kernel_module.py` PASS** (`largest_stack: 1000`, `0` GOT, `0` SIMD, `0` `memcpy`/`memset`/`memmove`).
+    - Live Parallel V100 VFIO Zero-Regression (all 5 PASS, `clean_unload: true`): `3d` CUDA Parity Suite v19, `b3` H.264 + HEVC NVDEC/NVENC bitstream parity, `3e` `llama.cpp` GGUF, `1a+1b+88+89` 4-GPU PyTorch 2.5.1 + cuDNN 9.1.0 + NCCL 2.21.5 + DDP, and `b2` unmodified stock `nvidia-modeset.ko` + `nvidia-drm.ko modeset=1`.
+
+### Previous milestone (2026-11-27 21:30 UTC)
 
 - **100% BINARY-LEVEL REA PARITY PORT ACROSS ALL REMAINING SUBSYSTEMS COMPLETE & VERIFIED ON FINAL UNIFIED `nvidia_rs.ko` (`7cd10c422f33034dbad8746aa5b5ed01fd6ca6229e99d3d6ddfbee5c5359cd7a`): `82 / 82` UNICORN BINARY ORACLES (`0` DIFFS) + `6,288` MULTI-STATE RM CONTROL CASES (`2,096 / 2,096`) + `30/30 validate_all.sh` (`845` TESTS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 984`) + 5/5 PARALLEL LIVE V100 VFIO REGRESSION VMs PASS (`clean_unload: true`)!**
   - **Pillar 1 — Turing–Blackwell GSP-RM Full Runtime & RPC Protocol (`gsp_rpc.rs`, `gsp_boot.rs`, `gsp_transport.rs`, `tools/oracle_gsp_rm.py`):**

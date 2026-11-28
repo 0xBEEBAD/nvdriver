@@ -241,6 +241,155 @@ pub fn profile_for(boot42_arch: u32, boot42_impl: u32) -> Option<ChipProfile> {
     })
 }
 
+/// Shared Tegra SoC identifiers supported in NVIDIA 580.178.04 (`hardware::soc_key`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TegraSocId {
+    /// Tegra194 (Xavier, GV11B Volta iGPU, `soc_key = 0x194`).
+    T194,
+    /// Tegra234 (Orin, GA10B Ampere iGPU, `soc_key = 0x234`, alias `0x23a -> 0x234`).
+    T234,
+    /// Tegra264 (Thor, GB20B Blackwell2 iGPU, `soc_key = 0x264`).
+    T264,
+}
+
+impl TegraSocId {
+    /// Canonical `soc_key` value (`(hidrev_chip_id << 4) | minor_nib`) from `hardware::soc_key`.
+    pub const fn soc_key(self) -> u32 {
+        match self {
+            Self::T194 => 0x194,
+            Self::T234 => 0x234,
+            Self::T264 => 0x264,
+        }
+    }
+
+    /// Resolves a `TegraSocId` from a raw `PMC_BOOT_0` / HIDREV register using `hardware::soc_key`.
+    pub fn from_boot0(boot0: u32) -> Option<Self> {
+        Self::from_soc_key(hardware::soc_key(boot0))
+    }
+
+    /// Resolves a `TegraSocId` from an already-decoded `soc_key`.
+    pub const fn from_soc_key(key: u32) -> Option<Self> {
+        match key {
+            0x194 => Some(Self::T194),
+            0x234 => Some(Self::T234),
+            0x264 => Some(Self::T264),
+            _ => None,
+        }
+    }
+}
+
+/// Shared Tegra SoC architecture/boot-ID/MMU/display/GSP descriptor in NVIDIA 580.178.04.
+///
+/// Reflects `_nv031458rm` (`hardware::firmware_capability` with `soc_display`),
+/// `hardware::soc_key` (`0x23a -> 0x234` Orin remap), `abi/mmu/blackwell_mmu.c`
+/// integrated sysmem-only MMU mode, and `rm_init_tegra_dynamic_power_management`
+/// railgating support.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TegraSocProfile {
+    pub soc_id: TegraSocId,
+    pub name: &'static str,
+    pub soc_key: u32,
+    pub hidrev_chip_id: u8,
+    pub gpu_family: ArchFamily,
+    pub boot42_arch: u8,
+    pub boot42_impl: u8,
+    pub mmu_format: MmuFormat,
+    /// Integrated Tegra iGPUs have no dedicated vidmem and use sysmem apertures only.
+    pub integrated_sysmem_only: bool,
+    /// SoC display engine (nvdisplay / DCE) present alongside the iGPU.
+    pub has_soc_display: bool,
+    /// Tegra PCI/platform iGPU railgating support (`rm_init_tegra_dynamic_power_management`).
+    pub supports_railgating: bool,
+    pub compute_class: u16,
+    pub three_d_class: u16,
+    pub channel_class: u16,
+    pub copy_engine_class: u16,
+    pub usermode_class: u16,
+    /// GSP-RM capability from `_nv031458rm(boot42, soc_display=true, vgpu_host=false)`.
+    pub gsp_supported: bool,
+    /// GSP-RM default enablement from `_nv031458rm` (always `false` when `soc_display=true`
+    /// and explicitly disabled for GB20B `arch=0x1b, impl=0xb`).
+    pub gsp_default: bool,
+}
+
+/// Static table of shared Tegra SoC descriptors (`T194` Xavier, `T234` Orin, `T264` Thor).
+pub const TEGRA_SOC_PROFILES: [TegraSocProfile; 3] = [
+    TegraSocProfile {
+        soc_id: TegraSocId::T194,
+        name: "Tegra194 (Xavier / GV11B)",
+        soc_key: 0x194,
+        hidrev_chip_id: 0x19,
+        gpu_family: ArchFamily::Volta,
+        boot42_arch: 0x14,
+        boot42_impl: 0xb,
+        mmu_format: MmuFormat::Ver2,
+        integrated_sysmem_only: true,
+        has_soc_display: true,
+        supports_railgating: true,
+        compute_class: 0xc3c0,
+        three_d_class: 0xc397,
+        channel_class: 0xc36f,
+        copy_engine_class: 0xc3b5,
+        usermode_class: 0xc361,
+        gsp_supported: true,
+        gsp_default: false,
+    },
+    TegraSocProfile {
+        soc_id: TegraSocId::T234,
+        name: "Tegra234 (Orin / GA10B)",
+        soc_key: 0x234,
+        hidrev_chip_id: 0x23,
+        gpu_family: ArchFamily::Ampere,
+        boot42_arch: 0x17,
+        boot42_impl: 0xb,
+        mmu_format: MmuFormat::Ver2,
+        integrated_sysmem_only: true,
+        has_soc_display: true,
+        supports_railgating: true,
+        compute_class: 0xc7c0,
+        three_d_class: 0xc797,
+        channel_class: 0xc56f,
+        copy_engine_class: 0xc6b5,
+        usermode_class: 0xc661,
+        gsp_supported: true,
+        gsp_default: false,
+    },
+    TegraSocProfile {
+        soc_id: TegraSocId::T264,
+        name: "Tegra264 (Thor / GB20B)",
+        soc_key: 0x264,
+        hidrev_chip_id: 0x26,
+        gpu_family: ArchFamily::Blackwell2,
+        boot42_arch: 0x1b,
+        boot42_impl: 0xb,
+        mmu_format: MmuFormat::Ver3,
+        integrated_sysmem_only: true,
+        has_soc_display: true,
+        supports_railgating: true,
+        compute_class: 0xcec0,
+        three_d_class: 0xce97,
+        channel_class: 0xca6f,
+        copy_engine_class: 0xcab5,
+        usermode_class: 0xc661,
+        gsp_supported: true,
+        gsp_default: false,
+    },
+];
+
+/// Looks up the shared Tegra SoC descriptor for a [`TegraSocId`].
+pub const fn tegra_soc_profile(soc_id: TegraSocId) -> &'static TegraSocProfile {
+    match soc_id {
+        TegraSocId::T194 => &TEGRA_SOC_PROFILES[0],
+        TegraSocId::T234 => &TEGRA_SOC_PROFILES[1],
+        TegraSocId::T264 => &TEGRA_SOC_PROFILES[2],
+    }
+}
+
+/// Resolves a shared Tegra SoC descriptor directly from a raw `PMC_BOOT_0` / HIDREV register.
+pub fn tegra_soc_profile_for_boot0(boot0: u32) -> Option<&'static TegraSocProfile> {
+    TegraSocId::from_boot0(boot0).map(tegra_soc_profile)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,5 +461,37 @@ mod tests {
 
         let gb20b = profile_for(0x1b, 0xb).unwrap();
         assert!(gb20b.gsp_supported && !gb20b.gsp_default);
+    }
+
+    #[test]
+    fn tegra_soc_descriptors_match_580_classes_and_gsp_policy() {
+        for prof in &TEGRA_SOC_PROFILES {
+            assert_eq!(method_class_kind(prof.compute_class), 3);
+            assert_eq!(method_class_kind(prof.three_d_class), 0);
+            assert!(is_gpfifo_class(prof.channel_class));
+            assert!(is_copy_engine_class(prof.copy_engine_class));
+            assert!(prof.integrated_sysmem_only);
+            assert!(prof.has_soc_display);
+            assert!(prof.supports_railgating);
+            let boot42 = (u32::from(prof.boot42_arch) << 24) | (u32::from(prof.boot42_impl) << 20);
+            let cap = hardware::firmware_capability(boot42, prof.has_soc_display, false);
+            assert_eq!(prof.gsp_supported, cap.supported);
+            assert_eq!(prof.gsp_default, cap.default_enabled);
+        }
+        // T194 (Xavier)
+        let t194 = tegra_soc_profile_for_boot0(0x0000_1940).unwrap();
+        assert_eq!(t194.soc_id, TegraSocId::T194);
+        assert_eq!(t194.mmu_format, MmuFormat::Ver2);
+        // T234 (Orin) direct and 0x23a -> 0x234 alias from hardware::soc_key
+        let t234 = tegra_soc_profile_for_boot0(0x0000_2340).unwrap();
+        assert_eq!(t234.soc_id, TegraSocId::T234);
+        let t234_alias = tegra_soc_profile_for_boot0(0x0000_23a0).unwrap();
+        assert_eq!(t234_alias.soc_id, TegraSocId::T234);
+        // T264 (Thor)
+        let t264 = tegra_soc_profile_for_boot0(0x0000_2640).unwrap();
+        assert_eq!(t264.soc_id, TegraSocId::T264);
+        assert_eq!(t264.mmu_format, MmuFormat::Ver3);
+        assert!(!t264.gsp_default);
+        assert!(tegra_soc_profile_for_boot0(0x0000_0000).is_none());
     }
 }

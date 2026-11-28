@@ -78,4 +78,19 @@ NV_STATUS nvidia_get_rm_ops(nvidia_modeset_rm_ops_t *rm_ops);
 #define NV_RM_KERNEL_OP_NVOS61            0x3dU
 #define NV_RM_KERNEL_OP_NVOS62            0x3eU
 
+/* Display RM classes and advanced NV0073 control IDs (580.178.04). */
+#define NV_RM_DISP_CLASS_COMMON           0x0073U
+#define NV_RM_DISP_CLASS_VOLTA_CORE       0xc37dU
+#define NV_RM_DISP_CLASS_VOLTA_WIN        0xc37eU
+#define NV_RM_DISP_CLASS_VOLTA_WIN_IMM    0xc37bU
+#define NV_RM_DISP_CLASS_VOLTA_CURSOR     0xc37aU
+#define NV_RM_DISP_CLASS_VOLTA_SFUSER     0xc371U
+#define NV0073_CTRL_DP_SET_STREAM_CONFIG  0x00731362U
+#define NV0073_CTRL_DP_SHMS_MODE          0x0073136cU
+#define NV0073_CTRL_SPECIFIC_SET_HDMI     0x00730273U
+#define NV0073_CTRL_SPECIFIC_SET_OD_PKT   0x00730288U
+#define NV0073_CTRL_SPECIFIC_SET_VRR      0x00731703U
+#define NV0073_CTRL_ENABLE_VRR_HEAD       0x00731704U
+#define NV0073_CTRL_DISABLE_VRR_HEAD      0x00731705U
+
 #endif /* _NV_RS_MODESET_ABI_H_ */

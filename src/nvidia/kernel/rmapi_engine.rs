@@ -9,10 +9,23 @@ use crate::kernel_vec::KernelVec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use nv_rs_abi::NvStatus;
+use nv_rs_core::gpu::chip_arch::ArchFamily;
 use nv_rs_core::gpu::gv100_irq_service::{
     StormGuardedServicer, PMC_BIT_PGRAPH, PMC_INTR_EN_SET_0, XVE_EOI,
 };
+use nv_rs_core::gpu::legacy_hal::{
+    self,
+    chip::{ChipId, ChipProfile as LegacyChipProfile},
+    fifo as legacy_fifo, mmu_v1, mmu_v2_pascal, MmioOp,
+};
+use nv_rs_core::gpu::rc_recovery::{
+    KernelMigManager, MigComputeInstance, MigGiProfile, MigGpuInstance,
+};
 use nv_rs_core::gpu::registers::RegisterIo;
+use nv_rs_core::gpu::thermal_power::{
+    ClockPerfTable, FanPolicyState, NvTemp, PowerPolicyState, ThermalPolicyState,
+    ThermalThrottleLevel, NV_THERM_TEMP1_SENSOR_TSENSE_BASE,
+};
 use nv_rs_core::mmu::ramin::Aperture;
 use nv_rs_core::rmapi::channel::{
     ContextBuffer, Engine, GrObject, Instance, KernelIds, Phase, PromoteEntry, RamfcPolicy,
@@ -191,11 +204,36 @@ impl P2pPeerSlot {
     }
 }
 
-/// Live hardware state of one initialized GV100 GPU behind the RM API node.
+/// Active hardware architecture HAL mode for one `LiveEngine` instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineArchMode {
+    Maxwell(ChipId),
+    Pascal(ChipId),
+    VoltaGv100,
+    #[allow(dead_code)]
+    GspRm(ArchFamily),
+}
+
+impl EngineArchMode {
+    pub const fn is_legacy_8b_runlist(self) -> bool {
+        matches!(self, Self::Maxwell(_) | Self::Pascal(_))
+    }
+
+    pub const fn is_maxwell(self) -> bool {
+        matches!(self, Self::Maxwell(_))
+    }
+
+    pub const fn is_pascal(self) -> bool {
+        matches!(self, Self::Pascal(_))
+    }
+}
+
+/// Live hardware state of one initialized GPU behind the RM API node.
 pub struct LiveEngine {
     pub active: bool,
     pub gpu_id: u32,
     pub pci: *mut c_void,
+    pub arch_mode: EngineArchMode,
     pub bar1_identity_base: u64,
     pub num_channels: u32,
     /// Top-down internal VRAM allocator (instance blocks, dummy page, runlists).
@@ -246,6 +284,15 @@ pub struct LiveEngine {
     /// GV100 hardware PCIe P2P Mailbox peer table (`0..8`, `NV_P2P_*` at BAR0 `0x139000`
     /// and BAR1 `[0, 0x80000)` reserved in 64 KiB slots).
     pub p2p_peers: [P2pPeerSlot; 8],
+    /// MIG / SMC partition manager (`KMIGMGR`: disabled on GV100/Maxwell/Pascal, enabled on Ampere+).
+    pub mig_mgr: KernelMigManager,
+    /// Dynamic PMU clock/P-state, power, thermal, and fan control loop state.
+    pub clock_perf: ClockPerfTable,
+    pub power_policy: PowerPolicyState,
+    pub thermal_policy: ThermalPolicyState,
+    pub fan_policy: FanPolicyState,
+    pub last_pmu_rpc: [u8; 16],
+    pub last_throttle: ThermalThrottleLevel,
 }
 
 impl LiveEngine {
@@ -254,6 +301,7 @@ impl LiveEngine {
             active: false,
             gpu_id: 0,
             pci: core::ptr::null_mut(),
+            arch_mode: EngineArchMode::VoltaGv100,
             bar1_identity_base: 0,
             num_channels: 0x1000,
             vram_cursor: 0x7_fd00_0000,
@@ -289,6 +337,13 @@ impl LiveEngine {
             fault_ring_entries: 0,
             uvm_rl_entries: [const { KernelVec::new() }; MAX_RUNLISTS],
             p2p_peers: [P2pPeerSlot::empty(); 8],
+            mig_mgr: KernelMigManager::gv100_disabled(),
+            clock_perf: ClockPerfTable::gv100_default(),
+            power_policy: PowerPolicyState::gv100_default(),
+            thermal_policy: ThermalPolicyState::gv100_default(),
+            fan_policy: FanPolicyState::passive_board(),
+            last_pmu_rpc: [0; 16],
+            last_throttle: ThermalThrottleLevel::Nominal,
         }
     }
 
@@ -349,11 +404,19 @@ impl LiveEngine {
         }
     }
 
-    /// Disables GV100 replayable MMU fault buffer queue 1 and frees the ring backing memory.
+    /// Disables replayable MMU fault buffer queue 1 and frees the ring backing memory.
     #[inline(never)]
     pub fn disable_replayable_fault_buffer(&mut self) {
         unsafe { nv_rs_uvm_fault_poll_stop() };
-        if self.fault_ring.enabled && !self.pci.is_null() {
+        if self.arch_mode.is_pascal() && !self.pci.is_null() {
+            if let Ok(op) = mmu_v2_pascal::fault_intr_mmio(
+                mmu_v2_pascal::PASCAL_FAULT_QUEUE_REPLAYABLE,
+                false,
+            ) {
+                self.exec_legacy_mmio(op);
+            }
+            self.fault_ring.enabled = false;
+        } else if self.fault_ring.enabled && !self.pci.is_null() {
             let mut ring = self.fault_ring;
             let _ = ring.disable(self);
             self.fault_ring = ring;
@@ -618,11 +681,20 @@ impl LiveEngine {
         Some(())
     }
 
-    /// Allocates a live 5-level GV100 V2 page directory in VRAM covering `[0x1_0000_0000, 0x1_2000_0000)`.
+    /// Allocates a live page directory in VRAM:
+    /// - Maxwell (`GM107`–`GM206`): 2-level MMU v1 PDE table (`mmu_v1`).
+    /// - Pascal (`GP100`–`GP108`) & Volta (`GV100`): 5-level MMU v2 page directory.
     #[inline(never)]
     pub fn uvm_create_vas(&mut self) -> Option<(u64, u64)> {
         if !self.active || self.pci.is_null() {
             return None;
+        }
+        if self.arch_mode.is_maxwell() {
+            // Maxwell MMU v1: 2-level 40-bit VA, 8-byte dual PDE table (16 KiB = 2048 PDEs).
+            let pde = self.alloc_vram(0x4000, 0x1000)?;
+            self.pramin_zero(pde, 0x4000);
+            self.flush_bus();
+            return Some((pde, pde));
         }
         let pde3 = self.alloc_vram(0x1000, 0x1000)?;
         let pde2 = self.alloc_vram(0x1000, 0x1000)?;
@@ -640,8 +712,8 @@ impl LiveEngine {
         Some((pde3, pde0))
     }
 
-    /// Maps a contiguous 4 KiB-aligned sysmem or VRAM range into a UVM VA space's `pde0`
-    /// and invalidates the GV100 MMU TLB for `pde3`.
+    /// Maps a contiguous 4 KiB-aligned sysmem or VRAM range into a UVM VA space
+    /// (MMU v1 2-level on Maxwell, MMU v2 5-level on Pascal/Volta) and invalidates the MMU TLB.
     #[inline(never)]
     pub fn uvm_map_range(
         &mut self,
@@ -654,6 +726,55 @@ impl LiveEngine {
     ) -> Option<()> {
         if !self.active || self.pci.is_null() || pde3 == 0 || pde0 == 0 || bytes == 0 {
             return None;
+        }
+        if self.arch_mode.is_maxwell() {
+            let total_pages = bytes.div_ceil(0x1000);
+            for p in 0..total_pages {
+                let va = va_base + p * 0x1000;
+                let walk = mmu_v1::walk_va(va, 16).ok()?;
+                let pde_addr = pde3 + u64::from(walk.pde_index) * 8;
+                let raw_pde = u64::from(self.pramin_read32(pde_addr))
+                    | (u64::from(self.pramin_read32(pde_addr + 4)) << 32);
+                let dec = mmu_v1::decode_pde_multi(raw_pde);
+                let pt_small = if dec.aperture_small == mmu_v1::PdeAperture::VideoMemory
+                    && dec.addr_small != 0
+                {
+                    dec.addr_small
+                } else {
+                    // 16384 4K PTEs per 64M PDE = 128 KiB small PT (Full).
+                    let pt = self.alloc_vram(0x2_0000, 0x1000)?;
+                    self.pramin_zero(pt, 0x2_0000);
+                    let mut next = dec;
+                    next.aperture_small = mmu_v1::PdeAperture::VideoMemory;
+                    next.addr_small = pt;
+                    next.vol_small = false;
+                    self.pramin_write64(pde_addr, mmu_v1::encode_pde_multi(next));
+                    pt
+                };
+                let pte = mmu_v1::encode_pte(mmu_v1::PteParams {
+                    valid: true,
+                    privilege: false,
+                    read_only: false,
+                    encrypted: false,
+                    phys_addr: phys_base + p * 0x1000,
+                    peer_id: 0,
+                    volatile: !is_video,
+                    aperture: if is_video {
+                        mmu_v1::PteAperture::VideoMemory
+                    } else {
+                        mmu_v1::PteAperture::SysMemCoh
+                    },
+                    lock: false,
+                    kind: mmu_v1::NV_MMU_PTE_KIND_PITCH,
+                    comptagline: 0,
+                    read_disable: false,
+                    write_disable: false,
+                });
+                self.pramin_write64(pt_small + u64::from(walk.small_pte_index) * 8, pte);
+            }
+            self.flush_bus();
+            self.flush_tlb(pde3);
+            return Some(());
         }
         // PTE flags: VALID=1, VID=0<<1 or SYS_COH=2<<1, VOL=1<<3 for sysmem.
         let pte_flags: u64 = if is_video { 0x01 } else { 0x0d };
@@ -1238,6 +1359,8 @@ impl LiveEngine {
     ) {
         self.gpu_id = gpu_id;
         self.pci = pci;
+        self.arch_mode = EngineArchMode::VoltaGv100;
+        self.reset_mig_and_pmu_defaults(false);
         self.bar1_identity_base = bar1_base;
         self.vram_cursor = 0x7_fd00_0000;
         self.vram_floor = 0x7_e000_0000;
@@ -1513,11 +1636,52 @@ impl LiveEngine {
         self.wr32(0x13_9064 + off, 0x7_ffff);
     }
 
-    /// Issues an exact GV100 GPU MMU TLB invalidate (`0x100cb8/0x100cec/0x100cbc`) + FB flush.
+    /// Issues an architecture-exact GPU MMU TLB invalidate + FB flush:
+    /// - Maxwell (`GM107`–`GM206`): `_nv040940rm` + `_nv040663rm` (`0x100cb8` only, never `0x100cec`).
+    /// - Pascal (`GP100`–`GP108`): `_nv040941rm` + `_nv040663rm` (`0x100cb8` + `0x100cec`).
+    /// - Volta (`GV100`): existing exact GV100 sequence (unchanged).
     #[inline(never)]
     pub fn flush_tlb(&mut self, pdb_phys: u64) {
         if !self.active || pdb_phys == 0 {
             return;
+        }
+        match self.arch_mode {
+            EngineArchMode::Maxwell(_) => {
+                let ops = mmu_v1::encode_tlb_invalidate_mmio(mmu_v1::TlbInvalidateParams {
+                    pdb_phys,
+                    pdb_is_sysmem: true,
+                    all_va: true,
+                    all_pdb: true,
+                    hubtlb_only: false,
+                    sys_membar: true,
+                    ack_type: 1,
+                });
+                for op in ops {
+                    self.exec_legacy_mmio(op);
+                }
+                self.flush_bus();
+                return;
+            }
+            EngineArchMode::Pascal(_) => {
+                let ops = mmu_v2_pascal::encode_tlb_invalidate_mmio(
+                    mmu_v2_pascal::TlbInvalidateParams {
+                        pdb_phys,
+                        pdb_is_sysmem: true,
+                        all_va: true,
+                        all_pdb: true,
+                        replay_mode: 0,
+                        sys_membar: true,
+                        ack_type: 1,
+                        cache_level: 0,
+                    },
+                );
+                for op in ops {
+                    self.exec_legacy_mmio(op);
+                }
+                self.flush_bus();
+                return;
+            }
+            EngineArchMode::VoltaGv100 | EngineArchMode::GspRm(_) => {}
         }
         for _ in 0..10_000 {
             if self.rd32(0x10_0c80) & 0x00ff_0000 != 0 {
@@ -1535,6 +1699,240 @@ impl LiveEngine {
             }
         }
         self.flush_bus();
+    }
+
+    /// Executes one `legacy_hal::MmioOp` against this GPU's BAR0 space.
+    #[inline(never)]
+    fn exec_legacy_mmio(&self, op: MmioOp) -> u32 {
+        match op {
+            MmioOp::Write32 { reg, val } => {
+                self.wr32(u64::from(reg), val);
+                0
+            }
+            MmioOp::Read32 { reg } => self.rd32(u64::from(reg)),
+            MmioOp::Poll32 { reg, mask, expect } => {
+                let mut v = 0u32;
+                for _ in 0..10_000 {
+                    v = self.rd32(u64::from(reg));
+                    if (v & mask) == expect {
+                        break;
+                    }
+                }
+                v
+            }
+        }
+    }
+
+    /// Byte-wise volatile reset of MIG and PMU loop state (avoids LLVM `memset`/`memcpy` GOT relocs).
+    #[inline(never)]
+    fn reset_mig_and_pmu_defaults(&mut self, active_fan: bool) {
+        self.mig_mgr.hw_supported = false;
+        self.mig_mgr.mig_enabled = false;
+        self.mig_mgr.static_info_ready = false;
+        self.mig_mgr.active_swizzle_mask = 0;
+        self.mig_mgr.used_mem_slices = 0;
+        self.mig_mgr.instance_count = 0;
+        self.mig_mgr.ci_count = 0;
+        for inst in self.mig_mgr.instances.iter_mut() {
+            unsafe { core::ptr::write_volatile(&mut inst.valid, false) };
+        }
+        for ci in self.mig_mgr.compute_instances.iter_mut() {
+            unsafe { core::ptr::write_volatile(&mut ci.valid, false) };
+        }
+        self.clock_perf.current_pstate = 0;
+        for c in self.clock_perf.perf_counters.iter_mut() {
+            unsafe { core::ptr::write_volatile(c, 0) };
+        }
+        self.power_policy.disabled = false;
+        self.power_policy.policy_type = 1;
+        self.power_policy.limit_mw = self.power_policy.default_limit_mw;
+        self.fan_policy = if active_fan {
+            FanPolicyState::active_default()
+        } else {
+            FanPolicyState::passive_board()
+        };
+        self.last_throttle = ThermalThrottleLevel::Nominal;
+    }
+
+    /// Activates the live engine for a Maxwell (`GM107`–`GM206`) or Pascal (`GP100`–`GP108`)
+    /// GPU using `nv_rs_core::gpu::legacy_hal`.
+    #[inline(never)]
+    pub fn activate_legacy(
+        &mut self,
+        gpu_id: u32,
+        pci: *mut c_void,
+        profile: &'static LegacyChipProfile,
+        main_ctx_size: u64,
+    ) {
+        self.gpu_id = gpu_id;
+        self.pci = pci;
+        self.arch_mode = if profile.id.is_maxwell() {
+            EngineArchMode::Maxwell(profile.id)
+        } else {
+            EngineArchMode::Pascal(profile.id)
+        };
+        self.num_channels = profile.max_channels;
+        self.vram_cursor = 0x3_fd00_0000;
+        self.vram_floor = 0x3_e000_0000;
+        self.reset_mig_and_pmu_defaults(true);
+        self.used_runlists = 0;
+        self.tracked_tsgs.clear_and_free();
+        self.tracked_channels.clear_and_free();
+        if let Some(dummy) = self.alloc_vram(0x1000, 0x1000) {
+            self.pramin_zero(dummy, 0x1000);
+            self.dummy_page = dummy;
+        }
+        for rl in 0..MAX_RUNLISTS {
+            for b in 0..2 {
+                if let Some(addr) = self.alloc_vram(RUNLIST_BYTES, 0x1000) {
+                    self.runlist_bufs[rl][b] = addr;
+                }
+            }
+            self.runlist_flip[rl] = 0;
+        }
+        let main_sz = if main_ctx_size != 0 {
+            main_ctx_size
+        } else {
+            0x18_0000
+        };
+        self.gr_ctx_sizes[0] = ContextBuffer {
+            size: main_sz,
+            alignment: 0x1000,
+        };
+        self.gr_ctx_sizes[1] = ContextBuffer {
+            size: 0x1000,
+            alignment: 0x1000,
+        };
+        self.gr_ctx_count = 2;
+        if let Some(ctx_vram) = self.alloc_vram(main_sz, 0x1000) {
+            self.pramin_zero(ctx_vram, main_sz);
+            self.gr_ctx_vram = ctx_vram;
+        }
+        self.active = true;
+    }
+
+    /// Configures MIG hardware capability based on GPU architecture family:
+    /// Ampere (`GA100`+), Hopper (`GH100`), Blackwell (`GB100`+) support MIG;
+    /// Volta (`GV100`), Maxwell, Pascal remain hardware-faithfully disabled.
+    #[allow(dead_code)]
+    pub fn configure_mig_for_arch(&mut self, family: ArchFamily) {
+        let supported = matches!(
+            family,
+            ArchFamily::Ampere
+                | ArchFamily::Hopper
+                | ArchFamily::Blackwell1
+                | ArchFamily::Blackwell2
+        );
+        self.mig_mgr.hw_supported = supported;
+        self.mig_mgr.static_info_ready = supported;
+    }
+
+    #[allow(dead_code)]
+    pub fn mig_set_mode(&mut self, enable: bool) -> NvStatus {
+        match self.mig_mgr.set_mig_mode(enable) {
+            Ok(()) => NvStatus::OK,
+            Err(code) => NvStatus(code),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn mig_create_gpu_instance(
+        &mut self,
+        swizzle_id: u32,
+        profile: MigGiProfile,
+    ) -> Result<MigGpuInstance, NvStatus> {
+        self.mig_mgr
+            .create_gpu_instance(swizzle_id, profile)
+            .map_err(NvStatus)
+    }
+
+    #[allow(dead_code)]
+    pub fn mig_create_compute_instance(
+        &mut self,
+        gi_swizzle_id: u32,
+        gpc_count: u8,
+    ) -> Result<MigComputeInstance, NvStatus> {
+        self.mig_mgr
+            .create_compute_instance(gi_swizzle_id, gpc_count)
+            .map_err(NvStatus)
+    }
+
+    #[allow(dead_code)]
+    pub fn mig_get_partition(&self, swizzle_id: u32) -> Result<MigGpuInstance, NvStatus> {
+        self.mig_mgr
+            .get_partition_by_swizzle_id(swizzle_id)
+            .map_err(NvStatus)
+    }
+
+    /// Dynamic PMU thermal/fan/power/P-state control loop tick:
+    /// reads `NV_THERM_TEMP1_SENSOR_TSENSE(0)` (`0x20460`), evaluates `ThermalPolicyState`,
+    /// updates `FanPolicyState` PWM curve, and steps `ClockPerfTable` P-state when throttling.
+    #[inline(never)]
+    pub fn pmu_control_tick(&mut self) -> (NvTemp, ThermalThrottleLevel, u8) {
+        let raw = self.rd32(u64::from(NV_THERM_TEMP1_SENSOR_TSENSE_BASE));
+        let temp = if (raw & 0x6000_0000) != 0 {
+            NvTemp::from_tsense_raw(raw)
+        } else {
+            NvTemp::from_celsius(45)
+        };
+        let level = self.thermal_policy.evaluate(temp);
+        self.last_throttle = level;
+        let pct = self.fan_policy.curve_pct(
+            temp,
+            NvTemp::from_celsius(40),
+            self.thermal_policy.target_temp,
+        );
+        self.fan_policy.current_pct = pct;
+        let target_pstate = match level {
+            ThermalThrottleLevel::Nominal => 0,
+            ThermalThrottleLevel::AcousticCap | ThermalThrottleLevel::HardwareSlowdown => 2,
+            ThermalThrottleLevel::EmergencyShutdown => 8,
+        };
+        let _ = self.clock_perf.set_pstate(target_pstate);
+        (temp, level, pct)
+    }
+
+    /// `_nv058605rm` (`0x20802609`): serialize 0x38-byte power policy status.
+    #[inline(never)]
+    pub fn pmu_get_power_status(&self, out: &mut [u8; 0x38]) -> NvStatus {
+        match self.power_policy.serialize_status_0x38(out) {
+            Ok(()) => NvStatus::OK,
+            Err(code) => NvStatus(code),
+        }
+    }
+
+    /// `_nv058606rm` (`0x20802620`): apply 0x38-byte power policy control and latch 16B PMU RPC.
+    #[inline(never)]
+    pub fn pmu_apply_power_control(&mut self, inp: &[u8; 0x38]) -> NvStatus {
+        match self.power_policy.apply_control_0x38(inp) {
+            Ok(rpc) => {
+                self.last_pmu_rpc = rpc;
+                NvStatus::OK
+            }
+            Err(code) => NvStatus(code),
+        }
+    }
+
+    /// `_nv058570rm` (`0x20802608`): return fan cooler control mode (`0=Auto, 1=Manual, 2=Unsupported`).
+    pub const fn pmu_get_fan_mode(&self) -> u8 {
+        self.fan_policy.mode as u8
+    }
+
+    /// `_nv058684rm` (`0x20802607`): validate single clock domain bit.
+    pub const fn pmu_validate_clock_domain(&self, domain_bit: u32) -> NvStatus {
+        match self.clock_perf.validate_single_domain(domain_bit) {
+            Ok(()) => NvStatus::OK,
+            Err(code) => NvStatus(code),
+        }
+    }
+
+    /// `_nv058506rm` (`0x20802069`): read perf counter by index (`0..5`).
+    #[allow(dead_code)]
+    pub const fn pmu_get_perf_counter(&self, index: u32) -> Result<u32, NvStatus> {
+        match self.clock_perf.get_perf_counter(index) {
+            Ok(v) => Ok(v),
+            Err(code) => Err(NvStatus(code)),
+        }
     }
 
     /// Clears GV100 PGRAPH HWW / SM warp+global exception status registers matching
@@ -2038,7 +2436,11 @@ impl Engine for LiveEngine {
         self.record_channel(channel);
         let reg = CCSR_BASE + 4 + 8 * u64::from(channel);
         let cur = self.rd32(reg);
-        self.wr32(reg, cur | 0x400);
+        if self.arch_mode.is_legacy_8b_runlist() {
+            self.exec_legacy_mmio(legacy_fifo::ccsr_enable_mmio(channel, cur));
+        } else {
+            self.wr32(reg, cur | 0x400);
+        }
         let _ = self.rd32(reg);
         status::OK
     }
@@ -2046,14 +2448,22 @@ impl Engine for LiveEngine {
     fn disable(&mut self, _gpu: u32, channel: u32) -> NvStatus {
         let reg = CCSR_BASE + 4 + 8 * u64::from(channel);
         let cur = self.rd32(reg);
-        self.wr32(reg, cur | 0x800);
+        if self.arch_mode.is_legacy_8b_runlist() {
+            self.exec_legacy_mmio(legacy_fifo::ccsr_disable_mmio(channel, cur));
+        } else {
+            self.wr32(reg, cur | 0x800);
+        }
         status::OK
     }
 
     fn channel_idle(&mut self, _gpu: u32, _channel: u32) {}
 
     fn unbind(&mut self, _gpu: u32, channel: u32) -> NvStatus {
-        self.wr32(CCSR_BASE + 8 * u64::from(channel), 0);
+        if self.arch_mode.is_legacy_8b_runlist() {
+            self.exec_legacy_mmio(legacy_fifo::ccsr_unbind_mmio(channel));
+        } else {
+            self.wr32(CCSR_BASE + 8 * u64::from(channel), 0);
+        }
         if self.rd32(0x2100) != 0 {
             self.clear_pfifo_pbdma_intrs();
         }
@@ -2110,10 +2520,21 @@ impl Engine for LiveEngine {
         let rl = self.runlist_active as usize;
         let buf = self.runlist_bufs[rl][usize::from(self.runlist_flip[rl])];
         let base = buf + u64::from(self.runlist_write_pos);
-        for (i, &w) in header.iter().enumerate() {
-            self.pramin_write32(base + 4 * (i as u64), w);
+        if self.arch_mode.is_legacy_8b_runlist() {
+            // Maxwell & Pascal (`_nv040406rm`): 8-byte TSG header entry.
+            let tsg_len = ((header[0] >> 16) & 0xff) as u8;
+            let ts_timeout = ((header[0] >> 8) & 0xf) as u8;
+            let ts_scale = ((header[0] >> 12) & 0xf) as u8;
+            let v1 = legacy_fifo::encode_runlist_tsg_v1(tsg_id, tsg_len, ts_scale, ts_timeout);
+            self.pramin_write32(base, v1[0]);
+            self.pramin_write32(base + 4, v1[1]);
+            self.runlist_write_pos += 8;
+        } else {
+            for (i, &w) in header.iter().enumerate() {
+                self.pramin_write32(base + 4 * (i as u64), w);
+            }
+            self.runlist_write_pos += 16;
         }
-        self.runlist_write_pos += 16;
         self.runlist_entries += 1;
         status::OK
     }
@@ -2122,10 +2543,19 @@ impl Engine for LiveEngine {
         let rl = self.runlist_active as usize;
         let buf = self.runlist_bufs[rl][usize::from(self.runlist_flip[rl])];
         let base = buf + u64::from(self.runlist_write_pos);
-        for (i, &w) in entry.iter().enumerate() {
-            self.pramin_write32(base + 4 * (i as u64), w);
+        if self.arch_mode.is_legacy_8b_runlist() {
+            // Maxwell & Pascal (`_nv040406rm`): 8-byte CHID runlist entry.
+            let chid = entry[0] & 0x0fff;
+            let v1 = legacy_fifo::encode_runlist_channel_v1(chid);
+            self.pramin_write32(base, v1[0]);
+            self.pramin_write32(base + 4, v1[1]);
+            self.runlist_write_pos += 8;
+        } else {
+            for (i, &w) in entry.iter().enumerate() {
+                self.pramin_write32(base + 4 * (i as u64), w);
+            }
+            self.runlist_write_pos += 16;
         }
-        self.runlist_write_pos += 16;
         self.runlist_entries += 1;
         status::OK
     }
@@ -2432,6 +2862,98 @@ impl LiveEnginePool {
             .or_else(|| self.engines.iter().position(|e| !e.active));
         if let Some(idx) = slot {
             self.engines[idx].activate(gpu_id, pci, main_ctx_size, bar1_base, golden);
+        }
+    }
+
+    #[inline(never)]
+    pub fn activate_legacy(
+        &mut self,
+        gpu_id: u32,
+        pci: *mut c_void,
+        profile: &'static LegacyChipProfile,
+        main_ctx_size: u64,
+    ) {
+        let slot = self
+            .engines
+            .iter()
+            .position(|e| e.active && e.gpu_id == gpu_id)
+            .or_else(|| self.engines.iter().position(|e| !e.active));
+        if let Some(idx) = slot {
+            self.engines[idx].activate_legacy(gpu_id, pci, profile, main_ctx_size);
+        }
+    }
+
+    /// Runs one dynamic PMU thermal/fan/power/P-state control tick across all active GPUs.
+    #[allow(dead_code)]
+    #[inline(never)]
+    pub fn pmu_control_tick_all(&mut self) {
+        for eng in self.engines.iter_mut() {
+            if eng.active && !eng.pci.is_null() {
+                let _ = eng.pmu_control_tick();
+            }
+        }
+    }
+
+    /// Handles live PMU & MIG subdevice controls (`0x20802609`, `0x20802620`, `0x20802608`,
+    /// `0x20802607`, `0x20803801`) on an active `LiveEngine`.
+    /// Returns `Some(NvStatus)` if handled by the live engine, or `None` to fall through.
+    #[inline(never)]
+    pub fn handle_pmu_mig_control(
+        &mut self,
+        gpu_id: u32,
+        cmd: u32,
+        params: &mut [u8],
+    ) -> Option<NvStatus> {
+        let eng = if gpu_id != 0 {
+            self.by_gpu_mut(gpu_id)?
+        } else {
+            self.engines.iter_mut().find(|e| e.active)?
+        };
+        let _ = legacy_hal::chip::profile_for_chip; // keep legacy_hal import cleanly used
+        match cmd {
+            // NV2080_CTRL_CMD_PMGR_PWR_POLICY_GET_STATUS (`_nv058605rm`, 0x38 bytes)
+            0x2080_2609 if params.len() >= 0x38 => {
+                let _ = eng.pmu_control_tick();
+                let mut buf = [0u8; 0x38];
+                let st = eng.pmu_get_power_status(&mut buf);
+                if st == NvStatus::OK {
+                    for (i, &b) in buf.iter().enumerate() {
+                        params[i] = core::hint::black_box(b);
+                    }
+                }
+                Some(st)
+            }
+            // NV2080_CTRL_CMD_PMGR_PWR_POLICY_SET_CONTROL (`_nv058606rm`, 0x38 bytes)
+            0x2080_2620 if params.len() >= 0x38 => {
+                let mut buf = [0u8; 0x38];
+                for (i, slot) in buf.iter_mut().enumerate() {
+                    *slot = core::hint::black_box(params[i]);
+                }
+                Some(eng.pmu_apply_power_control(&buf))
+            }
+            // NV2080_CTRL_CMD_THERMAL_COOLER_GET_MODE (`_nv058570rm`)
+            0x2080_2608 if !params.is_empty() => {
+                let _ = eng.pmu_control_tick();
+                params[0] = eng.pmu_get_fan_mode();
+                Some(NvStatus::OK)
+            }
+            // NV2080_CTRL_CMD_CLK_VALIDATE_DOMAIN (`_nv058684rm`)
+            0x2080_2607 if params.len() >= 4 => {
+                let dom = u32::from_le_bytes([params[0], params[1], params[2], params[3]]);
+                Some(eng.pmu_validate_clock_domain(dom))
+            }
+            // NV2080_CTRL_CMD_GPU_GET_MIG_MODE / KMIGMGR active query (`_nv041838rm`)
+            0x2080_3801 if params.len() >= 4 => {
+                let flags = u32::from(eng.mig_mgr.is_mig_active())
+                    | (u32::from(eng.mig_mgr.hw_supported) << 1);
+                let b = flags.to_le_bytes();
+                params[0] = b[0];
+                params[1] = b[1];
+                params[2] = b[2];
+                params[3] = b[3];
+                Some(NvStatus::OK)
+            }
+            _ => None,
         }
     }
 

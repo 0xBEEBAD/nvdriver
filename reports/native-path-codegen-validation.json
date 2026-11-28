@@ -19,12 +19,12 @@
       824
     ],
     [
-      "<nv_rs_codegen_audit::small_vm::SmallVm>::map_buffers",
-      616
+      "<nv_rs_codegen_audit::pci::PmuMessages as nv_rs_core::gpu::pmu_irq::Messages>::dispatch",
+      712
     ],
     [
-      "<nv_rs_codegen_audit::pci::LinuxPci>::service_pmu_irq",
-      504
+      "<nv_rs_codegen_audit::small_vm::SmallVm>::map_buffers",
+      616
     ],
     [
       "nv_rs_codegen_audit::adapter_start::submit_pmu_sync::<dyn nv_rs_codegen_audit::pci::PmuStartupOwner<Context = usize>>",
@@ -44,10 +44,6 @@
     ],
     [
       "nv_rs_codegen_audit::wpr_shadow::audit::gather",
-      328
-    ],
-    [
-      "<nv_rs_core::gpu::pmu_init::Receiver>::receive::<nv_rs_core::gpu::pmu_dmem::BootstrapPort<nv_rs_codegen_audit::pci::IrqRegisters>>",
       328
     ],
     [
@@ -83,15 +79,19 @@
       248
     ],
     [
+      "<nv_rs_codegen_audit::irq::ColdPciPolicy>::resolve",
+      232
+    ],
+    [
       "<nv_rs_core::mmu::arena_tables::Tree<nv_rs_codegen_audit::bar2_tables::LinuxPool>>::edit",
       232
     ],
     [
-      "<nv_rs_codegen_audit::irq::ColdPciPolicy>::resolve",
-      232
+      "<nv_rs_codegen_audit::pci::LinuxPci>::submit_pmu_command",
+      216
     ]
   ],
-  "object_sha256": "2e8be4f458d9d58bd7f798dfe10df44cea3628fbbca1c1ce1e520fd8752f7fbc",
+  "object_sha256": "d7b591282d4c3860141a21328a179354bb51283266668a18aac53c30eda13753",
   "undefined_symbols": [
     "                 U nv_rs_bringup_bar1",
     "                 U nv_rs_bringup_level",

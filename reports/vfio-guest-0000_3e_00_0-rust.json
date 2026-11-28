@@ -5,7 +5,7 @@
     "0000:3e:00.0"
   ],
   "driver": "rust",
-  "elapsed_ms": 23796.2,
+  "elapsed_ms": 23887.6,
   "timed_out": false,
   "qemu_rc": 0,
   "guest_run_rc": 0,
@@ -16,7 +16,7 @@
     "rc": 0,
     "model": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
     "cuda_devices": [
-      "0.06.274.215 I common_perf_print:    graphs reused =         62"
+      "0.06.344.341 I common_perf_print:    graphs reused =         62"
     ],
     "output_len": 324,
     "output_digest": "8b37b2fb5d2a89a6",

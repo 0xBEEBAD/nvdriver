@@ -722,6 +722,198 @@
       "diffs": []
     },
     {
+      "name": "unicorn_gsp_rpc_header_and_checksum",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "unicorn_maxwell_pascal_mmu_fifo_fault_irq",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "unicorn_mig_kmigmgr_active_and_swizzle",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "unicorn_pmu_tsense_and_power_rpc",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_tu102",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_ga100",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_ga102",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_ad102",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_gh100",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_gb100",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_gsp_boot_to_cuda_gb202",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_maxwell_gm204_pre_gsp_runtime",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_pascal_gp100_gp102_pre_gsp_runtime",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "e2e_mig_routing_and_dynamic_pmu_loops",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "dp_mst_sf_stream_ctl_unicorn",
+      "passed": true,
+      "cases": 4,
+      "diffs": []
+    },
+    {
+      "name": "dp_mst_config_stream_unicorn",
+      "passed": true,
+      "cases": 4,
+      "diffs": []
+    },
+    {
+      "name": "vrr_gsync_timing_and_rg_vtotal_unicorn",
+      "passed": true,
+      "cases": 10,
+      "diffs": []
+    },
+    {
+      "name": "hdr10_hdmi_and_cta861_drm_infoframe_unicorn",
+      "passed": true,
+      "cases": 5,
+      "diffs": []
+    },
+    {
+      "name": "framelock_sli_pin_toggle_and_quadro_gate_unlocked_unicorn",
+      "passed": true,
+      "cases": 6,
+      "diffs": []
+    },
+    {
+      "name": "advanced_nv0073_and_nv30f1_rodata_parity",
+      "passed": true,
+      "cases": 13,
+      "diffs": []
+    },
+    {
+      "name": "e2e_boot_to_kms_rust_pipeline",
+      "passed": true,
+      "cases": 5,
+      "diffs": []
+    },
+    {
+      "name": "fabric_manager_status_and_session_0x00000136",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "imex_system_features_nv019699rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "imex_client_channel_bind_nv019601rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "fabric_import_v2_validate_nv044168rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "multicast_fabric_get_info_and_failure_0x00fd",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "sriov_mode_and_fabric_probe_nv030844rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "vgpu_process_vf_info_nv042368rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "vgpu_rpc_version_negotiation_nv042372rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "grid_unlicensed_timer_audit_unlocked_nv033873rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "inforom_calc_packed_object_size_nv036917rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "inforom_unpack_object_nv037381rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "inforom_validate_object_header_nv013828rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "inforom_rfr_block_checksum_nv013819rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "inforom_sen_parity_nv037098rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "vbios_calc_sizes_and_unpack_nv000069rm_nv000070rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
+      "name": "boot_id_and_tegra_gsp_capability_nv030823rm_nv031458rm",
+      "passed": true,
+      "diffs": []
+    },
+    {
       "name": "rm_controls_multistate_unicorn_coverage",
       "passed": true,
       "total_580_controls": 2096,
