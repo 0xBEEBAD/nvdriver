@@ -13,6 +13,8 @@ pub const GSP_FW_WPR_META_VERIFIED: u64 = 0xa0a0_a0a0_a0a0_a0a0;
 
 pub const GSP_FW_WPR_META_FLAG_BOOST_CLOCKS: u8 = 1 << 0;
 pub const GSP_FW_WPR_META_FLAG_SRIOV_ENABLED: u8 = 1 << 2;
+/// 620.70.06 `GSP_FW_FLAGS_MULTI_GPU_NVLE_ENABLED` (`gsp_fw_wpr_meta.h:219`).
+pub const GSP_FW_WPR_META_FLAG_MULTI_GPU_NVLE: u8 = 1 << 3;
 
 /// Default VGA workspace reservation (1 MiB) when display is absent or unmapped (`_nv041392rm`).
 pub const DEFAULT_VGA_WORKSPACE_SIZE: u64 = 0x10_0000;
@@ -111,6 +113,16 @@ impl GspFwWprMeta {
         self.magic == GSP_FW_WPR_META_MAGIC
             && self.revision == GSP_FW_WPR_META_REVISION
             && self.verified == GSP_FW_WPR_META_VERIFIED
+    }
+
+    /// Reads 620.70.06 `pagingConfig` (`+0xf2..+0xf4`, `NV_REG_STR_RM_GSP_PAGING_CONFIG`).
+    pub const fn paging_config(&self) -> u16 {
+        u16::from_le_bytes(self.padding)
+    }
+
+    /// Sets 620.70.06 `pagingConfig` (`+0xf2..+0xf4`, `NV_REG_STR_RM_GSP_PAGING_CONFIG`).
+    pub fn set_paging_config(&mut self, cfg: u16) {
+        self.padding = cfg.to_le_bytes();
     }
 
     /// Serializes this 256-byte `GspFwWprMeta` in little-endian wire layout into `out`.
@@ -855,7 +867,7 @@ impl GspFirmwareChipFamily {
             (ArchFamily::Blackwell1, 0xb) => Self::Gb10y,
             (ArchFamily::Blackwell1, _) => Self::Gb10x,
             (ArchFamily::Blackwell2, 0xb) => Self::Gb20y,
-            (ArchFamily::Blackwell2, _) => Self::Gb20x,
+            (ArchFamily::Blackwell2 | ArchFamily::Rubin, _) => Self::Gb20x,
             _ => Self::Null,
         }
     }

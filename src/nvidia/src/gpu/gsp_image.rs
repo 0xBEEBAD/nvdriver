@@ -5,43 +5,113 @@
 //! `.fwsignature_cc_<chip>` sections matching `nv-kernel.o_binary` (580.178.04).
 use super::chip_arch::{ArchFamily, ChipProfile};
 use super::gsp_boot::GspFirmwareChipFamily;
+use super::gsp_rpc::GspAbiVersion;
 
 /// Expected `.fwversion` string embedded in NVIDIA 580.178.04 GSP-RM ELF containers.
 pub const EXPECTED_FW_VERSION: &str = "580.178.04";
+/// Expected `.fwversion` string embedded in NVIDIA 620.70.06 GSP-RM ELF containers.
+pub const EXPECTED_FW_VERSION_620: &str = "620.70.06";
 
-/// Returns the Linux `request_firmware` relative path for `family` (e.g.
-/// `"nvidia/580.178.04/gsp_tu10x.bin"` or `"nvidia/580.178.04/gsp_ga10x.bin"`).
-pub const fn firmware_filename(family: GspFirmwareChipFamily) -> Option<&'static str> {
-    match family {
-        GspFirmwareChipFamily::Tu10x
-        | GspFirmwareChipFamily::Tu11x
-        | GspFirmwareChipFamily::Ga100 => Some("nvidia/580.178.04/gsp_tu10x.bin"),
-        GspFirmwareChipFamily::Ga10x
-        | GspFirmwareChipFamily::Ad10x
-        | GspFirmwareChipFamily::Gh100
-        | GspFirmwareChipFamily::Gb10x
-        | GspFirmwareChipFamily::Gb20x
-        | GspFirmwareChipFamily::Gb10y
-        | GspFirmwareChipFamily::Gb20y => Some("nvidia/580.178.04/gsp_ga10x.bin"),
-        GspFirmwareChipFamily::Null => None,
+/// Returns the expected `.fwversion` string for `abi`.
+pub const fn expected_fw_version(abi: GspAbiVersion) -> &'static str {
+    match abi {
+        GspAbiVersion::R580 => EXPECTED_FW_VERSION,
+        GspAbiVersion::R620 => EXPECTED_FW_VERSION_620,
+    }
+}
+
+/// Returns the Linux `request_firmware` relative path for `(family, abi)`.
+pub const fn firmware_filename_for_abi(
+    family: GspFirmwareChipFamily,
+    abi: GspAbiVersion,
+) -> Option<&'static str> {
+    match (family, abi) {
+        (
+            GspFirmwareChipFamily::Tu10x
+            | GspFirmwareChipFamily::Tu11x
+            | GspFirmwareChipFamily::Ga100,
+            GspAbiVersion::R580,
+        ) => Some("nvidia/580.178.04/gsp_tu10x.bin"),
+        (
+            GspFirmwareChipFamily::Tu10x
+            | GspFirmwareChipFamily::Tu11x
+            | GspFirmwareChipFamily::Ga100,
+            GspAbiVersion::R620,
+        ) => Some("nvidia/620.70.06/gsp_tu10x.bin"),
+        (
+            GspFirmwareChipFamily::Ga10x
+            | GspFirmwareChipFamily::Ad10x
+            | GspFirmwareChipFamily::Gh100
+            | GspFirmwareChipFamily::Gb10x
+            | GspFirmwareChipFamily::Gb20x
+            | GspFirmwareChipFamily::Gb10y
+            | GspFirmwareChipFamily::Gb20y,
+            GspAbiVersion::R580,
+        ) => Some("nvidia/580.178.04/gsp_ga10x.bin"),
+        (
+            GspFirmwareChipFamily::Ga10x
+            | GspFirmwareChipFamily::Ad10x
+            | GspFirmwareChipFamily::Gh100
+            | GspFirmwareChipFamily::Gb10x
+            | GspFirmwareChipFamily::Gb20x
+            | GspFirmwareChipFamily::Gb10y
+            | GspFirmwareChipFamily::Gb20y,
+            GspAbiVersion::R620,
+        ) => Some("nvidia/620.70.06/gsp_ga10x.bin"),
+        (GspFirmwareChipFamily::Null, _) => None,
     }
 }
 
 /// Returns the NUL-terminated firmware path for direct C `request_firmware` FFI.
-pub const fn firmware_filename_cstr(family: GspFirmwareChipFamily) -> Option<&'static [u8]> {
-    match family {
-        GspFirmwareChipFamily::Tu10x
-        | GspFirmwareChipFamily::Tu11x
-        | GspFirmwareChipFamily::Ga100 => Some(b"nvidia/580.178.04/gsp_tu10x.bin\0"),
-        GspFirmwareChipFamily::Ga10x
-        | GspFirmwareChipFamily::Ad10x
-        | GspFirmwareChipFamily::Gh100
-        | GspFirmwareChipFamily::Gb10x
-        | GspFirmwareChipFamily::Gb20x
-        | GspFirmwareChipFamily::Gb10y
-        | GspFirmwareChipFamily::Gb20y => Some(b"nvidia/580.178.04/gsp_ga10x.bin\0"),
-        GspFirmwareChipFamily::Null => None,
+pub const fn firmware_filename_cstr_for_abi(
+    family: GspFirmwareChipFamily,
+    abi: GspAbiVersion,
+) -> Option<&'static [u8]> {
+    match (family, abi) {
+        (
+            GspFirmwareChipFamily::Tu10x
+            | GspFirmwareChipFamily::Tu11x
+            | GspFirmwareChipFamily::Ga100,
+            GspAbiVersion::R580,
+        ) => Some(b"nvidia/580.178.04/gsp_tu10x.bin\0"),
+        (
+            GspFirmwareChipFamily::Tu10x
+            | GspFirmwareChipFamily::Tu11x
+            | GspFirmwareChipFamily::Ga100,
+            GspAbiVersion::R620,
+        ) => Some(b"nvidia/620.70.06/gsp_tu10x.bin\0"),
+        (
+            GspFirmwareChipFamily::Ga10x
+            | GspFirmwareChipFamily::Ad10x
+            | GspFirmwareChipFamily::Gh100
+            | GspFirmwareChipFamily::Gb10x
+            | GspFirmwareChipFamily::Gb20x
+            | GspFirmwareChipFamily::Gb10y
+            | GspFirmwareChipFamily::Gb20y,
+            GspAbiVersion::R580,
+        ) => Some(b"nvidia/580.178.04/gsp_ga10x.bin\0"),
+        (
+            GspFirmwareChipFamily::Ga10x
+            | GspFirmwareChipFamily::Ad10x
+            | GspFirmwareChipFamily::Gh100
+            | GspFirmwareChipFamily::Gb10x
+            | GspFirmwareChipFamily::Gb20x
+            | GspFirmwareChipFamily::Gb10y
+            | GspFirmwareChipFamily::Gb20y,
+            GspAbiVersion::R620,
+        ) => Some(b"nvidia/620.70.06/gsp_ga10x.bin\0"),
+        (GspFirmwareChipFamily::Null, _) => None,
     }
+}
+
+/// Returns the Linux `request_firmware` relative path for `family` (580.178.04 compat).
+pub const fn firmware_filename(family: GspFirmwareChipFamily) -> Option<&'static str> {
+    firmware_filename_for_abi(family, GspAbiVersion::R580)
+}
+
+/// Returns the NUL-terminated firmware path for direct C `request_firmware` FFI (580.178.04 compat).
+pub const fn firmware_filename_cstr(family: GspFirmwareChipFamily) -> Option<&'static [u8]> {
+    firmware_filename_cstr_for_abi(family, GspAbiVersion::R580)
 }
 
 const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
@@ -252,8 +322,8 @@ pub const fn signature_section_name(
         (ArchFamily::Hopper, _, true) => Some(".fwsignature_cc_gh100"),
         (ArchFamily::Blackwell1, _, false) => Some(".fwsignature_gb10x"),
         (ArchFamily::Blackwell1, _, true) => Some(".fwsignature_cc_gb10x"),
-        (ArchFamily::Blackwell2, _, false) => Some(".fwsignature_gb20x"),
-        (ArchFamily::Blackwell2, _, true) => Some(".fwsignature_cc_gb20x"),
+        (ArchFamily::Blackwell2 | ArchFamily::Rubin, _, false) => Some(".fwsignature_gb20x"),
+        (ArchFamily::Blackwell2 | ArchFamily::Rubin, _, true) => Some(".fwsignature_cc_gb20x"),
         _ => None,
     }
 }

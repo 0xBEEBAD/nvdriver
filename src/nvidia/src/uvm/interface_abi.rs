@@ -325,7 +325,9 @@ pub const fn arch_uvm_classes(family: ArchFamily) -> (u32, u32, u32, u32) {
         ArchFamily::Ampere => (0xc56f, 0xc6b5, 0xc7c0, 1),
         ArchFamily::Ada => (0xc56f, 0xc8b5, 0xc9c0, 1),
         ArchFamily::Hopper => (0xc86f, 0xc8b5, 0xcbc0, 1),
-        ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => (0xc96f, 0xc9b5, 0xcdc0, 2),
+        ArchFamily::Blackwell1 | ArchFamily::Blackwell2 | ArchFamily::Rubin => {
+            (0xc96f, 0xc9b5, 0xcdc0, 2)
+        }
     }
 }
 

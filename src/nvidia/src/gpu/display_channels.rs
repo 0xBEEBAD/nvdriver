@@ -236,7 +236,9 @@ pub const fn disp_sf_user_area(family: ArchFamily) -> DispUserArea {
         | ArchFamily::Ampere
         | ArchFamily::Ada
         | ArchFamily::Hopper => regs::NV_UDISP_NVDISP_SFUSER_BASE,
-        ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => regs::NV_UDISP_BLACKWELL_SFUSER_BASE,
+        ArchFamily::Blackwell1 | ArchFamily::Blackwell2 | ArchFamily::Rubin => {
+            regs::NV_UDISP_BLACKWELL_SFUSER_BASE
+        }
     };
     DispUserArea {
         offset,

@@ -86,7 +86,7 @@ impl NvlinkProfile {
                 max_links: 18,
                 caps_tbl: Self::caps_tbl_for_version(NvlinkVersion::V4_0, true), // 0x151f
             },
-            ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => Self {
+            ArchFamily::Blackwell1 | ArchFamily::Blackwell2 | ArchFamily::Rubin => Self {
                 version: NvlinkVersion::V5_0,
                 max_links: 18,
                 caps_tbl: Self::caps_tbl_for_version(NvlinkVersion::V5_0, true), // 0x131f
@@ -265,7 +265,7 @@ impl NvswitchCapabilities {
             }
             ArchFamily::Ampere => Self::for_generation(NvswitchGeneration::LimeRockLr10),
             ArchFamily::Hopper => Self::for_generation(NvswitchGeneration::LagunaLs10),
-            ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => {
+            ArchFamily::Blackwell1 | ArchFamily::Blackwell2 | ArchFamily::Rubin => {
                 Self::for_generation(NvswitchGeneration::BlackwellNvswitch4)
             }
             _ => Self::for_generation(NvswitchGeneration::None),

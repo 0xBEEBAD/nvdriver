@@ -31,12 +31,12 @@ use nv_rs_core::{
         gsp_boot::{GspFirmwareChipFamily, GspFwWprMeta},
         gsp_image,
         gsp_rpc::{
-            event, func, ContinuationAssembler, DupObjectPayload, FreePayload, GspPostNocatRecord,
-            MapMemoryDmaPayload, RmAllocHeader, RmControlHeader, UnloadingGuestDriverPayload,
-            ALLOC_ROOT_PAYLOAD_BYTES, DUP_OBJECT_PAYLOAD_BYTES, FREE_PAYLOAD_BYTES,
-            MAP_MEMORY_DMA_PAYLOAD_BYTES, MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES,
-            RM_ALLOC_HEADER_BYTES, RM_CONTROL_HEADER_BYTES, RPC_HEADER_BYTES,
-            UNLOADING_GUEST_DRIVER_V1_BYTES,
+            event, func, ContinuationAssembler, DupObjectPayload, FreePayload, GspAbiVersion,
+            GspPostNocatRecord, MapMemoryDmaPayload, RmAllocHeader, RmControlHeader,
+            UnloadingGuestDriverPayload, ALLOC_ROOT_PAYLOAD_BYTES, DEFAULT_GSP_ABI,
+            DUP_OBJECT_PAYLOAD_BYTES, FREE_PAYLOAD_BYTES, MAP_MEMORY_DMA_PAYLOAD_BYTES,
+            MSG_ELEM_HEADER_BYTES, MSG_ELEM_HDR_620_NO_ENC, MSG_PAGE_BYTES, RM_ALLOC_HEADER_BYTES,
+            RM_CONTROL_HEADER_BYTES, RPC_HEADER_BYTES, UNLOADING_GUEST_DRIVER_V1_BYTES,
         },
         gsp_sequencer::SequencerHost,
         gsp_transport::{self, GspBootConfig, RingIndices, PRIMARY_QUEUE_ID},
@@ -64,6 +64,20 @@ const NOTE_GSP_FAMILY: u32 = 0x4753_0002;
 const NOTE_GSP_FW_STATUS: u32 = 0x4753_0003;
 const NOTE_GSP_SEQ_CMDS: u32 = 0x4753_0004;
 const NOTE_GSP_UNLOAD: u32 = 0x4753_0005;
+
+static mut GSP_ABI: GspAbiVersion = DEFAULT_GSP_ABI;
+
+/// Sets the active GSP-RM wire protocol ABI (`620` -> `R620` MCTP+NVDM, `580` -> `R580` legacy).
+pub fn set_gsp_abi(abi: GspAbiVersion) {
+    unsafe {
+        *ptr::addr_of_mut!(GSP_ABI) = abi;
+    }
+}
+
+/// Returns the active GSP-RM wire protocol ABI (default: `GspAbiVersion::R620` = `620.70.06`).
+pub fn gsp_abi() -> GspAbiVersion {
+    unsafe { *ptr::addr_of!(GSP_ABI) }
+}
 
 extern "C" {
     fn nv_rs_firmware_request(
@@ -148,7 +162,7 @@ struct LoadedGspFirmware {
 
 impl LoadedGspFirmware {
     unsafe fn request(pci: *mut c_void, family: GspFirmwareChipFamily) -> Result<Self, i32> {
-        let name = gsp_image::firmware_filename_cstr(family).ok_or(-95)?;
+        let name = gsp_image::firmware_filename_cstr_for_abi(family, gsp_abi()).ok_or(-95)?;
         let mut data = ptr::null();
         let mut size = 0usize;
         let mut handle = ptr::null_mut();
@@ -364,25 +378,84 @@ impl GspRpcEngine {
         rx_out: &mut [u8],
         expected_rx_len: usize,
     ) -> Result<(NvStatus, usize), NvStatus> {
-        let (start_seq, _packets) = gsp_transport::send_rpc_fragmented(
+        self.rpc_call_with_abi(
             host,
-            &mut self.indices,
-            PRIMARY_QUEUE_ID,
             cmdq,
+            msgq,
             scratch,
             function,
             tx_payload,
-            0,
-            GSP_PACKET_MAX_RPC_BYTES,
-        )?;
+            rx_out,
+            expected_rx_len,
+            GspAbiVersion::R580,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn rpc_call_with_abi<H: SequencerHost>(
+        &mut self,
+        host: &mut H,
+        cmdq: &mut [u8],
+        msgq: &[u8],
+        scratch: &mut [u8],
+        function: u32,
+        tx_payload: &[u8],
+        rx_out: &mut [u8],
+        expected_rx_len: usize,
+        abi: GspAbiVersion,
+    ) -> Result<(NvStatus, usize), NvStatus> {
+        let (start_seq, _packets) = match abi {
+            GspAbiVersion::R620 => gsp_transport::send_rpc_fragmented_620(
+                host,
+                &mut self.indices,
+                PRIMARY_QUEUE_ID,
+                cmdq,
+                scratch,
+                function,
+                tx_payload,
+                0,
+                MSG_PAGE_BYTES - MSG_ELEM_HDR_620_NO_ENC,
+            )?,
+            GspAbiVersion::R580 => gsp_transport::send_rpc_fragmented(
+                host,
+                &mut self.indices,
+                PRIMARY_QUEUE_ID,
+                cmdq,
+                scratch,
+                function,
+                tx_payload,
+                0,
+                GSP_PACKET_MAX_RPC_BYTES,
+            )?,
+        };
         let cap = expected_rx_len.min(rx_out.len());
         let mut asm = ContinuationAssembler::new(function, start_seq, cap);
         let polls = self.max_poll_iters.max(1);
+        let pstart = match abi {
+            GspAbiVersion::R620 => MSG_ELEM_HDR_620_NO_ENC + RPC_HEADER_BYTES,
+            GspAbiVersion::R580 => MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES,
+        };
         for _ in 0..polls {
-            match gsp_transport::recv_rpc(host, &mut self.indices, PRIMARY_QUEUE_ID, msgq, scratch)?
-            {
-                Some((_, rpc, plen)) => {
-                    let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
+            let received = match abi {
+                GspAbiVersion::R620 => gsp_transport::recv_rpc_620(
+                    host,
+                    &mut self.indices,
+                    PRIMARY_QUEUE_ID,
+                    msgq,
+                    scratch,
+                )?
+                .map(|(_, rpc, plen)| (rpc, plen)),
+                GspAbiVersion::R580 => gsp_transport::recv_rpc(
+                    host,
+                    &mut self.indices,
+                    PRIMARY_QUEUE_ID,
+                    msgq,
+                    scratch,
+                )?
+                .map(|(_, rpc, plen)| (rpc, plen)),
+            };
+            match received {
+                Some((rpc, plen)) => {
                     if rpc.function == event::GSP_RUN_CPU_SEQUENCER {
                         let ran = gsp_transport::dispatch_sequencer_event(
                             host,

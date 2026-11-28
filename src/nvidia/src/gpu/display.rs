@@ -171,7 +171,7 @@ impl DisplayProfile {
                 max_windows: 8,
                 is_nvdisplay: true,
             },
-            ArchFamily::Blackwell2 => Self {
+            ArchFamily::Blackwell2 | ArchFamily::Rubin => Self {
                 family,
                 disp_class: 0xca70,
                 sf_user_class: 0xca71,
@@ -401,7 +401,7 @@ impl MediaEngineProfile {
                 nvjpg_class: Some(0xced0),
                 ofa_class: Some(0xcefa),
             },
-            (ArchFamily::Blackwell2, _) => Self {
+            (ArchFamily::Blackwell2 | ArchFamily::Rubin, _) => Self {
                 family,
                 nvdec_class: 0xd1b0,
                 nvenc_class: Some(0xd1b7),

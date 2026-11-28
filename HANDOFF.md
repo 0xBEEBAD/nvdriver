@@ -4,7 +4,15 @@ Written 2026-11-23 UTC for an agent taking over; updated **2026-11-24 07:00 UTC*
 of every step, is preserved unchanged as `reports/HANDOFF-history-through-2026-11-20.md`. This
 file is the current entry point; go to the history file for detail on any item.
 
-## 0. Latest status (2026-11-28 02:06 UTC)
+## 0. Latest status (2026-11-28 04:00 UTC)
+
+- **BUMPED `nvdriver`'S TURING–BLACKWELL–RUBIN GSP-RM PATH TO NVIDIA `620.70.06` (`nvidia_rs.ko` SHA-256 `eb330d03fd3e77f5d681986cde00c6c5520f50ab0e11d7381aabb7e43f708d6f`): `19/19` 620.70.06 C-HEADER PARITY ORACLE + `30/30 validate_all.sh` (`863` TESTS) + `119/119 mock_gv100_diff.py` (`0` DIFFS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 1000`)!**
+  - **620.70.06 MCTP + NVDM + GMCAPI GSP-RM Transport (`src/nvidia/src/gpu/gsp_rpc.rs`, `gsp_transport.rs`, `gsp_image.rs`, `gsp_boot.rs`, `kernel/gsp_bringup.rs`):**
+    - Added `GspAbiVersion::{R580, R620}` (`DEFAULT_GSP_ABI = R620`, runtime `gsp_abi` module param in `rmapi_node.c`), 620.70.06 MCTP/NVDM message queue framing (`MCTP_MAGIC`/`MCTP_MAGIC_SEEN`, `mctp_create_transport_header`, `mctp_create_nvdm_header`, `NVDM_TYPE_RM_RPC = 0x25`, `NVDM_TYPE_GMCAPI = 0x26`, 24B plaintext / 40B CC-encrypted headers), 40-byte `GMCAPI_HEADER` (`GSP_INIT`/`EXEC_GENERIC_BOOTLOADER`/`EXEC_HS_BINARY`/`GSP_SUSPEND`/`GSP_RESUME_DONE`), 620.70.06 RPC/event enums (`NUM_FUNCTIONS_620 = 233`, `NUM_EVENTS_620 = 0x102e`), `GspFwWprMeta` `pagingConfig` (`+0xf2`) + `MULTI_GPU_NVLE` (`1 << 3`), and `nvidia/620.70.06/gsp_{tu10x,ga10x}.bin` firmware paths.
+  - **Rubin (`GR100`, `PMC_BOOT_42 = 0x1c`) Architecture Support (`src/nvidia/src/gpu/chip_arch.rs` + HALs):** Added `ArchFamily::Rubin` (`MmuFormat::Ver3`, GSP-RM).
+  - **Compiler-Exact C-Header Verification (`tools/oracle_gsp_620.py`):** Compiled probe directly against `/home/geodd/open-gpu-kernel-modules` (`620.70.06`) headers (`mctp_format.h`, `nvdm_format.h`, `gmcapi_base.h`, `gsp_fw_wpr_meta.h`, `rpc_global_enums.h`): **19/19 PASS, 0 diffs**.
+
+### Previous milestone (2026-11-28 02:06 UTC)
 
 - **PORTED 5 IMPROVEMENTS FROM `open-gpu-kernel-modules` FORK (`620.70.06`) INTO `nvdriver` & VERIFIED ON `nvidia_rs.ko` (`2ea47187ba1ab37c05a88d4918ffe2ddea61fbe80c4338d34b0f336734f4672e`): `30/30 validate_all.sh` (`862` TESTS) + `119/119 mock_gv100_diff.py` (`0` DIFFS) + `76/76` UVM + `1/1` MODESET + `10/10` KERNEL ABI (`largest_stack: 1000`) + LIVE V100 VFIO CUDA PARITY SUITE v19 (`passed: true, clean_unload: true`)!**
   - **Unified-Memory / Integrated (`ZERO_FB` / ATS, e.g. GB10 / DGX Spark) THP In-Place Fault Policy & 2 MiB PMD Coalescing (`src/nvidia/src/uvm/replayable_faults.rs`, `src/nvidia/kernel/uvm_node.rs`):** Added `AtsServiceMode::{PopulateInPlaceThp, MigratePageable}`, `select_ats_service_mode()`, `coalesce_2m_pmd_base()`, and 2 MiB PDE0 coalescing in `ManagedFaultMapper::map_fault_page()` so physically contiguous 2 MiB-aligned managed ranges map as 2 MiB PMDs instead of splitting into 512 × 4 KiB PTEs.

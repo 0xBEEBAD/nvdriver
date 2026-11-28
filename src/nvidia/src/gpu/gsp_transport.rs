@@ -13,10 +13,11 @@ use crate::gpu::gsp_boot::{
 };
 use crate::gpu::gsp_image::{GspFirmware, EXPECTED_FW_VERSION};
 use crate::gpu::gsp_rpc::{
-    cmdq_head_reg, event, func, msgq_head_reg, pack_message, unpack_message, BootPhase,
-    ContinuationAssembler, ContinuationSplitter, Error, GspPostNocatRecord, RpcHeader,
-    MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES, NV_PGSP_CMDQ_TAIL_0, NV_PGSP_MSGQ_TAIL_0,
-    NV_PGSP_QUEUE_HEAD_0, RPC_HEADER_BYTES,
+    cmdq_head_reg, event, func, msgq_head_reg, pack_message, pack_message_620, unpack_message,
+    unpack_message_620, BootPhase, ContinuationAssembler, ContinuationSplitter, Error,
+    GspPostNocatRecord, RpcHeader, MSG_ELEM_HDR_620_NO_ENC, MSG_ELEM_HEADER_BYTES, MSG_PAGE_BYTES,
+    NVDM_TYPE_RM_RPC, NV_PGSP_CMDQ_TAIL_0, NV_PGSP_MSGQ_TAIL_0, NV_PGSP_QUEUE_HEAD_0,
+    RPC_HEADER_BYTES,
 };
 use crate::gpu::gsp_sequencer::{execute_rpc_sequencer, SequencerHost};
 use crate::gpu::registers::RegisterIo;
@@ -225,6 +226,129 @@ pub fn recv_rpc(
         indices.phase = next_phase;
     }
     Ok(Some((seq, rpc, payload_len)))
+}
+
+/// 620.70.06 MCTP+NVDM outbound RPC send (`GspMsgQueueSendCommand` with `NVDM_TYPE_RM_RPC = 0x25`).
+#[allow(clippy::too_many_arguments)]
+pub fn send_rpc_620(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    cmdq_ring: &mut [u8],
+    scratch: &mut [u8],
+    function: u32,
+    payload: &[u8],
+    gfid: u32,
+) -> Result<u32, NvStatus> {
+    let head_reg = cmdq_head_reg(queue_id).ok_or(NvStatus::INVALID_ARGUMENT)?;
+    let tail_reg = NV_PGSP_CMDQ_TAIL_0 + queue_id * 8;
+    let cmdq_tail = io.read32(tail_reg)?;
+    let seq = indices.next_seq;
+    let rpc = RpcHeader::request(function, payload.len() as u32, seq, gfid);
+    let (total_len, elem_count) =
+        pack_message_620(scratch, NVDM_TYPE_RM_RPC, &rpc, payload, false, None)
+            .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    if indices.tx_free_pages(cmdq_tail) < elem_count {
+        return Err(NvStatus(0x1a));
+    }
+    let new_head = write_ring_pages(
+        cmdq_ring,
+        indices.ring_pages,
+        indices.tx_head,
+        &scratch[..total_len],
+    )
+    .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    io.write32(head_reg, new_head)?;
+    indices.tx_head = new_head;
+    indices.next_seq = seq.wrapping_add(1);
+    if let Some(next_phase) = indices.phase.advance(function) {
+        indices.phase = next_phase;
+    }
+    Ok(seq)
+}
+
+/// 620.70.06 MCTP+NVDM inbound RPC receive (`GspMsgQueueReceiveStatus`).
+///
+/// Payload resides in `scratch[MSG_ELEM_HDR_620_NO_ENC + RPC_HEADER_BYTES .. MSG_ELEM_HDR_620_NO_ENC + rpc.length]`.
+pub fn recv_rpc_620(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    msgq_ring: &[u8],
+    scratch: &mut [u8],
+) -> Result<Option<(u8, RpcHeader, usize)>, NvStatus> {
+    let head_reg = msgq_head_reg(queue_id).ok_or(NvStatus::INVALID_ARGUMENT)?;
+    let tail_reg = NV_PGSP_MSGQ_TAIL_0 + queue_id * 8;
+    let msgq_head = io.read32(head_reg)?;
+    let pending = indices.rx_pending_pages(msgq_head);
+    if pending == 0 {
+        return Ok(None);
+    }
+    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch)
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    // 620.70.06: `mctpPayloadSize` at +0x04 determines element count.
+    let mctp_size = u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]) as usize;
+    if mctp_size < MSG_ELEM_HDR_620_NO_ENC {
+        return Err(NvStatus(0x2f));
+    }
+    let elem_count = mctp_size.div_ceil(MSG_PAGE_BYTES) as u32;
+    if elem_count == 0 || elem_count > pending {
+        return Err(NvStatus(0x2f));
+    }
+    if elem_count > 1 {
+        read_ring_pages(
+            msgq_ring,
+            indices.ring_pages,
+            indices.rx_tail,
+            elem_count,
+            scratch,
+        )
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    }
+    let frame_bytes = (elem_count as usize) * MSG_PAGE_BYTES;
+    let (nvdm_type, rpc, payload) =
+        unpack_message_620(&scratch[..frame_bytes], false).map_err(|_| NvStatus(0x2f))?;
+    let payload_len = payload.len();
+    let new_tail = (indices.rx_tail + elem_count) % indices.ring_pages;
+    io.write32(tail_reg, new_tail)?;
+    indices.rx_tail = new_tail;
+    if let Some(next_phase) = indices.phase.advance(rpc.function) {
+        indices.phase = next_phase;
+    }
+    Ok(Some((nvdm_type, rpc, payload_len)))
+}
+
+/// 620.70.06 fragmented RPC send using `CONTINUATION_RECORD` (`0x47`) over MCTP+NVDM.
+#[allow(clippy::too_many_arguments)]
+pub fn send_rpc_fragmented_620(
+    io: &mut impl RegisterIo,
+    indices: &mut RingIndices,
+    queue_id: u32,
+    cmdq_ring: &mut [u8],
+    scratch: &mut [u8],
+    function: u32,
+    payload: &[u8],
+    gfid: u32,
+    max_rpc_bytes: usize,
+) -> Result<(u32, u32), NvStatus> {
+    let start_seq = indices.next_seq;
+    let mut splitter = ContinuationSplitter::new(function, payload, start_seq, gfid, max_rpc_bytes)
+        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    let mut packets = 0u32;
+    while let Some((hdr, chunk)) = splitter.next_chunk() {
+        let _ = send_rpc_620(
+            io,
+            indices,
+            queue_id,
+            cmdq_ring,
+            scratch,
+            hdr.function,
+            chunk,
+            gfid,
+        )?;
+        packets += 1;
+    }
+    Ok((start_seq, packets))
 }
 
 /// Sends an arbitrarily large RPC payload by automatically fragmenting across a primary packet
@@ -448,7 +572,10 @@ pub fn prepare_gsp_boot(
             };
             init_wpr_meta_tu102(&inp).ok_or(NvStatus(0x25))?
         }
-        ArchFamily::Hopper | ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => {
+        ArchFamily::Hopper
+        | ArchFamily::Blackwell1
+        | ArchFamily::Blackwell2
+        | ArchFamily::Rubin => {
             let inp = Gh100WprInputs {
                 pmu_reserved_size: 0x40_0000,
                 sysmem_addr_of_radix3_elf: cfg.radix3_elf_dma,
@@ -470,7 +597,7 @@ pub fn prepare_gsp_boot(
             };
             if matches!(
                 profile.family,
-                ArchFamily::Blackwell1 | ArchFamily::Blackwell2
+                ArchFamily::Blackwell1 | ArchFamily::Blackwell2 | ArchFamily::Rubin
             ) && profile.boot42_impl == 0xb
             {
                 init_wpr_meta_gb10b(&inp)

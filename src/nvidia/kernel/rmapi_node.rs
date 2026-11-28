@@ -1556,6 +1556,25 @@ pub unsafe extern "C" fn nv_rs_rmapi_set_force_p2p(node: *mut Node, force_p2p: u
     0
 }
 
+/// Sets the GSP-RM wire protocol ABI version (`620` = 620.70.06 MCTP+NVDM default,
+/// `580` = 580.178.04 legacy).
+#[no_mangle]
+pub extern "C" fn nv_rs_rmapi_set_gsp_abi(gsp_abi_ver: u32) {
+    #[cfg(not(nv_rs_edu_guest))]
+    {
+        let abi = if gsp_abi_ver == 580 {
+            nv_rs_core::gpu::gsp_rpc::GspAbiVersion::R580
+        } else {
+            nv_rs_core::gpu::gsp_rpc::GspAbiVersion::R620
+        };
+        crate::gsp_bringup::set_gsp_abi(abi);
+    }
+    #[cfg(nv_rs_edu_guest)]
+    {
+        let _ = gsp_abi_ver;
+    }
+}
+
 /// A file of the device node `minor` was released; with the last one the GPU is detached
 /// and the devices bound to it are freed. Returns the number of devices freed.
 ///

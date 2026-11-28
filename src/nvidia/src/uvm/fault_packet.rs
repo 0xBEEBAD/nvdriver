@@ -134,7 +134,10 @@ impl FaultPacket {
     /// on Volta/Turing/Ampere/Ada, `NV_PFAULT_MMU_ENG_ID_GRAPHICS = 0`.
     pub const fn graphics_ve_id(&self, family: ArchFamily) -> Option<u8> {
         let base: u16 = match family {
-            ArchFamily::Hopper | ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => 384,
+            ArchFamily::Hopper
+            | ArchFamily::Blackwell1
+            | ArchFamily::Blackwell2
+            | ArchFamily::Rubin => 384,
             ArchFamily::Volta | ArchFamily::Turing | ArchFamily::Ampere | ArchFamily::Ada => 0,
             ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => return None,
         };

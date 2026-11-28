@@ -13,8 +13,8 @@
     "no_PCI_aliases": true
   },
   "largest_conservative_function_stack_bytes": 1000,
-  "object_sha256": "6789a670ce161fdefa99d4a39866fa1b5fbc944514d79e276023b2577e470543",
-  "module_sha256": "2ea47187ba1ab37c05a88d4918ffe2ddea61fbe80c4338d34b0f336734f4672e",
+  "object_sha256": "80cf37925fe137cb2817c8f4339c43691190f25ea9d693cf1af1312ef7fc8119",
+  "module_sha256": "eb330d03fd3e77f5d681986cde00c6c5520f50ab0e11d7381aabb7e43f708d6f",
   "undefined_kernel_symbols": [
     "                 U acpi_evaluate_object",
     "                 U alloc_pages",

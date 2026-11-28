@@ -565,9 +565,10 @@ impl UvmInterfaceRegistry {
     pub fn get_fb_info(&self, device: u64) -> Result<UvmGpuFbInfo, NvStatus> {
         let g = self.device_gpu(device)?;
         let max_vidmem_page_size = match g.family {
-            ArchFamily::Hopper | ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => {
-                512 * 1024 * 1024
-            }
+            ArchFamily::Hopper
+            | ArchFamily::Blackwell1
+            | ArchFamily::Blackwell2
+            | ArchFamily::Rubin => 512 * 1024 * 1024,
             _ => 2 * 1024 * 1024,
         };
         Ok(UvmGpuFbInfo {
@@ -989,7 +990,10 @@ impl UvmInterfaceRegistry {
             ArchFamily::Volta => 9,
             ArchFamily::Turing => 5,
             ArchFamily::Ampere | ArchFamily::Ada => 10,
-            ArchFamily::Hopper | ArchFamily::Blackwell1 | ArchFamily::Blackwell2 => 10,
+            ArchFamily::Hopper
+            | ArchFamily::Blackwell1
+            | ArchFamily::Blackwell2
+            | ArchFamily::Rubin => 10,
         };
         let mut idx = 0usize;
         while idx < caps.copy_engine_caps.len() {
@@ -1010,6 +1014,7 @@ impl UvmInterfaceRegistry {
                             | ArchFamily::Hopper
                             | ArchFamily::Blackwell1
                             | ArchFamily::Blackwell2
+                            | ArchFamily::Rubin
                     )
                 {
                     flags |= ce_cap_bits::NVLINK_P2P;
@@ -2052,7 +2057,8 @@ pub const fn usermode_time_bar0_offsets(family: ArchFamily) -> (u64, u64) {
         | ArchFamily::Ada
         | ArchFamily::Hopper
         | ArchFamily::Blackwell1
-        | ArchFamily::Blackwell2 => (0x00bb_0080, 0x00bb_0084),
+        | ArchFamily::Blackwell2
+        | ArchFamily::Rubin => (0x00bb_0080, 0x00bb_0084),
     }
 }
 

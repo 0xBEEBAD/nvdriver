@@ -70,7 +70,7 @@ impl BootId {
     }
 }
 
-/// GPU architecture families supported by NVIDIA 580.178.04.
+/// GPU architecture families supported by `nvdriver` (Maxwell–Blackwell + 620.70.06 Rubin).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchFamily {
     Maxwell1,
@@ -83,10 +83,12 @@ pub enum ArchFamily {
     Ada,
     Blackwell1,
     Blackwell2,
+    /// Rubin (`GR100`, `NV_PMC_BOOT_42_ARCHITECTURE_GR100 = 0x1c`, 620.70.06).
+    Rubin,
 }
 
 impl ArchFamily {
-    /// Maps the 6-bit `PMC_BOOT_42` architecture field (`0x11..=0x1b`) to its family.
+    /// Maps the 6-bit `PMC_BOOT_42` architecture field (`0x11..=0x1c`) to its family.
     pub const fn from_boot42_arch(arch: u32) -> Option<Self> {
         match arch {
             0x11 => Some(Self::Maxwell1),
@@ -99,6 +101,7 @@ impl ArchFamily {
             0x19 => Some(Self::Ada),
             0x1a => Some(Self::Blackwell1),
             0x1b => Some(Self::Blackwell2),
+            0x1c => Some(Self::Rubin),
             _ => None,
         }
     }
@@ -108,7 +111,7 @@ impl ArchFamily {
         match self {
             Self::Maxwell1 | Self::Maxwell2 => MmuFormat::Ver1,
             Self::Pascal | Self::Volta | Self::Turing | Self::Ampere | Self::Ada => MmuFormat::Ver2,
-            Self::Hopper | Self::Blackwell1 | Self::Blackwell2 => MmuFormat::Ver3,
+            Self::Hopper | Self::Blackwell1 | Self::Blackwell2 | Self::Rubin => MmuFormat::Ver3,
         }
     }
 
@@ -205,6 +208,7 @@ pub fn profile_for(boot42_arch: u32, boot42_impl: u32) -> Option<ChipProfile> {
             (ArchFamily::Hopper, _) => (0xcbc0, 0xcb97, 0xc86f, 0xc8b5),
             (ArchFamily::Blackwell1, _) => (0xcdc0, 0xcd97, 0xc96f, 0xc9b5),
             (ArchFamily::Blackwell2, _) => (0xcec0, 0xce97, 0xca6f, 0xcab5),
+            (ArchFamily::Rubin, _) => (0xcfc0, 0xcf97, 0xcb6f, 0xcbb5),
         };
     let usermode_class = match family {
         ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => None,
@@ -214,7 +218,8 @@ pub fn profile_for(boot42_arch: u32, boot42_impl: u32) -> Option<ChipProfile> {
         | ArchFamily::Ada
         | ArchFamily::Hopper
         | ArchFamily::Blackwell1
-        | ArchFamily::Blackwell2 => Some(0xc661),
+        | ArchFamily::Blackwell2
+        | ArchFamily::Rubin => Some(0xc661),
     };
     let boot42 = ((boot42_arch & 0x3f) << 24) | ((boot42_impl & 0xf) << 20);
     let cap = hardware::firmware_capability(boot42, false, false);

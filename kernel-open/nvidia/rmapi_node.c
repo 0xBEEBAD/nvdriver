@@ -58,6 +58,7 @@ extern bool nv_rs_rmapi_gpu_needs_registers(void *node, u32 minor);
 extern int nv_rs_rmapi_gpu_attach_registers(void *node, u32 minor, const u32 *values, u32 count);
 extern int nv_rs_rmapi_set_host_bridge(void *node, u16 vendor, u16 device);
 extern int nv_rs_rmapi_set_force_p2p(void *node, u32 force_p2p_mask);
+extern void nv_rs_rmapi_set_gsp_abi(u32 gsp_abi_ver);
 extern int nv_rs_rmapi_gpu_release(void *node, u32 minor);
 extern u32 nv_rs_rmapi_register_fd(bool caller_registered, bool target_control,
                                    bool target_registered, bool same_file);
@@ -211,6 +212,16 @@ module_param(force_p2p, uint, 0444);
 MODULE_PARM_DESC(force_p2p,
                  "PCIe P2P override bitmask (default 0x11 = Read+Write; 0x211 = Read+Write+Atomics)");
 module_param_named(NVreg_ForceP2P, force_p2p, uint, 0444);
+
+/*
+ * GSP-RM wire protocol ABI version for Turing-Blackwell-Rubin GPUs:
+ *   620 (default) = 620.70.06 MCTP+NVDM+GMCAPI framing & firmware paths
+ *   580           = 580.178.04 legacy 0x30 XOR-checksum framing & firmware paths
+ */
+static unsigned int gsp_abi = 620;
+module_param(gsp_abi, uint, 0444);
+MODULE_PARM_DESC(gsp_abi,
+                 "GSP-RM wire protocol ABI for Turing-Blackwell-Rubin (620=620.70.06 MCTP+NVDM default, 580=580.178.04)");
 
 static DEFINE_MUTEX(nv_rs_sysmem_pool_lock);
 static LIST_HEAD(nv_rs_sysmem_pool);
@@ -1299,6 +1310,7 @@ int nv_rs_rmapi_node_init(void)
             pci_dev_put(bridge);
         }
         nv_rs_rmapi_set_force_p2p(state, force_p2p);
+        nv_rs_rmapi_set_gsp_abi(gsp_abi);
     }
     nv_rs_rmapi_state = state;
     result = misc_register(&nv_rs_rmapi_device);

@@ -1822,6 +1822,7 @@ impl LiveEngine {
                 | ArchFamily::Hopper
                 | ArchFamily::Blackwell1
                 | ArchFamily::Blackwell2
+                | ArchFamily::Rubin
         );
         self.mig_mgr.hw_supported = supported;
         self.mig_mgr.static_info_ready = supported;
