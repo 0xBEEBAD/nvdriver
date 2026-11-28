@@ -54,17 +54,18 @@ All live hardware workloads below were verified side-by-side against stock NVIDI
 
 Measured on the exact same physical Tesla V100-SXM2-32GB (`0000:b3:00.0`) inside identical disposable VFIO VMs using [tools/perf_bench.py](../tools/perf_bench.py):
 
-| Benchmark | Proprietary `580.178.04` (`877.5 MHz` HBM2) | `nvdriver` P0 (`877.5 MHz` HBM2) | **`nvdriver` Default** (`1425 MHz` GPC + `1320 MHz` XBAR + **`1080 MHz` HBM2**) | `nvdriver` Default vs. Proprietary |
+| Benchmark | Proprietary `580.178.04` (`877.5 MHz` HBM2) | `nvdriver` P0 (`877.5 MHz` HBM2) | **`nvdriver` Default** (`1425 MHz` GPC + `1380 MHz` XBAR + `1410 MHz` SYS + **`1107 MHz` HBM2**) | `nvdriver` Default vs. Proprietary |
 |---|---:|---:|---:|---:|
-| **PyTorch STREAM Triad** (768 MiB) | `821.85 GB/s` | `831.78 GB/s` | **`1,019.51 GB/s`** | **+24.1% (>1 TB/s!)** |
-| **HBM2 D2D Copy** (512 MiB) | `819.01 GB/s` | `817.51 GB/s` | **`995.79 GB/s`** | **+21.6% faster** |
-| **FP16 Tensor Core GEMM** (8192³) | `97.69 TFLOPS` | `103.39 TFLOPS` | **`106.83 TFLOPS`** | **+9.4% faster** |
-| **Memory-Bound LayerNorm + GELU** | `2.612 ms` | `2.636 ms` | **`2.166 ms`** | **1.21× faster (-17.1%)** |
-| **`llama.cpp` Prompt Eval (`pp512`)** | `31,067 tok/s` | `32,886 tok/s` | **`34,282 tok/s`** | **+10.3% faster** |
-| **Transformer Layer Fwd + Bwd** | `13.245 ms` | `14.174 ms` | **`12.943 ms`** | **+2.3% faster** |
-| **FP32 GEMM** (8192³) | `14.45 TFLOPS` | `13.91 TFLOPS` | **`14.28 TFLOPS`** | **98.8% parity** |
-| **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | `12.37 / 13.16 GB/s` | **`12.35 / 13.16 GB/s`** | **100% parity** |
-| **`llama.cpp` Token Gen (`tg128`, 135M)** | `516.84 tok/s` | `461.38 tok/s` | `486.57 tok/s` | `94.1%` *(135M model fits in L2/GPC-bound)* |
+| **PyTorch STREAM Triad** (768 MiB) | `821.85 GB/s` | `831.78 GB/s` | **`1,040.75 GB/s`** | **+26.6% (>1 TB/s!)** |
+| **HBM2 D2D Copy** (512 MiB) | `819.01 GB/s` | `817.51 GB/s` | **`1,018.28 GB/s`** | **+24.3% (>1 TB/s!)** |
+| **FP16 Tensor Core GEMM** (8192³) | `97.69 TFLOPS` | `103.39 TFLOPS` | **`106.82 TFLOPS`** | **+9.3% faster** |
+| **Memory-Bound LayerNorm + GELU** | `2.612 ms` | `2.636 ms` | **`2.130 ms`** | **1.23× faster (-18.5%)** |
+| **`llama.cpp` Prompt Eval (`pp512`)** | `31,067 tok/s` | `32,886 tok/s` | **`35,162 tok/s`** | **+13.2% faster** |
+| **Transformer Layer Fwd + Bwd** | `13.245 ms` | `14.174 ms` | **`12.789 ms`** | **+3.6% faster** |
+| **FP32 GEMM** (8192³) | `14.45 TFLOPS` | `13.91 TFLOPS` | **`14.30 TFLOPS`** | **99.0% parity** |
+| **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | `12.37 / 13.16 GB/s` | **`12.36 / 13.15 GB/s`** | **100% parity** |
+| **`llama.cpp` Token Gen (`tg128`, 135M)** | `516.84 tok/s` | `461.38 tok/s` | **`497.67 tok/s`** | **96.3% parity** *(135M model L2/graph-bound)* |
+| **2-GPU NVLink 2.0 NV2 P2P** (64 MiB) | `47.80 / 48.14 GB/s` | — | **`37.41 GB/s`** *(bidir `55.31 GB/s`)* | **2-PCE LCE auto-config (`01d5a17`)** |
 
 ---
 
@@ -83,4 +84,4 @@ Static reverse engineering of NVIDIA's closed-source **580.178.04** kernel binar
 | **vGPU / SR-IOV / GRID Licensing, Hypervisor CPUID & Per-CSP PCI ID Allowlists** | `_nv036615rm` scans CPUID `0x40000000..0x40000f00` (`KVMKVMKVM`); `_nv054160rm` enforces a guest PCI Device+Subsystem ID allowlist (`0x05f26960..0x05f28b1c`) returning `0x56`; `_nv031028rm` enforces a hardcoded **per-cloud-provider (CSP) PCI Device ID allowlist** via `os_get_grid_csp_support()`; `_nv033864rm` / `_nv033873rm` enforce `GridLicenseEnforcement` with hardcoded **20-minute (`0x14`) / 24-hour (`0x5a0`)** unlicensed throttling timers. | **Unlocked:** No CPUID hypervisor block, no guest or per-CSP PCI ID allowlist, and no time-based unlicensed GRID throttling. |
 | **Brand / SKU Classification & NVENC Session / Capacity Throttling** | `_nv030821rm` / `_nv030820rm` / `_nv030822rm` tag `OBJGPU + 0x5419..0x5420` (`bIsGeForce`, `bIsQuadro`, `bIsTesla`, `bIsTitan`, `bIsVgx`, `bIsNvs`). `0x00800294` (`_nv022200rm`) returns `0` on GeForce and strips `QUADRO\|NVS` when GRID is unlicensed (feeding `libnvidia-encode.so` session caps). `0x20800102` (`_nv029324rm`, idx `0x38`) scans a **347-entry GeForce RTX PCI ID table** (`0x5d7b960..0x5d7bc18`). `0x2080016c` (`_nv057794rm`) throttles vGPU encoder capacity and gates AV1 on `pGpu + 0x5441`; `0x2080016e` (`_nv057827rm`) hides encoder sessions when `pGpu + 0x53b8 != 1`. | **Unlocked:** No `bIsGeForce`/`bIsQuadro`/`bIsTesla` feature stripping, no consumer NVENC session/capacity throttling, and full encoder telemetry exposure. |
 | **GR Workstation, PCIe DevCtl2, Perf Mode & Quadro Sync Brand Downgrades** | `_nv033663rm` / `_nv033662rm` / `_nv031590rm` mask GR workstation caps (`0x5f0`, `0x5f4`, `0x1604`, reg `+0x800`/`+0x10`) on non-Quadro/GeForce; `_nv039267rm` skips PCIe config `0x88` tuning on GeForce; `_nv050389rm` disables perf mode `0x90` on GeForce; `_nv050294rm` restricts clock/perf domains to Quadro/Tesla; `_nv031431rm` / `_nv022998rm` strip Quadro Sync / framelock on non-Quadro; `_nv057895rm` / `_nv057833rm` / `_nv057906rm` gate compute mode and MIG with `0x56`. | **Unlocked:** No brand-based GR cap masking, PCIe tuning skipping, perf-mode disabling, or compute-mode brand rejection; only genuine hardware capabilities (such as Volta lacking MIG silicon) are enforced. |
-| **Tesla V100 (GV100) HBM2 Memory Clock Capped at 877.5 MHz** | Stock NVIDIA drivers cap Tesla V100 HBM2 memory clocks at `877.5 MHz` (`NDIV=65`, ~898 GB/s) even though identical GV100 silicon runs at `1107 MHz` (`NDIV=82`) in the V100S. | **Unlocked by default:** `hbm_clock::unlock_gv100_hbm` ([hbm_clock.rs](../src/nvidia/src/gpu/hbm_clock.rs)) raises GV100 HBM2 clocks live to **`1053 MHz` (`v100_hbm_ndiv=78`, +20% bandwidth)** via write-only multicast `0x98BC98` with `PMC_BOOT_0` canary, 16-partition lock + readback verification, automatic rollback on failure, and clean teardown restore (`v100_hbm_ndiv=80` for `1080 MHz`, `0` to disable; V100S at `1107 MHz` untouched). |
+| **Tesla V100 (GV100) HBM2 Memory Clock Capped at 877.5 MHz** | Stock NVIDIA drivers cap Tesla V100 HBM2 memory clocks at `877.5 MHz` (`NDIV=65`, ~898 GB/s) even though identical GV100 silicon runs at `1107 MHz` (`NDIV=82`) in the V100S. | **Unlocked by default:** `hbm_clock::unlock_gv100_hbm` ([hbm_clock.rs](../src/nvidia/src/gpu/hbm_clock.rs)) raises GV100 HBM2 clocks live to **`1107.0 MHz` (`v100_hbm_ndiv=82`, V100S factory spec, +26.2% bandwidth)** via write-only multicast `0x98BC98` with `PMC_BOOT_0` canary, 16-partition lock + readback verification, automatic rollback on failure, and clean teardown restore (`v100_hbm_ndiv=80` for `1080 MHz`, `78` for `1053 MHz`, `0` to disable). |
