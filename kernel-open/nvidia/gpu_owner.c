@@ -63,6 +63,17 @@ static bool live_pci_irq;
 module_param(live_pci_irq, bool, 0400);
 MODULE_PARM_DESC(live_pci_irq, "Opt-in storm-guarded PGRAPH-only (0x1000) PCI IRQ arming in LiveEngine (default off)");
 bool nv_rs_live_pci_irq(void) { return live_pci_irq; }
+static unsigned int v100_hbm_ndiv = 78;
+module_param(v100_hbm_ndiv, uint, 0444);
+MODULE_PARM_DESC(v100_hbm_ndiv, "Live GV100/V100 HBM2 PLL NDIV target (default 78=1053MHz +20%, 80=1080MHz +23%, 0=stock 877.5MHz)");
+u32 nv_rs_v100_hbm_ndiv(void) { return v100_hbm_ndiv; }
+void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u32 lock_us)
+{
+    pr_info("nvidia_rs: GV100 HBM2 clock unlocked: %u.%u MHz -> %u.%u MHz (NDIV %u -> %u, locked in %u us)\n",
+            from_khz / 1000, (from_khz % 1000) / 100,
+            to_khz / 1000, (to_khz % 1000) / 100,
+            from_ndiv, to_ndiv, lock_us);
+}
 #define NV_RS_MAX_RUNTIME_OWNERS 32
 static DEFINE_MUTEX(runtime_owner_lock);
 static struct nv_rs_gpu_owner *nv_rs_runtime_owners[NV_RS_MAX_RUNTIME_OWNERS];

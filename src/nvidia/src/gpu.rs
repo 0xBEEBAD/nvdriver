@@ -67,6 +67,7 @@ pub mod gsp_rpc;
 pub mod gsp_sequencer;
 pub mod gsp_transport;
 pub mod gv100_irq_service;
+pub mod hbm_clock;
 pub mod host_time;
 pub mod instances;
 pub mod intr_init;

@@ -82,6 +82,8 @@ extern "C" {
     fn nv_rs_pci_bar2_write32(pci: *mut c_void, offset: u64, value: u32) -> i32;
     #[cfg(not(nv_rs_edu_guest))]
     fn nv_rs_runtime_engines() -> bool;
+    fn nv_rs_v100_hbm_ndiv() -> u32;
+    fn nv_rs_hbm_clock_log(from_khz: u32, to_khz: u32, from_ndiv: u32, to_ndiv: u32, lock_us: u32);
 }
 
 /// Note codes of this level. tools/run_hardware_first_open.py names them.
@@ -2355,6 +2357,32 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                 let mut on_gr_reset = |regs: &mut LockedGpuRegisters| {
                                     runtime_gr_reset_and_reload(regs, io.parts, loaded, reload)
                                 };
+                                let hbm_restore = {
+                                    let target_ndiv = unsafe { nv_rs_v100_hbm_ndiv() }.min(255) as u8;
+                                    match nv_rs_core::gpu::hbm_clock::unlock_gv100_hbm(
+                                        io.registers,
+                                        target_ndiv,
+                                        |us| unsafe { nv_rs_os_busy_us(us) },
+                                    ) {
+                                        nv_rs_core::gpu::hbm_clock::HbmUnlockStatus::Unlocked {
+                                            from,
+                                            to,
+                                            lock_us,
+                                        } => {
+                                            unsafe {
+                                                nv_rs_hbm_clock_log(
+                                                    from.khz(),
+                                                    to.khz(),
+                                                    u32::from(from.ndiv()),
+                                                    u32::from(to.ndiv()),
+                                                    lock_us,
+                                                );
+                                            }
+                                            Some(from)
+                                        }
+                                        _ => None,
+                                    }
+                                };
                                 crate::bar1_bringup::run_runtime_hold(
                                     io.registers,
                                     plan,
@@ -2364,6 +2392,13 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                     &loaded.golden,
                                     &mut on_gr_reset,
                                 );
+                                if let Some(orig_coeff) = hbm_restore {
+                                    let _ = nv_rs_core::gpu::hbm_clock::restore_gv100_hbm(
+                                        io.registers,
+                                        orig_coeff,
+                                        |us| unsafe { nv_rs_os_busy_us(us) },
+                                    );
+                                }
                                 runtime_video_unload(io.registers);
                             }
                         }
