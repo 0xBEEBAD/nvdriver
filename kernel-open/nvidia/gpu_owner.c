@@ -63,9 +63,9 @@ static bool live_pci_irq;
 module_param(live_pci_irq, bool, 0400);
 MODULE_PARM_DESC(live_pci_irq, "Opt-in storm-guarded PGRAPH-only (0x1000) PCI IRQ arming in LiveEngine (default off)");
 bool nv_rs_live_pci_irq(void) { return live_pci_irq; }
-static unsigned int v100_hbm_ndiv = 78;
+static unsigned int v100_hbm_ndiv = 80;
 module_param(v100_hbm_ndiv, uint, 0444);
-MODULE_PARM_DESC(v100_hbm_ndiv, "Live GV100/V100 HBM2 PLL NDIV target (default 78=1053MHz +20%, 80=1080MHz +23%, 0=stock 877.5MHz)");
+MODULE_PARM_DESC(v100_hbm_ndiv, "Live GV100/V100 HBM2 PLL NDIV target (default 80=1080MHz +23%, 78=1053MHz +20%, 0=stock 877.5MHz)");
 u32 nv_rs_v100_hbm_ndiv(void) { return v100_hbm_ndiv; }
 void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u32 lock_us)
 {
@@ -74,9 +74,9 @@ void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u
             to_khz / 1000, (to_khz % 1000) / 100,
             from_ndiv, to_ndiv, lock_us);
 }
-static unsigned int v100_p0_gpc_ndiv = 184;
+static unsigned int v100_p0_gpc_ndiv = 190;
 module_param(v100_p0_gpc_ndiv, uint, 0444);
-MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 P0 NAFLL GPC NDIV target (default 184=1380MHz, max 204=1530MHz, 0=boot 555MHz)");
+MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 dynamic P0 NAFLL GPC NDIV target (default 190=1425MHz w/ thermal guard, 184=1380MHz, 0=boot 555MHz)");
 u32 nv_rs_v100_p0_gpc_ndiv(void) { return v100_p0_gpc_ndiv; }
 void nv_rs_p0_boost_log(u32 gpc_from_khz, u32 gpc_to_khz, u32 xbar_to_khz)
 {
@@ -150,20 +150,26 @@ int nv_rs_runtime_park_wait(struct nv_rs_pci *pci)
         nv_rs_rm_api_unlock();
         complete(&owner->runtime_ready);
     }
-    wait_event(owner->runtime_wq,
-               READ_ONCE(owner->runtime_stop_req) || READ_ONCE(owner->runtime_gr_reset_req));
+    wait_event_timeout(owner->runtime_wq,
+                       READ_ONCE(owner->runtime_stop_req) || READ_ONCE(owner->runtime_gr_reset_req),
+                       msecs_to_jiffies(1000));
     if (READ_ONCE(owner->runtime_gr_reset_req) && !READ_ONCE(owner->runtime_stop_req)) {
         WRITE_ONCE(owner->runtime_gr_reset_req, false);
         return 1;
     }
+    if (!READ_ONCE(owner->runtime_stop_req))
+        return 2;
     nv_rs_rm_api_lock();
     return 0;
 }
 
 void nv_rs_runtime_park(struct nv_rs_pci *pci)
 {
-    while (nv_rs_runtime_park_wait(pci) != 0)
-        nv_rs_runtime_gr_reset_complete(pci, -ENOSYS);
+    int ev;
+    while ((ev = nv_rs_runtime_park_wait(pci)) != 0) {
+        if (ev == 1)
+            nv_rs_runtime_gr_reset_complete(pci, -ENOSYS);
+    }
 }
 
 void nv_rs_runtime_gr_reset_complete(struct nv_rs_pci *pci, int rc)

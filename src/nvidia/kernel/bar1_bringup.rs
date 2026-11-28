@@ -666,6 +666,7 @@ pub(crate) fn run_runtime_hold(
     main_ctx_size: u64,
     golden: &nv_rs_core::gpu::gr_golden::GoldenRegions<'_>,
     on_gr_reset: &mut dyn FnMut(&mut LockedGpuRegisters) -> bool,
+    on_tick: &mut dyn FnMut(&mut LockedGpuRegisters),
 ) {
     const BAR2_BASE_RUNTIME: u32 = 0x10_0000;
     const IDENTITY_BYTES: u64 = 0x7fe0_0000; // 2 GiB - 2 MiB (4 PDE0s starting at VA 0x20_0000)
@@ -724,9 +725,17 @@ pub(crate) fn run_runtime_hold(
         );
         unsafe {
             crate::rmapi_node::activate_runtime(pci, main_ctx_size, mapped.unwrap_or(0), golden);
-            while nv_rs_runtime_park_wait(pci) != 0 {
-                let ok = on_gr_reset(io.registers);
-                nv_rs_runtime_gr_reset_complete(pci, if ok { 0 } else { -5 });
+            loop {
+                match nv_rs_runtime_park_wait(pci) {
+                    0 => break,
+                    1 => {
+                        let ok = on_gr_reset(io.registers);
+                        nv_rs_runtime_gr_reset_complete(pci, if ok { 0 } else { -5 });
+                    }
+                    _ => {
+                        on_tick(io.registers);
+                    }
+                }
             }
             crate::rmapi_node::deactivate_runtime(pci);
         }

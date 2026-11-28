@@ -2359,7 +2359,7 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                 let mut on_gr_reset = |regs: &mut LockedGpuRegisters| {
                                     runtime_gr_reset_and_reload(regs, io.parts, loaded, reload)
                                 };
-                                let p0_restore = {
+                                let mut p0_restore = {
                                     let target_gpc = unsafe { nv_rs_v100_p0_gpc_ndiv() }.min(511) as u16;
                                     match nv_rs_core::gpu::gv100_p0_boost::boost_gv100_p0(
                                         io.registers,
@@ -2410,6 +2410,15 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                         _ => None,
                                     }
                                 };
+                                let mut on_tick = |regs: &mut LockedGpuRegisters| {
+                                    if let Some(ref mut st) = p0_restore {
+                                        let _ = nv_rs_core::gpu::gv100_p0_boost::thermal_tick_gv100_p0(
+                                            regs,
+                                            st,
+                                            |us| unsafe { nv_rs_os_busy_us(us) },
+                                        );
+                                    }
+                                };
                                 crate::bar1_bringup::run_runtime_hold(
                                     io.registers,
                                     plan,
@@ -2418,6 +2427,7 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                     main_ctx_size,
                                     &loaded.golden,
                                     &mut on_gr_reset,
+                                    &mut on_tick,
                                 );
                                 if let Some(orig_coeff) = hbm_restore {
                                     let _ = nv_rs_core::gpu::hbm_clock::restore_gv100_hbm(

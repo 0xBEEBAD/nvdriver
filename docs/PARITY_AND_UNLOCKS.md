@@ -54,18 +54,17 @@ All live hardware workloads below were verified side-by-side against stock NVIDI
 
 Measured on the exact same physical Tesla V100-SXM2-32GB (`0000:b3:00.0`) inside identical disposable VFIO VMs using [tools/perf_bench.py](../tools/perf_bench.py):
 
-| Benchmark | Proprietary `580.178.04` (`877.5 MHz` HBM2) | `nvdriver` P0 (`877.5 MHz` HBM2) | **`nvdriver` Default** (P0 + **`1053 MHz` HBM2**) | `nvdriver` Default vs. Proprietary |
+| Benchmark | Proprietary `580.178.04` (`877.5 MHz` HBM2) | `nvdriver` P0 (`877.5 MHz` HBM2) | **`nvdriver` Default** (`1425 MHz` GPC + `1320 MHz` XBAR + **`1080 MHz` HBM2**) | `nvdriver` Default vs. Proprietary |
 |---|---:|---:|---:|---:|
-| **HBM2 D2D Copy** (512 MiB) | `819.01 GB/s` | `817.51 GB/s` | **`972.97 GB/s`** | **+18.8% faster** |
-| **PyTorch STREAM Triad** (768 MiB) | `821.85 GB/s` | `831.78 GB/s` | **`996.47 GB/s`** | **+21.2% faster** |
-| **FP16 Tensor Core GEMM** (8192³) | `97.69 TFLOPS` | `103.39 TFLOPS` | **`103.52 TFLOPS`** | **+6.0% faster** |
-| **Memory-Bound LayerNorm + GELU** | `2.612 ms` | `2.636 ms` | **`2.189 ms`** | **1.19× faster (-16.2%)** |
-| **`llama.cpp` Prompt Eval (`pp512`)** | `31,067 tok/s` | `32,886 tok/s` | **`33,511 tok/s`** | **+7.9% faster** |
-| **Eager Kernel Launch** (2000 ops) | `7.25 µs` | `8.55 µs` | **`7.12 µs`** | **+1.8% faster** |
-| **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | `12.37 / 13.16 GB/s` | **`12.36 / 13.16 GB/s`** | **100% parity** |
-| **Transformer Layer Fwd + Bwd** | `13.245 ms` | `14.174 ms` | **`13.346 ms`** | **99.2% parity** |
-| **FP32 GEMM** (8192³) | `14.45 TFLOPS` | `13.91 TFLOPS` | `13.88 TFLOPS` | `96.1%` *(default GPC 1380 MHz)* |
-| **`llama.cpp` Token Gen (`tg128`, 135M)** | `516.84 tok/s` | `461.38 tok/s` | `474.16 tok/s` | `91.7%` *(default GPC 1380 MHz)* |
+| **PyTorch STREAM Triad** (768 MiB) | `821.85 GB/s` | `831.78 GB/s` | **`1,019.51 GB/s`** | **+24.1% (>1 TB/s!)** |
+| **HBM2 D2D Copy** (512 MiB) | `819.01 GB/s` | `817.51 GB/s` | **`995.79 GB/s`** | **+21.6% faster** |
+| **FP16 Tensor Core GEMM** (8192³) | `97.69 TFLOPS` | `103.39 TFLOPS` | **`106.83 TFLOPS`** | **+9.4% faster** |
+| **Memory-Bound LayerNorm + GELU** | `2.612 ms` | `2.636 ms` | **`2.166 ms`** | **1.21× faster (-17.1%)** |
+| **`llama.cpp` Prompt Eval (`pp512`)** | `31,067 tok/s` | `32,886 tok/s` | **`34,282 tok/s`** | **+10.3% faster** |
+| **Transformer Layer Fwd + Bwd** | `13.245 ms` | `14.174 ms` | **`12.943 ms`** | **+2.3% faster** |
+| **FP32 GEMM** (8192³) | `14.45 TFLOPS` | `13.91 TFLOPS` | **`14.28 TFLOPS`** | **98.8% parity** |
+| **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | `12.37 / 13.16 GB/s` | **`12.35 / 13.16 GB/s`** | **100% parity** |
+| **`llama.cpp` Token Gen (`tg128`, 135M)** | `516.84 tok/s` | `461.38 tok/s` | `486.57 tok/s` | `94.1%` *(135M model fits in L2/GPC-bound)* |
 
 ---
 
