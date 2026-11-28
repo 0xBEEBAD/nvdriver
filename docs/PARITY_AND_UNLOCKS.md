@@ -65,7 +65,7 @@ Measured on the exact same physical Tesla V100-SXM2-32GB (`0000:b3:00.0`) inside
 | **FP32 GEMM** (8192³) | `14.45 TFLOPS` | `13.91 TFLOPS` | **`14.30 TFLOPS`** | **99.0% parity** |
 | **PCIe Pinned H2D / D2H** (256 MiB) | `12.39 / 13.16 GB/s` | `12.37 / 13.16 GB/s` | **`12.36 / 13.15 GB/s`** | **100% parity** |
 | **`llama.cpp` Token Gen (`tg128`, 135M)** | `516.84 tok/s` | `461.38 tok/s` | **`497.67 tok/s`** | **96.3% parity** *(135M model L2/graph-bound)* |
-| **2-GPU NVLink 2.0 NV2 P2P** (64 MiB) | `47.80 / 48.14 GB/s` | — | **`37.41 GB/s`** *(bidir `55.31 GB/s`)* | **2-PCE LCE auto-config (`01d5a17`)** |
+| **2-GPU NVLink 2.0 NV2 P2P** (64 MiB) | `47.80 / 48.14 GB/s` | — | **`37.41 GB/s`** *(bare-metal `37.30 GB/s` NV2 / `18.72 GB/s` NV1)* | **+3.2% vs baseline (`dd814af`)** |
 
 ---
 
