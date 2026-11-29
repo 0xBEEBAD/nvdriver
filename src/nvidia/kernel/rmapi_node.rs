@@ -583,6 +583,10 @@ pub(crate) unsafe fn activate_runtime(
             rd(0x0),
             rd(0xa00),
         );
+        if let Some((bver, oem)) = nv_rs_core::rmapi::nvml_ctrl::read_prom_bios_version(&rd) {
+            f.bios_version = bver;
+            f.bios_oem_version = oem;
+        }
         f.uuid = uuid;
         extern "C" {
             fn nv_rs_pci_pdev(pci: *mut core::ffi::c_void) -> *mut core::ffi::c_void;

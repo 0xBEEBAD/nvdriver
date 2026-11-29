@@ -42,10 +42,73 @@ fn apply_words(buf: &mut [u8], words: &[(usize, u32)]) {
     }
 }
 
-/// 0x20800802 `NV2080_CTRL_CMD_BIOS_GET_INFO` (v1 converter, 16-byte top params +
-/// `count * 8` nested list of `(index, data)` pairs).
+/// Reads `(bios_version, oem_version)` from the GPU's PROM BIT `'B'` (`BIOSDATA`) token
+/// at BAR0 `0x30_0000` without allocating a ROM buffer on the stack.
 #[inline(never)]
-pub fn bios_info_v1(params: &[u8], nested: &mut [u8]) -> NvStatus {
+pub fn read_prom_bios_version(mut rd32: impl FnMut(u64) -> u32) -> Option<(u32, u8)> {
+    const PROM_BASE: u64 = 0x30_0000;
+    let mut rd_u8 = |off: u32| -> u8 {
+        let w = rd32(PROM_BASE + u64::from(off & !3));
+        ((w >> ((off & 3) * 8)) & 0xff) as u8
+    };
+    let mut bit_off: Option<u32> = None;
+    let mut off = 0u32;
+    while off + 12 <= 0x1000 {
+        if rd_u8(off) == 0xff
+            && rd_u8(off + 1) == 0xb8
+            && rd_u8(off + 2) == b'B'
+            && rd_u8(off + 3) == b'I'
+            && rd_u8(off + 4) == b'T'
+            && rd_u8(off + 5) == 0x00
+        {
+            bit_off = Some(off);
+            break;
+        }
+        off += 1;
+    }
+    let bit_off = bit_off?;
+    let hdr_sz = u32::from(rd_u8(bit_off + 8));
+    let tok_sz = u32::from(rd_u8(bit_off + 9));
+    let tok_cnt = u32::from(rd_u8(bit_off + 10));
+    if hdr_sz < 12 || tok_sz < 6 || tok_cnt == 0 || tok_cnt > 64 {
+        return None;
+    }
+    let mut i = 0u32;
+    while i < tok_cnt {
+        let p = bit_off + hdr_sz + i * tok_sz;
+        if rd_u8(p) == 0x42 {
+            let dptr = if tok_sz >= 8 {
+                u32::from_le_bytes([rd_u8(p + 4), rd_u8(p + 5), rd_u8(p + 6), rd_u8(p + 7)])
+            } else {
+                u32::from(u16::from_le_bytes([rd_u8(p + 4), rd_u8(p + 5)]))
+            };
+            if dptr < 0x10000 {
+                let bver = u32::from_le_bytes([
+                    rd_u8(dptr),
+                    rd_u8(dptr + 1),
+                    rd_u8(dptr + 2),
+                    rd_u8(dptr + 3),
+                ]);
+                let oem = rd_u8(dptr + 4);
+                if bver != 0 && bver != 0xffff_ffff {
+                    return Some((bver, oem));
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 0x20800802 `NV2080_CTRL_CMD_BIOS_GET_INFO` (v1 converter, 16-byte top params +
+/// `count * 8` nested list of `(index, data)` pairs) using live PROM BIT VBIOS version.
+#[inline(never)]
+pub fn bios_info_v1_with_version(
+    bios_version: u32,
+    oem_version: u8,
+    params: &[u8],
+    nested: &mut [u8],
+) -> NvStatus {
     if params.len() < 16 {
         return status::INVALID_PARAM_STRUCT;
     }
@@ -57,13 +120,19 @@ pub fn bios_info_v1(params: &[u8], nested: &mut [u8]) -> NvStatus {
     for i in 0..count {
         let idx = get(nested, 8 * i);
         let val = match idx {
-            0 => 0x8800_4300, // VBIOS revision 88.00.43.00
-            1 => 0x0000_0003, // OEM revision .03 -> 88.00.43.00.03
+            0 => bios_version,
+            1 => u32::from(oem_version),
             _ => return status::INVALID_ARGUMENT,
         };
         put(nested, 8 * i + 4, val);
     }
     status::OK
+}
+
+/// 0x20800802 `NV2080_CTRL_CMD_BIOS_GET_INFO` with default GV100 VBIOS fallback.
+#[inline(never)]
+pub fn bios_info_v1(params: &[u8], nested: &mut [u8]) -> NvStatus {
+    bios_info_v1_with_version(0x8800_4300, 0x03, params, nested)
 }
 
 /// 0x2080013f `_nv057831rm` (`NV2080_CTRL_CMD_GPU_GET_OEM_BOARD_INFO`, 136 bytes).
@@ -1078,4 +1147,53 @@ pub fn perf_pstates20_boost(params: &mut [u8]) -> NvStatus {
     ];
     apply_words(params, &WORDS);
     status::OK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_prom_bios_version_parses_bit_biosdata() {
+        let mut prom = [0u8; 0x300];
+        // BIT header at 0x1b0 (matching live GV100 VBIOS 88.00.80.00.01).
+        prom[0x1b0..0x1b6].copy_from_slice(&[0xff, 0xb8, b'B', b'I', b'T', 0x00]);
+        prom[0x1b8] = 12; // header_size
+        prom[0x1b9] = 6; // token_size
+        prom[0x1ba] = 1; // token_entries
+                         // Token 0 at 0x1bc: 'B' (0x42), ver=2, size=0x2c, ptr=0x023e
+        prom[0x1bc..0x1c2].copy_from_slice(&[0x42, 0x02, 0x2c, 0x00, 0x3e, 0x02]);
+        // BIOSDATA at 0x23e: bios_version = 0x8800_8000, oem_version = 0x01
+        prom[0x23e..0x242].copy_from_slice(&0x8800_8000u32.to_le_bytes());
+        prom[0x242] = 0x01;
+
+        let got = read_prom_bios_version(|addr| {
+            let off = (addr - 0x30_0000) as usize;
+            if off + 4 <= prom.len() {
+                u32::from_le_bytes([prom[off], prom[off + 1], prom[off + 2], prom[off + 3]])
+            } else {
+                0
+            }
+        });
+        assert_eq!(got, Some((0x8800_8000, 0x01)));
+
+        let mut params = [0u8; 16];
+        params[0..4].copy_from_slice(&2u32.to_le_bytes());
+        params[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+        let mut nested = [0u8; 16];
+        nested[0..4].copy_from_slice(&0u32.to_le_bytes());
+        nested[8..12].copy_from_slice(&1u32.to_le_bytes());
+        assert_eq!(
+            bios_info_v1_with_version(0x8800_8000, 0x01, &params, &mut nested),
+            status::OK
+        );
+        assert_eq!(
+            u32::from_le_bytes([nested[4], nested[5], nested[6], nested[7]]),
+            0x8800_8000
+        );
+        assert_eq!(
+            u32::from_le_bytes([nested[12], nested[13], nested[14], nested[15]]),
+            0x01
+        );
+    }
 }

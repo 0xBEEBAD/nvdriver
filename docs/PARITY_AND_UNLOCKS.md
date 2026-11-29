@@ -85,3 +85,26 @@ Static reverse engineering of NVIDIA's closed-source **580.178.04** kernel binar
 | **Brand / SKU Classification & NVENC Session / Capacity Throttling** | `_nv030821rm` / `_nv030820rm` / `_nv030822rm` tag `OBJGPU + 0x5419..0x5420` (`bIsGeForce`, `bIsQuadro`, `bIsTesla`, `bIsTitan`, `bIsVgx`, `bIsNvs`). `0x00800294` (`_nv022200rm`) returns `0` on GeForce and strips `QUADRO\|NVS` when GRID is unlicensed (feeding `libnvidia-encode.so` session caps). `0x20800102` (`_nv029324rm`, idx `0x38`) scans a **347-entry GeForce RTX PCI ID table** (`0x5d7b960..0x5d7bc18`). `0x2080016c` (`_nv057794rm`) throttles vGPU encoder capacity and gates AV1 on `pGpu + 0x5441`; `0x2080016e` (`_nv057827rm`) hides encoder sessions when `pGpu + 0x53b8 != 1`. | **Unlocked:** No `bIsGeForce`/`bIsQuadro`/`bIsTesla` feature stripping, no consumer NVENC session/capacity throttling, and full encoder telemetry exposure. |
 | **GR Workstation, PCIe DevCtl2, Perf Mode & Quadro Sync Brand Downgrades** | `_nv033663rm` / `_nv033662rm` / `_nv031590rm` mask GR workstation caps (`0x5f0`, `0x5f4`, `0x1604`, reg `+0x800`/`+0x10`) on non-Quadro/GeForce; `_nv039267rm` skips PCIe config `0x88` tuning on GeForce; `_nv050389rm` disables perf mode `0x90` on GeForce; `_nv050294rm` restricts clock/perf domains to Quadro/Tesla; `_nv031431rm` / `_nv022998rm` strip Quadro Sync / framelock on non-Quadro; `_nv057895rm` / `_nv057833rm` / `_nv057906rm` gate compute mode and MIG with `0x56`. | **Unlocked:** No brand-based GR cap masking, PCIe tuning skipping, perf-mode disabling, or compute-mode brand rejection; only genuine hardware capabilities (such as Volta lacking MIG silicon) are enforced. |
 | **Tesla V100 (GV100) HBM2 Memory Clock Capped at 877.5 MHz** | Stock NVIDIA drivers cap Tesla V100 HBM2 memory clocks at `877.5 MHz` (`NDIV=65`, ~898 GB/s) even though identical GV100 silicon runs at `1107 MHz` (`NDIV=82`) in the V100S. | **Unlocked by default:** `hbm_clock::unlock_gv100_hbm` ([hbm_clock.rs](../src/nvidia/src/gpu/hbm_clock.rs)) raises GV100 HBM2 clocks live to **`1107.0 MHz` (`v100_hbm_ndiv=82`, V100S factory spec, +26.2% bandwidth)** via write-only multicast `0x98BC98` with `PMC_BOOT_0` canary, 16-partition lock + readback verification, automatic rollback on failure, and clean teardown restore (`v100_hbm_ndiv=80` for `1080 MHz`, `78` for `1053 MHz`, `0` to disable). |
+
+---
+
+## 3. Bare-Metal 8× Tesla V100-SXM2-32GB Milestone (`geodd03`)
+
+Measured live on an 8× Tesla V100-SXM2-32GB (256 GiB total HBM2) server running `nvidia_rs.ko` across all 8 GPUs (`nvdriver.service`, VBIOS `88.00.80.00.01` read live from PROM BIT `'B'` `BIOSDATA`, `TAINT = 12288` with zero kernel oops):
+
+| Benchmark / Telemetry | Measured on `nvidia_rs.ko` | Notes |
+|---|---|---|
+| **Live VBIOS & NVML Telemetry** | `88.00.80.00.01` on **8/8 GPUs** | Parsed live from PROM `0x300000` BIT `BIOSDATA` (`read_prom_bios_version`) |
+| **8× V100 HBM2 STREAM Triad (`1107 MHz`)** | **`8,334.1 GB/s` (`8.33 TB/s`)** aggregate | `1,041.34–1,041.94 GB/s` per GPU across all 8 cards |
+| **8-GPU PyTorch/NCCL `AllReduce` (FP16 256 MiB)** | **`59.71 GB/s` BusBW** (`34.12 GB/s` AlgBW) | `torch 2.5.1+cu124`, `NCCL 2.21.5`, `max_err = 0.0` across all 8 ranks |
+| **8-GPU PyTorch/NCCL `AllReduce` (FP32 64 MiB)** | **`59.31 GB/s` BusBW** (`33.89 GB/s` AlgBW) | `max_err = 0.0` across all 8 ranks |
+| **Bare-Metal NVLink 2.0 `NV2` P2P (`GPU6 → GPU7`)** | **`39.76 GB/s`** unidirectional | 25.78125 Gbps (`DLCMD_INITPLL = 0x20`), **40/40 (100%)** trained links `ACTIVE` with zero `0xc9090002` / `RX_CRC_FLIT` drops |
+| **Multi-GPU Simultaneous FP16 Tensor Core GEMM (`8192³`)** | **`106.77–106.86 TFLOPS`** per GPU | `~854.5 TFLOPS` 8-GPU equivalent |
+| **Multi-GPU Simultaneous FP32 GEMM (`8192³`)** | **`14.33–14.37 TFLOPS`** per GPU | `~114.8 TFLOPS` 8-GPU equivalent |
+| **Multi-GPU Simultaneous `llama.cpp` (`SmolLM2-135M Q4_K_M`)** | **`496.6–499.7 tok/s` `tg128`**, **`25,665–36,808 tok/s` `pp512`** per GPU | VMM enabled (`259,953 MiB` total VRAM visible), zero Xid/ECC errors |
+
+### Open Multi-GPU Follow-Up Items
+- **Concurrent-stream multi-GPU `PyTorch DDP` / single-process `llama-bench -sm row`:** Overlapping compute + NCCL/P2P streams across multiple GPUs in `DDP.backward()` triggered a recoverable `Xid 31` MMU fault on host-mapped SHM/peer VAs (automatic RC recovery restored the GPU cleanly with `TAINT = 12288`).
+- **Per-GPU `PGRAPH` reset on reload:** Clearing stale `gr_intr = 0x00200000` during `adapter_start` reload will ensure GPUs left mid-exception by a killed process recover without requiring a power cycle.
+- **Remaining 8/48 NVLink endpoints on `geodd03`:** 40/48 links train cleanly to `ACTIVE (3)` with zero CRC drops; the remaining 8 endpoints (`1a:L0, 1b:L0, 3e:L1, 89:L0/L1/L4, b2:L0/L4`) pass `RXCAL = 0x1f` and stay in `HWCFG`/`INIT`.
+

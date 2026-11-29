@@ -308,8 +308,9 @@ pub struct LiveEngine {
     pub uvm_rl_entries: [KernelVec<(u16, u16, u64, u64)>; MAX_RUNLISTS],
     /// GV100 hardware PCIe P2P Mailbox / NVLink HSHUB peer table (`0..8`).
     pub p2p_peers: [P2pPeerSlot; 8],
-    /// GV100 NVLink 2.0 MINION ready flag and per-link active peer topology.
+    /// GV100 NVLink 2.0 MINION ready flag, one-time PHY/PLL init flag, and per-link peer topology.
     pub nvlink_ready: bool,
+    pub nvlink_phy_init_done: bool,
     pub nvlink_links: [nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo; 6],
     /// MIG / SMC partition manager (`KMIGMGR`: disabled on GV100/Maxwell/Pascal, enabled on Ampere+).
     pub mig_mgr: KernelMigManager,
@@ -365,6 +366,7 @@ impl LiveEngine {
             uvm_rl_entries: [const { KernelVec::new() }; MAX_RUNLISTS],
             p2p_peers: [P2pPeerSlot::empty(); 8],
             nvlink_ready: false,
+            nvlink_phy_init_done: false,
             nvlink_links: [nv_rs_core::gpu::nvlink::NvlinkLiveLinkInfo {
                 active: false,
                 remote_gpu_id: 0,
@@ -1642,6 +1644,7 @@ impl LiveEngine {
             unsafe { core::ptr::write_volatile(slot, P2pPeerSlot::empty()) };
         }
         self.nvlink_ready = false;
+        self.nvlink_phy_init_done = false;
         for link in self.nvlink_links.iter_mut() {
             unsafe {
                 core::ptr::write_volatile(
@@ -3048,34 +3051,43 @@ impl LiveEnginePool {
             return;
         }
 
-        // 1a. Exact GV100 `_nv038279rm` (`ioctrlSetupLinkPlls_GV100`) order:
-        //     - Step 1 (`_nv047367rm`): INITPLL_1 (0x21) ONLY on PLL master links (0, 2, 4).
+        // 1a. Exact GV100 `_nv038279rm` (`ioctrlSetupLinkPlls_GV100`) + `nvlink_initialize.c` order —
+        //     run ONCE per GPU (`!eng.nvlink_phy_init_done`) so probing later GPUs never re-sends
+        //     INITPLL/INITPHY to already-initialized PLL pairs or links waiting in HWCFG/ACTIVE:
+        //     - Step 0: INITRXTERM (0x05) on links in INIT (enables RX termination for peer RX_DET).
+        //     - Step 1 (`_nv047367rm`): INITPLL (0x20, 25.78125 Gbps) ONLY on PLL master links (0, 2, 4)
+        //       when neither master nor slave is already in SWCFG/ACTIVE.
         //     - Step 2 (`_nv037939rm`): IOCTRL+0x800 |= 0x40.
         //     - Step 3 (`_nv038543rm` -> `_nv021147rm`): GV100 TX clock switch to PLL via
         //       `0x132410 |= 0x1000`, `0x22424 = (rd & 0xffffc3f8) | 0x1c17`,
         //       `0x132420 + link*0x10 &= !1`, poll `(0x132424 + link*0x10) & 0x20 == 0`.
-        //     - Step 4: INITPHY (1) on all non-active links.
+        //     - Step 4: INITPHY (1) on links still in INIT (0).
         for eng in self.engines.iter_mut() {
-            if !(eng.active && eng.nvlink_ready) {
+            if !(eng.active && eng.nvlink_ready && !eng.nvlink_phy_init_done) {
                 continue;
+            }
+            for link in 0..6u8 {
+                if nvl::link_state(eng, link) == nvl::LINK_STATE_INIT {
+                    let _ = nvl::send_dlcmd(eng, link, nvl::DLCMD_INITRXTERM, |us| unsafe {
+                        nv_rs_os_busy_us(us);
+                    });
+                }
             }
             for &master in &nvl::GV100_PLL_MASTER_LINKS {
                 let slave = master + 1;
                 let st_m = nvl::link_state(eng, master);
                 let st_s = nvl::link_state(eng, slave);
-                let need_pll = (!eng.nvlink_links[master as usize].active
-                    && st_m != nvl::LINK_STATE_SWCFG
-                    && st_m != nvl::LINK_STATE_ACTIVE)
-                    || (!eng.nvlink_links[slave as usize].active
-                        && st_s != nvl::LINK_STATE_SWCFG
-                        && st_s != nvl::LINK_STATE_ACTIVE);
-                if need_pll {
+                let pll_in_use = st_m == nvl::LINK_STATE_SWCFG
+                    || st_m == nvl::LINK_STATE_ACTIVE
+                    || st_s == nvl::LINK_STATE_SWCFG
+                    || st_s == nvl::LINK_STATE_ACTIVE;
+                if !pll_in_use {
                     let _ = nvl::send_dlcmd(eng, master, nvl::DLCMD_INITPLL, |us| unsafe {
                         nv_rs_os_busy_us(us);
                     });
                 }
             }
-            // `_nv037939rm`: IOCTRL+0x800 |= 0x40 between INITPLL (0x21) and clk switch.
+            // `_nv037939rm`: IOCTRL+0x800 |= 0x40 between INITPLL and clk switch.
             nvl::enable_ioctrl_pll_clk(eng);
             // `_nv038543rm` -> `_nv021147rm`: GV100 NVLink TX clock switch to PLL.
             nvl::enable_nvlink_refclk(eng, |us| unsafe {
@@ -3083,56 +3095,54 @@ impl LiveEnginePool {
             });
         }
         for eng in self.engines.iter_mut() {
-            if !(eng.active && eng.nvlink_ready) {
+            if !(eng.active && eng.nvlink_ready && !eng.nvlink_phy_init_done) {
                 continue;
             }
             for link in 0..6u8 {
-                let st = nvl::link_state(eng, link);
-                if !eng.nvlink_links[link as usize].active
-                    && st != nvl::LINK_STATE_SWCFG
-                    && st != nvl::LINK_STATE_ACTIVE
-                {
+                if nvl::link_state(eng, link) == nvl::LINK_STATE_INIT {
                     let _ = nvl::send_dlcmd(eng, link, nvl::DLCMD_INITPHY, |us| unsafe {
                         nv_rs_os_busy_us(us);
                     });
                 }
             }
         }
-        // 1b. RXCAL (`_nv038447rm`): enable RXCAL on links still in INIT, wait 200 us, poll done.
+        // 1b. RXCAL (`_nv038447rm`): enable RXCAL on newly-initialized links not yet in SWCFG/ACTIVE,
+        //     wait 200 us, poll done.
         for eng in self.engines.iter_mut() {
-            if !(eng.active && eng.nvlink_ready) {
+            if !(eng.active && eng.nvlink_ready && !eng.nvlink_phy_init_done) {
                 continue;
             }
             for link in 0..6u8 {
                 let st = nvl::link_state(eng, link);
-                if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                if st != nvl::LINK_STATE_SWCFG && st != nvl::LINK_STATE_ACTIVE {
                     nvl::start_rxcal(eng, link);
                 }
             }
         }
         unsafe { nv_rs_os_busy_us(200) };
         for eng in self.engines.iter_mut() {
-            if !(eng.active && eng.nvlink_ready) {
+            if !(eng.active && eng.nvlink_ready && !eng.nvlink_phy_init_done) {
                 continue;
             }
             for link in 0..6u8 {
                 let st = nvl::link_state(eng, link);
-                if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                if st != nvl::LINK_STATE_SWCFG && st != nvl::LINK_STATE_ACTIVE {
                     let _ = nvl::wait_rxcal_done(eng, link, 20, |us| unsafe {
                         nv_rs_os_busy_us(us);
                     });
                 }
             }
         }
-        // 1c. TX_DATA_READY (`_nv037898rm`): INITLANEENABLE (3) -> INITDLPL (4) on INIT links.
+        // 1c. TX_DATA_READY (`_nv037898rm`): INITLANEENABLE (3) -> INITDLPL (4) on newly-initialized
+        //     links not yet in SWCFG/ACTIVE (covers both fresh-boot INIT and reload-stale HWCFG).
         for &cmd in &[nvl::DLCMD_INITLANEENABLE, nvl::DLCMD_INITDLPL] {
             for eng in self.engines.iter_mut() {
-                if !(eng.active && eng.nvlink_ready) {
+                if !(eng.active && eng.nvlink_ready && !eng.nvlink_phy_init_done) {
                     continue;
                 }
                 for link in 0..6u8 {
                     let st = nvl::link_state(eng, link);
-                    if !eng.nvlink_links[link as usize].active && st == nvl::LINK_STATE_INIT {
+                    if st != nvl::LINK_STATE_SWCFG && st != nvl::LINK_STATE_ACTIVE {
                         let _ = nvl::send_dlcmd(eng, link, cmd, |us| unsafe {
                             nv_rs_os_busy_us(us);
                         });
@@ -3140,16 +3150,16 @@ impl LiveEnginePool {
                 }
             }
         }
-        // 1d. Init NVLTLC (`_nv038166rm`) + per-link NVLMIF (`_nv038151rm`) on every
-        //     not-yet-active link (including links already in SWCFG/ACTIVE after a driver
-        //     reload), then request SWCFG/SAFE (0xf0014 / 0xf0024).
+        // 1d. Init NVLTLC (`_nv038166rm`) + per-link NVLMIF (`_nv038151rm`) on newly-initialized
+        //     GPUs, then request SWCFG/SAFE (0xf0014 / 0xf0024). Also nudge any non-active link
+        //     on previously-initialized GPUs that dropped back to INIT (0) without touching PLL/PHY.
         //     Per `nvlink_initialize.c`, do NOT write TX_SAFE (0x64) before SWCFG.
         for eng in self.engines.iter_mut() {
             if !(eng.active && eng.nvlink_ready) {
                 continue;
             }
-            for link in 0..6u8 {
-                if !eng.nvlink_links[link as usize].active {
+            if !eng.nvlink_phy_init_done {
+                for link in 0..6u8 {
                     let st = nvl::link_state(eng, link);
                     nvl::init_tlc(eng, link);
                     nvl::init_mif(eng, link);
@@ -3159,10 +3169,19 @@ impl LiveEnginePool {
                         nvl::request_safe_state(eng, link);
                     }
                 }
+                eng.nvlink_phy_init_done = true;
+            } else {
+                for link in 0..6u8 {
+                    if !eng.nvlink_links[link as usize].active
+                        && nvl::link_state(eng, link) == nvl::LINK_STATE_INIT
+                    {
+                        nvl::request_safe_state(eng, link);
+                    }
+                }
             }
         }
-        // Wait 60 ms for physical peer links to reach SAFE (SWCFG == 2).
-        for _ in 0..60u32 {
+        // Wait 100 ms for newly paired physical links to complete HWCFG -> SAFE (SWCFG == 2).
+        for _ in 0..100u32 {
             unsafe { nv_rs_os_busy_us(1000) };
         }
 
@@ -3183,7 +3202,7 @@ impl LiveEnginePool {
                 }
             }
         }
-        for _ in 0..10u32 {
+        for _ in 0..20u32 {
             unsafe { nv_rs_os_busy_us(1000) };
         }
 
@@ -3338,6 +3357,9 @@ impl LiveEnginePool {
                     let st = nvl::link_state(eng, link);
                     if st == nvl::LINK_STATE_ACTIVE {
                         eng.nvlink_links[link as usize].active = true;
+                    } else {
+                        eng.nvlink_links[link as usize].remote_gpu_id = 0;
+                        eng.nvlink_links[link as usize].remote_link = 0;
                     }
                     unsafe {
                         nv_rs_nvlink_link_log(

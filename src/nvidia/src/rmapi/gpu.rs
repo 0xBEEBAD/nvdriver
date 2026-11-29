@@ -2463,6 +2463,9 @@ pub struct GpuFacts {
     pub gpu_initialized: bool,
     /// Hardware SHA-1 GPU UUID computed from `0x2125c..0x21274` + `0x0` + `0xa00` (`_nv048788rm`).
     pub uuid: [u8; 16],
+    /// Live VBIOS revision from PROM BIT `'B'` (`BIOSDATA`) token (e.g. `0x8800_8000` + `0x01`).
+    pub bios_version: u32,
+    pub bios_oem_version: u8,
     pub props: GpuProps,
 }
 
@@ -2581,6 +2584,8 @@ impl GpuFacts {
             temp_celsius: 30,
             gpu_initialized: false,
             uuid: [0; 16],
+            bios_version: 0x8800_4300,
+            bios_oem_version: 0x03,
             props: GpuProps::new(),
         }
     }
@@ -5143,7 +5148,12 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
             }
             CMD_BUS_INFO => bus_info_v1(entry.gpu_id, params, self.nested),
             CMD_BUS_INFO_V2 => bus_info_v2(entry.gpu_id, params),
-            CMD_BIOS_INFO => crate::rmapi::nvml_ctrl::bios_info_v1(params, self.nested),
+            CMD_BIOS_INFO => crate::rmapi::nvml_ctrl::bios_info_v1_with_version(
+                gpu.bios_version,
+                gpu.bios_oem_version,
+                params,
+                self.nested,
+            ),
             CMD_GPU_QUERY_ECC_CONFIGURATION => {
                 crate::rmapi::nvml_ctrl::gpu_query_ecc_configuration(gpu.ecc_enabled, params)
             }
