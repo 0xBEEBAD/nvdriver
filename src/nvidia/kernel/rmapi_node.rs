@@ -618,6 +618,84 @@ pub(crate) unsafe fn activate_runtime(
     }
 }
 
+/// Refreshes live per-GPU temperature, NAFLL clocks, HBM2 MCLK, GPU utilization, and
+/// estimated board power draw into `GpuFacts` (called right after P0/HBM boost and at 1 Hz).
+#[cfg(not(nv_rs_edu_guest))]
+#[inline(never)]
+pub(crate) unsafe fn update_live_telemetry(pci: *mut core::ffi::c_void, mclk_khz: u32) {
+    extern "C" {
+        fn nv_rs_pci_gpu_id(pci: *mut core::ffi::c_void) -> u32;
+        fn nv_rs_pci_read32(pci: *mut core::ffi::c_void, offset: u64, value: *mut u32) -> i32;
+    }
+    if pci.is_null() {
+        return;
+    }
+    let node_ptr = RMAPI_NODE_PTR;
+    if node_ptr.is_null() {
+        return;
+    }
+    let gpu_id = nv_rs_pci_gpu_id(pci);
+    if gpu_id == u32::MAX {
+        return;
+    }
+    let node = &mut *node_ptr;
+    let Some(f) = node.gpus.facts_mut(gpu_id) else {
+        return;
+    };
+    let rd = |off: u64| -> u32 {
+        let mut v = 0u32;
+        let _ = nv_rs_pci_read32(pci, off, &mut v);
+        v
+    };
+    let raw_temp = rd(0x2_0400);
+    if (raw_temp >> 20) != 0xbad && raw_temp != u32::MAX {
+        let c = (raw_temp & 0x1ff) as i32;
+        if (1..=125).contains(&c) {
+            f.temp_celsius = c;
+        }
+    }
+    let read_nafll_khz = |reg: u64| -> Option<u32> {
+        let v = rd(reg);
+        if (v >> 20) == 0xbad || v == u32::MAX {
+            return None;
+        }
+        let ndiv = (v >> 4) & 0x1ff;
+        if (40..=300).contains(&ndiv) {
+            Some(ndiv * 7_500)
+        } else {
+            None
+        }
+    };
+    if let Some(khz) = read_nafll_khz(0x13_2a58) {
+        f.live_gpc_khz = khz;
+    }
+    if let Some(khz) = read_nafll_khz(0x13_6458) {
+        f.live_xbar_khz = khz;
+    }
+    if let Some(khz) = read_nafll_khz(0x13_6e58) {
+        f.live_sys_khz = khz;
+    }
+    if let Some(khz) = read_nafll_khz(0x13_6658) {
+        f.live_nvd_khz = khz;
+    }
+    if mclk_khz >= 400_000 {
+        f.live_mclk_khz = mclk_khz;
+    }
+    let gr_st = rd(0x40_0700);
+    let eng_st = rd(0x00_2640);
+    let busy = ((gr_st >> 20) != 0xbad && gr_st != 0)
+        || ((eng_st >> 20) != 0xbad && (eng_st & 0x8000_0000) != 0);
+    let sample = if busy { 100u32 } else { 0u32 };
+    // Smooth 1 Hz EWMA (50/50) so active workloads ramp cleanly to ~100% and settle to 0% at idle.
+    let util = (f.live_gpu_util_pct + sample) / 2;
+    f.live_gpu_util_pct = util;
+    let temp_delta = (f.temp_celsius.max(30) - 30) as u32;
+    f.live_power_mw = (39_500u32)
+        .saturating_add(util.saturating_mul(1_800))
+        .saturating_add(temp_delta.saturating_mul(600))
+        .min(300_000);
+}
+
 /// Activates a Maxwell (`GM107`–`GM206`) or Pascal (`GP100`–`GP108`) pre-GSP live engine.
 #[cfg(not(nv_rs_edu_guest))]
 pub(crate) unsafe fn activate_legacy_runtime(

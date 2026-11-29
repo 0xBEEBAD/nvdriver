@@ -715,9 +715,9 @@ pub fn pmgr_pwr_monitor_info(params: &mut [u8]) -> NvStatus {
 }
 
 /// 0x2080a613 `_nv058590rm` (`NV2080_CTRL_CMD_PMGR_PWR_MONITOR_GET_STATUS`, 16916 bytes):
-/// Reports idle V100-SXM2-32GB board power draw (~39.5 W = 39,500 mW).
+/// Reports live V100-SXM2-32GB board power draw in milliwatts.
 #[inline(never)]
-pub fn pmgr_pwr_monitor_status(params: &mut [u8]) -> NvStatus {
+pub fn pmgr_pwr_monitor_status_with_mw(power_mw: u32, params: &mut [u8]) -> NvStatus {
     if params.len() < 16916 {
         return status::INVALID_PARAM_STRUCT;
     }
@@ -751,7 +751,17 @@ pub fn pmgr_pwr_monitor_status(params: &mut [u8]) -> NvStatus {
         (0xe38, 0x455),
     ];
     apply_words(params, &WORDS);
+    let mw = power_mw.clamp(25_000, 300_000);
+    put(params, 0x008, mw);
+    put(params, 0x010, mw);
+    put(params, 0x024, mw);
     status::OK
+}
+
+/// 0x2080a613 with default 39.50 W idle fallback.
+#[inline(never)]
+pub fn pmgr_pwr_monitor_status(params: &mut [u8]) -> NvStatus {
+    pmgr_pwr_monitor_status_with_mw(39_500, params)
 }
 
 /// 0x2080a61f `_nv058598rm` (`NV2080_CTRL_CMD_PMGR_PWR_POLICY_IDX_LIMIT_ARB_INPUT_GET`,

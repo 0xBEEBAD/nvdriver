@@ -2466,6 +2466,14 @@ pub struct GpuFacts {
     /// Live VBIOS revision from PROM BIT `'B'` (`BIOSDATA`) token (e.g. `0x8800_8000` + `0x01`).
     pub bios_version: u32,
     pub bios_oem_version: u8,
+    /// Live clock frequencies (kHz), GPU utilization (%), and board power (mW) refreshed at 1 Hz.
+    pub live_gpc_khz: u32,
+    pub live_xbar_khz: u32,
+    pub live_sys_khz: u32,
+    pub live_nvd_khz: u32,
+    pub live_mclk_khz: u32,
+    pub live_power_mw: u32,
+    pub live_gpu_util_pct: u32,
     pub props: GpuProps,
 }
 
@@ -2586,6 +2594,13 @@ impl GpuFacts {
             uuid: [0; 16],
             bios_version: 0x8800_4300,
             bios_oem_version: 0x03,
+            live_gpc_khz: 0x0013_af10,  // 1290 MHz
+            live_xbar_khz: 0x0012_c4b0, // 1230 MHz
+            live_sys_khz: 0x0012_4f80,  // 1200 MHz
+            live_nvd_khz: 0x0011_bb10,  // 1162 MHz
+            live_mclk_khz: 0x000d_63bc, // 877.5 MHz
+            live_power_mw: 39_500,      // 39.50 W idle baseline
+            live_gpu_util_pct: 0,
             props: GpuProps::new(),
         }
     }
@@ -5209,7 +5224,7 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
             CMD_PERF_PSTATES_GET_STATUS => crate::rmapi::nvml_ctrl::perf_pstates_status(params),
             CMD_PMGR_PWR_MONITOR_GET_INFO => crate::rmapi::nvml_ctrl::pmgr_pwr_monitor_info(params),
             CMD_PMGR_PWR_MONITOR_GET_STATUS => {
-                crate::rmapi::nvml_ctrl::pmgr_pwr_monitor_status(params)
+                crate::rmapi::nvml_ctrl::pmgr_pwr_monitor_status_with_mw(gpu.live_power_mw, params)
             }
             CMD_PMGR_PWR_POLICY_GET_INFO => crate::rmapi::nvml_ctrl::pmgr_pwr_policy_info(params),
             CMD_PMGR_PWR_POLICY_GET_CONTROL => {
@@ -5323,14 +5338,14 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                     let base = 8 + i * 48;
                     let dom = get(params, base + 4);
                     let (flags, freq, src, res) = match dom {
-                        0x0000_0001 => (0x0, 0x0013_af10, 0x00, 0x0000_0000), // GPCCLK 1290 MHz
-                        0x0000_0002 => (0x0, 0x0012_c4b0, 0x00, 0x0000_0000), // XBARCLK 1230 MHz
-                        0x0000_0004 => (0x0, 0x0012_4f80, 0x00, 0x0000_0000), // SYSCLK 1200 MHz
-                        0x0000_0010 => (0x5, 0x000d_63bc, 0x0b, 0x000d_63bc), // MCLK 877.5 MHz
+                        0x0000_0001 => (0x0, gpu.live_gpc_khz, 0x00, 0x0000_0000), // GPCCLK
+                        0x0000_0002 => (0x0, gpu.live_xbar_khz, 0x00, 0x0000_0000), // XBARCLK
+                        0x0000_0004 => (0x0, gpu.live_sys_khz, 0x00, 0x0000_0000), // SYSCLK
+                        0x0000_0010 => (0x5, gpu.live_mclk_khz, 0x0b, gpu.live_mclk_khz), // MCLK
                         0x0000_0020 => (0x0, 0x0008_b678, 0x15, 0x0000_0000), // HOSTCLK 571 MHz
                         0x0004_0000 => (0x8, 0x0001_a5e0, 0x11, 0x0001_a5e0), // UTILSCLK 108 MHz
                         0x0008_0000 => (0x8, 0x0008_3d60, 0x07, 0x0008_3d60), // PWRCLK 540 MHz
-                        0x0010_0000 => (0x0, 0x0011_bb10, 0x00, 0x0000_0000), // NVDCLK 1162 MHz
+                        0x0010_0000 => (0x0, gpu.live_nvd_khz, 0x00, 0x0000_0000), // NVDCLK
                         0x0020_0000 => (0x0, 0x0000_0003, 0x00, 0x0000_0003), // PCIEGENCLK Gen3
                         _ => (0, 0, 0, 0),
                     };
@@ -5492,7 +5507,7 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 put(
                     params,
                     4,
-                    crate::gpu::thermal_power::clamp_utilization_pct(0),
+                    crate::gpu::thermal_power::clamp_utilization_pct(gpu.live_gpu_util_pct),
                 );
                 status::OK
             }

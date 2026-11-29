@@ -2489,6 +2489,7 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                         _ => None,
                                     }
                                 };
+                                let mut live_mclk_khz = 877_500u32;
                                 let hbm_restore = {
                                     let target_ndiv = unsafe { nv_rs_v100_hbm_ndiv() }.min(255) as u8;
                                     match nv_rs_core::gpu::hbm_clock::unlock_gv100_hbm(
@@ -2501,6 +2502,7 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                             to,
                                             lock_us,
                                         } => {
+                                            live_mclk_khz = to.khz();
                                             unsafe {
                                                 nv_rs_hbm_clock_log(
                                                     from.khz(),
@@ -2515,12 +2517,24 @@ impl gr_bringup::WhileLoaded for Start<'_, '_> {
                                         _ => None,
                                     }
                                 };
+                                unsafe {
+                                    crate::rmapi_node::update_live_telemetry(
+                                        io.registers.pci_token(),
+                                        live_mclk_khz,
+                                    );
+                                }
                                 let mut on_tick = |regs: &mut LockedGpuRegisters| {
                                     if let Some(ref mut st) = p0_restore {
                                         let _ = nv_rs_core::gpu::gv100_p0_boost::thermal_tick_gv100_p0(
                                             regs,
                                             st,
                                             |us| unsafe { nv_rs_os_busy_us(us) },
+                                        );
+                                    }
+                                    unsafe {
+                                        crate::rmapi_node::update_live_telemetry(
+                                            regs.pci_token(),
+                                            live_mclk_khz,
                                         );
                                     }
                                 };

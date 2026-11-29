@@ -53,6 +53,15 @@ fi
 
 echo "== unload =="
 sudo systemctl stop nvidia-persistenced 2>/dev/null || true
+for f in /dev/nvidia[0-9]* /dev/nvidiactl /dev/nvidia-uvm; do
+  if mountpoint -q "$f" 2>/dev/null; then sudo umount "$f" 2>/dev/null || true; fi
+done
+if [ -d /sys/bus/pci/drivers/nvidia_rs ]; then
+  for dev in /sys/bus/pci/drivers/nvidia_rs/0000:*; do
+    [ -e "$dev" ] || continue
+    echo "$(basename "$dev")" | sudo tee /sys/bus/pci/drivers/nvidia_rs/unbind >/dev/null 2>&1 || true
+  done
+fi
 for m in nvidia_drm nvidia_modeset nvidia_rs_modeset_bridge nvidia_uvm nvidia_rs_uvm_bridge nvidia_rs; do
   if lsmod | grep -q "^$m "; then sudo rmmod "$m"; fi
 done

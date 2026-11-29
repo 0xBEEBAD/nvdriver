@@ -977,31 +977,23 @@ static long nv_rs_rmapi_ioctl(struct file *file, unsigned int command, unsigned 
     result = nv_rs_rmapi_execute(nv_rs_rmapi_state, owner, admin, control_node,
                                  gpu_access, request.command, top, request.size, params, length,
                                  nested, nested_len, writes, &write_count);
+    mutex_unlock(&nv_rs_rmapi_lock);
     if (nv_rs_runtime_engines() && result != 0)
-        pr_info("nvidia_rs: rt RM_ESC cmd=0x%x size=0x%x rc=%d\n",
-                request.command, request.size, result);
+        pr_info_ratelimited("nvidia_rs: rt RM_ESC cmd=0x%x size=0x%x rc=%d\n",
+                            request.command, request.size, result);
     if (nv_rs_runtime_engines() && result == 0) {
         if (request.command == 0x2b && request.size >= 0x20) {
             u32 hclass = *(u32 *)(top + 12);
             u32 st = request.size >= 0x30 ? *(u32 *)(top + 40) : *(u32 *)(top + 28);
             if (st != 0)
-                pr_info("nvidia_rs: rt RM_ALLOC class=0x%x status=0x%x\n", hclass, st);
+                pr_info_ratelimited("nvidia_rs: rt RM_ALLOC class=0x%x status=0x%x\n", hclass, st);
         } else if (request.command == 0x2a && request.size >= 0x20) {
             u32 cmd = *(u32 *)(top + 8);
             u32 st = *(u32 *)(top + 28);
-            if (cmd == 0x20801702 && nv_rs_rmapi_gpu_nodes[0].read32) {
-                u32 gr_st = 0, eng = 0, cur_ctx = 0;
-                nv_rs_rmapi_gpu_nodes[0].read32(nv_rs_rmapi_gpu_nodes[0].cookie, 0x400700, &gr_st);
-                nv_rs_rmapi_gpu_nodes[0].read32(nv_rs_rmapi_gpu_nodes[0].cookie, 0x2640, &eng);
-                nv_rs_rmapi_gpu_nodes[0].read32(nv_rs_rmapi_gpu_nodes[0].cookie, 0x409b00, &cur_ctx);
-                pr_info("nvidia_rs: rt 0x20801702 gr_st=0x%x eng=0x%x ctx=0x%x\n",
-                        gr_st, eng, cur_ctx);
-            }
-            if (st != 0)
-                pr_info("nvidia_rs: rt RM_CONTROL cmd=0x%x status=0x%x\n", cmd, st);
+            if (st != 0 && cmd != 0x2080182a)
+                pr_info_ratelimited("nvidia_rs: rt RM_CONTROL cmd=0x%x status=0x%x\n", cmd, st);
         }
     }
-    mutex_unlock(&nv_rs_rmapi_lock);
     for (index = 0; index < write_count; index++) {
         if (copy_to_user(u64_to_user_ptr(writes[index].address), writes[index].data,
                          writes[index].length)) {
