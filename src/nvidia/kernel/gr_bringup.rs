@@ -948,6 +948,29 @@ pub(crate) fn run(
         notes.note(NOTE_STAGE, STAGE_GRAPHICS_DISABLED);
         return Err(-95);
     }
+    // If a previous killed process left PGRAPH stuck mid-exception (e.g. gr_intr != 0 or
+    // PGRAPH_STATUS != 0) across a module reload, perform the exact `_nv033468rm`
+    // `NV_PMC_ENABLE` bit 12 reset + FB flush before `level_body` loads fresh GR state.
+    let stale_gr_st = guard.read(0x40_0700).unwrap_or(0);
+    let stale_gr_intr = guard.read(0x40_0100).unwrap_or(0);
+    let stale_eng = guard.read(0x2640).unwrap_or(0);
+    if stale_gr_st != 0 || stale_gr_intr != 0 || (stale_eng & 0x8000_0000) != 0 {
+        let _ = guard.write(PMC_ENABLE, entry & !PMC_ENABLE_GRAPHICS);
+        let _ = guard.read(PMC_ENABLE);
+        unsafe { nv_rs_os_busy_us(1000) };
+        let _ = guard.write(PMC_ENABLE, entry | PMC_ENABLE_GRAPHICS);
+        let _ = guard.read(PMC_ENABLE);
+        unsafe { nv_rs_os_busy_us(1000) };
+        let _ = guard.write(0x7_0000, 1);
+        for _ in 0..10_000 {
+            if guard.read(0x7_0000).unwrap_or(0) & 1 == 0 {
+                break;
+            }
+        }
+    }
+    if guard.read(0x10_0e60).unwrap_or(0) != 0 {
+        let _ = guard.write(0x10_0e60, 0x8000_0000);
+    }
     let software = software(level.lease, guard)?;
     notes.note(
         NOTE_GPU_BYTES,

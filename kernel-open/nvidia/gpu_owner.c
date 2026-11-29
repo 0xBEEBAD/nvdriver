@@ -78,9 +78,9 @@ void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u
             to_khz / 1000, (to_khz % 1000) / 100,
             from_ndiv, to_ndiv, lock_us);
 }
-static unsigned int v100_p0_gpc_ndiv = 190;
+static unsigned int v100_p0_gpc_ndiv = 172;
 module_param(v100_p0_gpc_ndiv, uint, 0444);
-MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 dynamic P0 NAFLL GPC NDIV target (default 190=1425MHz w/ thermal guard, 184=1380MHz, 0=boot 555MHz)");
+MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 dynamic P0 NAFLL GPC NDIV target (default 172=1290MHz stock base all-bin stable w/ thermal guard, 190=1425MHz golden-bin OC, 0=boot 555MHz)");
 u32 nv_rs_v100_p0_gpc_ndiv(void) { return v100_p0_gpc_ndiv; }
 void nv_rs_p0_boost_log(u32 gpc_from_khz, u32 gpc_to_khz, u32 xbar_to_khz)
 {

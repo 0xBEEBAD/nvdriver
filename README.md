@@ -38,8 +38,9 @@
 |---|---|
 | **8× V100 HBM2 STREAM Triad (`1107 MHz`)** | **`8,334.1 GB/s` (`8.33 TB/s`)** aggregate (`1,041.3–1,041.9 GB/s` per GPU) |
 | **8-GPU PyTorch/NCCL `AllReduce` (FP16 256 MiB)** | **`59.71 GB/s` BusBW** (`34.12 GB/s` AlgBW, `max_err = 0.0`) |
-| **Multi-GPU Simultaneous FP16 / FP32 GEMM (`8192³`)** | **`106.8 TFLOPS` FP16 / `14.35 TFLOPS` FP32** per card (`~854.5 TFLOPS` FP16 8-GPU eq.) |
-| **Multi-GPU Simultaneous `llama.cpp` (`SmolLM2-135M`)** | **`496.6–499.7 tok/s` `tg128`**, **`25.7k–36.8k tok/s` `pp512`** per card |
+| **8-GPU PyTorch DDP Transformer (92.4M, FP16 AMP)** | **`497,072 tok/s`** (`970.8 samples/s`, **`275.4 TFLOPS`** eff., `0.0e+00` weight parity) |
+| **8-GPU Simultaneous FP16 / FP32 GEMM (`8192³`)** | **`775.12 TFLOPS` FP16 / `103.44 TFLOPS` FP32** aggregate (`1290 MHz`; `106.8 TFLOPS`/GPU @ `1425 MHz`) |
+| **8-GPU Layer-Split `llama.cpp` (`-sm layer`, 256 GiB)** | **`30,169.8 tok/s` `pp512`**, **`492.28 tok/s` `tg128`** across all 8 GPUs |
 
 See [docs/PARITY_AND_UNLOCKS.md](docs/PARITY_AND_UNLOCKS.md) for the complete 3-way benchmark breakdown (including stock-clock `877.5 MHz` vs. unlocked `1107 MHz` HBM2).
 
@@ -84,7 +85,7 @@ options nvidia_rs pci_target=* runtime_engines=1
 
 Key tunable parameters:
 - `v100_hbm_ndiv=82` *(default)* — GV100 HBM2 clock divider (`82` = `1107 MHz` V100S spec / +26.2%, `80` = `1080 MHz` / +23%, `78` = `1053 MHz` / +20%, `0` = stock `877.5 MHz`).
-- `v100_p0_gpc_ndiv=190` *(default)* — GV100 dynamic P0 boost GPC NAFLL divider (`190` = `1425 MHz` with 1 Hz on-die thermal guard at `75 °C` / `81 °C`, `0` = VBIOS boot `555 MHz`).
+- `v100_p0_gpc_ndiv=172` *(default)* — GV100 dynamic P0 boost GPC NAFLL divider (`172` = `1290 MHz` all-bin stable stock base clock with 1 Hz on-die thermal guard at `75 °C` / `81 °C`, `190` = `1425 MHz` golden-bin OC, `0` = VBIOS boot `555 MHz`).
 - `enable_resizable_bar=1` *(default)* — Automatically expands BAR1 to the largest supported ReBAR aperture.
 - `force_p2p=0x11` *(default)* — Enables PCIe P2P Read+Write (`0x211` opts into PCIe P2P Atomics).
 - `gsp_abi=620` *(default)* — Selects GSP-RM `620.70.06` framing for Turing–Blackwell–Rubin (`580` for `580.178.04` compat).
