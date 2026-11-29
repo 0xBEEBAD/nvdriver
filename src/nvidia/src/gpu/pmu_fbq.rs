@@ -254,7 +254,19 @@ pub fn command_header(
     sequence: u8,
     request: &[u8],
 ) -> Option<([u8; REQUEST_OFFSET as usize], u16)> {
-    let heap_bytes = (request.len() + 0x17) & !3;
+    command_header_with_scratch(index, heap_offset, sequence, request, 0)
+}
+
+/// Same as `command_header`, adding `scratch_bytes` (`_nv052441rm` `param_5`) to
+/// the DMEM heap allocation size `(request.len() + scratch_bytes + 0x17) & !3`.
+pub fn command_header_with_scratch(
+    index: u32,
+    heap_offset: u16,
+    sequence: u8,
+    request: &[u8],
+    scratch_bytes: usize,
+) -> Option<([u8; REQUEST_OFFSET as usize], u16)> {
+    let heap_bytes = (request.len().checked_add(scratch_bytes)? + 0x17) & !3;
     if request.len() < 4 || heap_bytes >= COMMAND_ELEMENT as usize {
         return None;
     }
@@ -602,6 +614,18 @@ impl Transport {
         queue: Queue,
         request: &mut [u8],
     ) -> Result<NvStatus, NvStatus> {
+        self.execute_with_scratch(io, queue, request, 0)
+    }
+
+    /// _nv052461rm with explicit DMEM `scratch_bytes` (`param_5`, required by
+    /// `BOARDOBJ_GRP_CMD` `_nv012207rm`).
+    pub fn execute_with_scratch<S: Io>(
+        &mut self,
+        io: &mut S,
+        queue: Queue,
+        request: &mut [u8],
+        scratch_bytes: usize,
+    ) -> Result<NvStatus, NvStatus> {
         if self.failed {
             return Err(INVALID_STATE);
         }
@@ -623,7 +647,7 @@ impl Transport {
         }
         let mut timeout = io.timeout_start()?;
         let sequence = (self.last_sequence + 1) % SEQUENCES;
-        let heap_bytes = (request.len() + 0x17) & !3;
+        let heap_bytes = (request.len().saturating_add(scratch_bytes) + 0x17) & !3;
         if heap_bytes >= COMMAND_ELEMENT as usize {
             return Ok(NO_MEMORY);
         }
@@ -640,7 +664,8 @@ impl Transport {
             return Err(INVALID_STATE);
         }
         let (header, _) =
-            command_header(index, heap_offset, sequence, request).ok_or(INVALID_STATE)?;
+            command_header_with_scratch(index, heap_offset, sequence, request, scratch_bytes)
+                .ok_or(INVALID_STATE)?;
         io.surface_write_command(queue.offset() + index * COMMAND_ELEMENT, &header, request)?;
         io.bus_flush()?;
         io.write32(queue.head(), (index + 1) % ELEMENTS)?;

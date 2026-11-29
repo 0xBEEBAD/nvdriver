@@ -618,11 +618,17 @@ pub(crate) unsafe fn activate_runtime(
     }
 }
 
-/// Refreshes live per-GPU temperature, NAFLL clocks, HBM2 MCLK, GPU utilization, and
-/// estimated board power draw into `GpuFacts` (called right after P0/HBM boost and at 1 Hz).
+/// Refreshes live per-GPU temperature, NAFLL clocks, HBM2 MCLK, hardware GPU/memory
+/// utilization, rail voltage, and hardware board power draw into `GpuFacts`.
 #[cfg(not(nv_rs_edu_guest))]
 #[inline(never)]
-pub(crate) unsafe fn update_live_telemetry(pci: *mut core::ffi::c_void, mclk_khz: u32) {
+pub(crate) unsafe fn update_live_telemetry(
+    pci: *mut core::ffi::c_void,
+    mclk_khz: u32,
+    hw_util: Option<(u32, u32)>,
+    hw_power_mw: Option<u32>,
+    hw_volt_uv: Option<u32>,
+) {
     extern "C" {
         fn nv_rs_pci_gpu_id(pci: *mut core::ffi::c_void) -> u32;
         fn nv_rs_pci_read32(pci: *mut core::ffi::c_void, offset: u64, value: *mut u32) -> i32;
@@ -681,14 +687,31 @@ pub(crate) unsafe fn update_live_telemetry(pci: *mut core::ffi::c_void, mclk_khz
     if mclk_khz >= 400_000 {
         f.live_mclk_khz = mclk_khz;
     }
-    let gr_st = rd(0x40_0700);
-    let eng_st = rd(0x00_2640);
-    let busy = ((gr_st >> 20) != 0xbad && gr_st != 0)
-        || ((eng_st >> 20) != 0xbad && (eng_st & 0x8000_0000) != 0);
-    let sample = if busy { 100u32 } else { 0u32 };
-    // Smooth 1 Hz EWMA (50/50) so active workloads ramp cleanly to ~100% and settle to 0% at idle.
-    let util = (f.live_gpu_util_pct + sample) / 2;
-    f.live_gpu_util_pct = util;
+    if let Some(uv) = hw_volt_uv {
+        if (500_000..=1_200_000).contains(&uv) {
+            f.live_volt_uv = uv;
+        }
+    }
+    let util = if let Some((gpu_pct, mem_pct)) = hw_util {
+        f.live_gpu_util_pct = gpu_pct.min(100);
+        f.live_mem_util_pct = mem_pct.min(100);
+        f.live_gpu_util_pct
+    } else {
+        let gr_st = rd(0x40_0700);
+        let eng_st = rd(0x00_2640);
+        let busy = ((gr_st >> 20) != 0xbad && gr_st != 0)
+            || ((eng_st >> 20) != 0xbad && (eng_st & 0x8000_0000) != 0);
+        let sample = if busy { 100u32 } else { 0u32 };
+        let u = (f.live_gpu_util_pct + sample) / 2;
+        f.live_gpu_util_pct = u;
+        u
+    };
+    if let Some(mw) = hw_power_mw {
+        if (10_000..=350_000).contains(&mw) {
+            f.live_power_mw = mw;
+            return;
+        }
+    }
     let temp_delta = (f.temp_celsius.max(30) - 30) as u32;
     f.live_power_mw = (39_500u32)
         .saturating_add(util.saturating_mul(1_800))

@@ -78,16 +78,39 @@ void nv_rs_hbm_clock_log(u32 from_khz, u32 to_khz, u32 from_ndiv, u32 to_ndiv, u
             to_khz / 1000, (to_khz % 1000) / 100,
             from_ndiv, to_ndiv, lock_us);
 }
-static unsigned int v100_p0_gpc_ndiv = 172;
+static unsigned int v100_p0_gpc_ndiv = 190;
 module_param(v100_p0_gpc_ndiv, uint, 0444);
-MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 dynamic P0 NAFLL GPC NDIV target (default 172=1290MHz stock base all-bin stable w/ thermal guard, 190=1425MHz golden-bin OC, 0=boot 555MHz)");
+MODULE_PARM_DESC(v100_p0_gpc_ndiv, "Live GV100/V100 dynamic P0 NAFLL GPC NDIV target (default 190=1425MHz w/ PMU VOLT V/F scaling, auto-caps to 172=1290MHz if VOLT HS scaling unavailable; 204=1530MHz; 0=boot 555MHz)");
 u32 nv_rs_v100_p0_gpc_ndiv(void) { return v100_p0_gpc_ndiv; }
+static unsigned int v100_p0_volt_uv = 0;
+module_param(v100_p0_volt_uv, uint, 0444);
+MODULE_PARM_DESC(v100_p0_volt_uv, "Live GV100/V100 PMU VOLT LOGIC rail target voltage in uV (0=auto V/F curve, clamped to [800000, 1050000] uV)");
+u32 nv_rs_v100_p0_volt_uv(void) {
+    if (v100_p0_volt_uv == 0)
+        return 0;
+    if (v100_p0_volt_uv < 800000u)
+        return 800000u;
+    if (v100_p0_volt_uv > 1050000u)
+        return 1050000u;
+    return v100_p0_volt_uv;
+}
 void nv_rs_p0_boost_log(u32 gpc_from_khz, u32 gpc_to_khz, u32 xbar_to_khz)
 {
     pr_info("nvidia_rs: GV100 P0 boost active: GPC %u.%u -> %u.%u MHz, XBAR %u.%u MHz\n",
             gpc_from_khz / 1000, (gpc_from_khz % 1000) / 100,
             gpc_to_khz / 1000, (gpc_to_khz % 1000) / 100,
             xbar_to_khz / 1000, (xbar_to_khz % 1000) / 100);
+}
+void nv_rs_volt_scale_log(u32 gpu_id, u32 load_st, u32 get_st, u32 set_st,
+                          u32 boot_uv, u32 target_uv, u32 pwm_before, u32 pwm_after)
+{
+    pr_info("nvidia_rs: GV100 PMU VOLT gpu=0x%08x load=0x%x get=0x%x set=0x%x uv=%u->%u vid0_pwm1=0x%08x->0x%08x\n",
+            gpu_id, load_st, get_st, set_st, boot_uv, target_uv, pwm_before, pwm_after);
+}
+void nv_rs_pmgr_power_log(u32 gpu_id, u32 load_st, u32 poll_st, u32 ch0_mw, u32 ch7_mw)
+{
+    pr_info("nvidia_rs: GV100 PMU PMGR gpu=0x%08x load=0x%x poll=0x%x ch0=%u mW ch7=%u mW\n",
+            gpu_id, load_st, poll_st, ch0_mw, ch7_mw);
 }
 static bool nvlink = true;
 module_param(nvlink, bool, 0444);

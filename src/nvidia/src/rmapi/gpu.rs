@@ -2474,6 +2474,8 @@ pub struct GpuFacts {
     pub live_mclk_khz: u32,
     pub live_power_mw: u32,
     pub live_gpu_util_pct: u32,
+    pub live_mem_util_pct: u32,
+    pub live_volt_uv: u32,
     pub props: GpuProps,
 }
 
@@ -2601,6 +2603,8 @@ impl GpuFacts {
             live_mclk_khz: 0x000d_63bc, // 877.5 MHz
             live_power_mw: 39_500,      // 39.50 W idle baseline
             live_gpu_util_pct: 0,
+            live_mem_util_pct: 0,
+            live_volt_uv: 830_000, // 0.83 V VBIOS boot voltage
             props: GpuProps::new(),
         }
     }
@@ -5500,14 +5504,19 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 if params.len() < 8 {
                     return NvStatus(0x3a);
                 }
-                if crate::gpu::thermal_power::utilization_internal_domain(get(params, 0)).is_none()
-                {
+                let domain = get(params, 0);
+                if crate::gpu::thermal_power::utilization_internal_domain(domain).is_none() {
                     return status::NOT_SUPPORTED;
                 }
+                let pct = if domain == 2 {
+                    gpu.live_mem_util_pct
+                } else {
+                    gpu.live_gpu_util_pct
+                };
                 put(
                     params,
                     4,
-                    crate::gpu::thermal_power::clamp_utilization_pct(gpu.live_gpu_util_pct),
+                    crate::gpu::thermal_power::clamp_utilization_pct(pct),
                 );
                 status::OK
             }
